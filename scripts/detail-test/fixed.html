@@ -1,0 +1,82 @@
+<!doctype html><meta charset="utf-8"><title>Game Scroll · Finite room lighting</title>
+<script type="module">
+// Verify all three states on the same renderer. Watch the actual scene
+// resources as well as the lit ceiling. No forced rays on a phone in play.
+import gs, { loadParts } from '../../src/gamescroll.js';
+import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
+import { TRACE } from '../../src/kit/trace-guard.js';
+import { bounceRoom } from './bounce-room.js';
+
+const Q = new URLSearchParams(location.search), W = +(Q.get('w') || 240), H = +(Q.get('h') || 320);
+const checks = [], info = {}, out = {};
+const check = (name, ok, note) => checks.push({ name, ok: !!ok, note: JSON.stringify(note) });
+const frame = () => new Promise(r => requestAnimationFrame(r));
+try {
+  setGpuPick('webgpu'); await loadParts();
+  const G = await prepareGPU();
+  if (!G) throw Error('Requires WebGPU');
+  const HD = window.__hd, { room, draw, px, at, lum, SPOTS } = bounceRoom(gs, W, H, Q);
+  HD.force = 2; HD.upscale = false; HD.grain = 0; HD.still = false; HD.hold = false;
+  HD.traced = true; HD.lightCache = true;
+  const S = room('traced'), v = S.v;
+  Object.assign(v.liveBounce, { batch:48, rays:32, rounds:8, fallback:'screen' });
+  const brightness = d => Math.round(lum(px(d,at(S,SPOTS.ceiling))));
+  async function take(n) {
+    let d;
+    for (let i=0; i<n; i++) { d=draw(S); await frame(); }
+    return d;
+  }
+  let active = false, guard = false, cached = false, traced = 0;
+  async function bake() {
+    const start = performance.now();
+    let previous, before;
+    for (let i=0; i<420; i++) {
+      const d = await take(1), b=HD.info.bounce;
+      cached ||= !!(v._lc || HD.info.lightCache?.on);
+      if (b?.held) return { before, after: brightness(d), ms:Math.round(performance.now()-start), ...b };
+      if (b?.on && b.rays) {
+        if (!active) guard = TRACE.on;
+        active = true; traced += b.rays;
+        before = brightness(d);
+        previous = b;
+      }
+    }
+    throw Error('Grid still running ' + JSON.stringify(previous));
+  }
+  const first = info.first = await bake();
+  check('traced bounce alone participates in device-loss recovery', active && guard);
+  check('one finite ray batch per draw and no global light cache', !cached && traced===first.totalRays && first.rays===0 && first.totalRays===first.frames*1536, first);
+  check('room stays lit on the last update', Math.abs(first.before-first.after)<=1 && first.after>75, first);
+  const pixels = await take(8);
+  out.held = S.c.toDataURL();
+  const bright = brightness(pixels);
+  check('stable lighting survives release of every working buffer', !v._tracer && !v._lc && !v._tb?.run && !!v._tb?.grid.texture &&
+    !TRACE.on && !HD.info.ssgi && Math.abs(bright-first.after)<=1, bright);
+  v.cam.position.x+=.6; v.cam.lookAt(0,1.2,0); v.cut();
+  const afterMove = brightness(await take(8));
+  check('an ordinary camera cut uses zero rays', !v._tracer && HD.info.bounce?.rays===0 &&
+    Math.abs(afterMove-bright)<8,[bright,afterMove]);
+  S.sun.intensity=0;
+  const dim = info.dim = await bake();
+  out.dim = S.c.toDataURL();
+  check('a light change refreshes the atlas', dim.after+35<bright, dim);
+  S.sun.intensity=5;
+  const lit = info.lit = await bake();
+  check('the same sun restores the same picture', Math.abs(lit.after-afterMove)<8, [lit.after,afterMove]);
+  v.levelChanged(); await take(4);
+  check('an explicit level edit requests new rays', v._tracer && !HD.info.bounce?.held);
+  HD.traced=false;
+  await take(12);
+  check('the requested screen fallback takes over alone', HD.info.ssgi && !v._tracer && !v._tb && !HD.info.bounce);
+  out.fallback = S.c.toDataURL();
+  HD.traced=true;
+  await take(8);
+  // Simulate the ray kit reporting a failure, without losing the device.
+  if (!v._tracer) throw Error('Trace kit did not return');
+  v._tracer.failed = true;
+  await take(8);
+  check('a failed tracer falls back without retrying every frame', HD.info.ssgi && !v._tracer && !v._tb && !HD.info.bounce);
+  v.free();
+} catch (e) { window.result = { error:e.stack || String(e) }; }
+window.result ||= { checks, info, out };
+</script>

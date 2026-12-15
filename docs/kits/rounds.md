@@ -9,13 +9,36 @@ When a clock or hazard should wait, use `new Ready({ eat: false, text: 'Drag to 
 `ready.go()` on the first valid action. Draw the prompt until that gesture. Reserve a consumed tap for a
 deliberate cue such as starting a rhythm count or requesting microphone access. Keep that instruction visible.
 
+## Scene recipes
+
+A scene can be the usual object or a synchronous factory called on every entry. The factory receives
+the data from `go` and a function for registering cleanup. [Signals](things.md) listeners
+added by the factory, entry, update, draw or input callbacks are removed on exit, including at the
+midpoint of a fade. Use `scenes.clear()` to leave and cancel pending transitions.
+
+```js
+const events = new gs.things.Signals();
+const scenes = new gs.rounds.Scenes({
+  intro: {},
+  play({ target }) {
+    let count = 0;
+    events.on('found', () => { count++; });
+    return { update(dt, s) { if (count >= target) s.go('intro'); } };
+  },
+}, 'intro');
+scenes.go('play', { data: { target: 3 } });
+```
+
+Create the scene manager in `reset()` for automatic round cleanup. A recipe can also
+create its own `Things` list or `Node` tree for the current scene.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
 
 From `src/gamescroll.d.ts` (`RoundsPart`), where every option and field is described.
 
-- `Scenes: new (scenes: Record<string, Scene>, start: string, o?: { fade?: number }) => { name: string; readonly scene: Scene; is(...names: string[]): boolean; go(name: s…`
+- `Scenes: new (scenes: Record<string, Scene | Recipe<Loose, Scene>>, start: string, o?: { fade?: number }) => { name: string; readonly scene: Scene; is(...names: string[…`
 - `Ready: new (o?: { eat?: boolean; text?: string }) => { waiting: boolean; readonly playing: boolean; t: number; since: number; eat: boolean; text: string; reset(): Loos…` Waits for the first touch or key before the round starts: `if (!ready.update(dt)) return;` in update, `if (ready.go()) return;` in down.
 - `Levels: new <T>(list: T[], o?: { loop?: boolean; start?: number }) => { readonly now: T; readonly number: number; readonly last: boolean; index: number; next(): Loose;…`
 
@@ -71,35 +94,35 @@ draw(c) { scenes.draw(c); if (scenes.changing) { c.fillStyle = `rgba(0,0,0,${sce
 
 ## In real games
 
-113 games use it (`node scripts/examples.mjs gs.rounds` lists them). The shortest:
+145 games use it (`node scripts/examples.mjs gs.rounds` lists them). The shortest:
 
-`src/games/untangle.js` (Untangle, Casual · Puzzle, 58 lines):
+`src/games/untangle.js` (Untangle, Casual · Puzzle, 61 lines):
 
 ```js
 import gs from '../gamescroll.js';
 const { Ready } = gs.rounds;
 // …
-function make(api) {
+  let W = 360;   // wide screens: more room to spread the dots out
   const ready = new Ready({ eat: false });   // the round starts on the first touch
 // …
-    resize(w) { const dx = (w - W) / 2; W = w; if (pts) for (const p of pts) p.x = Math.max(14, Math.min(W - 14, p.x + dx)); },   // the web stays in 
-    reset() { n = 6; time = 60; score = 0; t = 0; dead = 0; drag = null; ready.reset(); feel.clear(); build(); },
+    resize(w) { const dx = (w - W) / 2; W = w; if (pts) for (const p of pts) p.x = Math.max(14, Math.min(W - 14, p.x + dx)); },   // the web stays in
+    reset() { n = 6; time = K.seconds; score = 0; t = 0; drag = null; ready.reset(); feel.clear(); build(); },
 // …
     },
     down(x, y) { if (solvedT) return; let best = -1, bd = 34; pts.forEach((p, k) => { const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; be
 ```
 
-`src/games/steady-hand.js` (Steady Hand, Casual · Motion, 65 lines):
+`src/games/steady-hand.js` (Steady Hand, Casual · Motion, 67 lines):
 
 ```js
 const { Feel } = gs.effects;
 const { Ready } = gs.rounds;
 // …
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
-  const ready = new Ready({ eat: false });                // no wind and no points until the first touch
+  const ready = new Ready({ eat: false, text: 'Touch to balance' });                // no wind and no points until the first touch
 // …
     resize(w) { const dx = (w - W) / 2; W = w; CX = W / 2; if (b) b.x += dx; for (const p of trail || []) p.x += dx; },
-    reset() { calibrateTilt(); b = { x: CX, y: CY, vx: 0, vy: 0 }; R = 150; gust = { x: 0, y: 0 }; gt = 1.5; score = 0; t = 0; drag = null; mult = 1; 
+    reset() { calibrateTilt(); b = { x: CX, y: CY, vx: 0, vy: 0 }; R = 150; gust = { x: 0, y: 0 }; gt = 1.5; score = 0; t = 0; drag = null; mult = 1;
 // …
     update(dt) {
       feel.update(dt); if (!ready.update(dt)) return;

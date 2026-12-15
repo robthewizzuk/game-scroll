@@ -139,26 +139,26 @@ update(dt) {
 
 2 games use it (`node scripts/examples.mjs gs.vehicles` lists them). The shortest:
 
-`src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 223 lines):
+`src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 411 lines):
 
 ```js
 const { Sky } = gs.sky;
 const { Car } = gs.vehicles;
 // …
-      const st = city.spot('street', { near: city.start, max: 60, rnd: R }) || city.road(0, 0);
-      car = new Car({ x: st.x, y: st.z, angle: Math.PI / 2 - st.heading, top: 21, accel: 13, brakes: 32, turn: 2.3, roll: .35, grip: 7, reverse: .35 }
+      for (const wheel of wheels) wheel.rotation.set(0, 0, Math.PI / 2);
+      car = new Car({ x: st.x, y: st.z, angle: Math.PI / 2 - st.heading, top: K.topSpeed, accel: 13, brakes: 32, turn: 2.3, roll: .35, grip: 7, revers
 // …
-      _ctrl.steer = sx; _ctrl.brake = braking || keys.held(' ');
+      _ctrl.steer += (sx * (1 - .16 * car.pace) - _ctrl.steer) * (1 - Math.exp(-K.steering * dt));
       car.update(dt, _ctrl);
 // …
       _p.x = car.x; _p.z = car.y; const wall = city.collide(_p, 1.15, .5);
-      if (wall) { const nx = _p.x - car.x, nz = _p.z - car.y, l = Math.hypot(nx, nz) || 1; car.x = _p.x; car.y = _p.z; if (Math.abs(car.speed) > 6) { 
+      if (wall) { const nx = _p.x - car.x, nz = _p.z - car.y, l = Math.hypot(nx, nz) || 1; car.x = _p.x; car.y = _p.z; if (Math.abs(car.speed) > 6) {
 // …
       const other = hitT <= 0 && city.cars.hit(_p, 1.1);
-      if (other) { hitT = 1; city.cars.bump(other); car.bump(); time -= 3; say('Crash! -3s', '#ff7060'); sounds.boom(); haptic('heavy'); fx.shake(6); 
+      if (other) { clean = false; hitT = 1; city.cars.bump(other); car.bump(); time -= 3; say('Crash! -3s', '#ff7060'); sounds.boom(); haptic('heavy')
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
 
 ```js
 const { Metro, Gps, Wanted, Interiors, City } = gs.city;
@@ -167,11 +167,11 @@ const { Car } = gs.vehicles;
     const makoBonus = activeLead.name === 'Mako';
     carCtrl = new Car({
 // …
-        carCtrl.grip = K.carGrip * activeCarProfile.gripMult * (makoBonus ? 1.12 : 1);
+        const prevX = carCtrl.x, prevZ = carCtrl.y, prevY = activeCarMesh.position.y;
         carCtrl.update(sdt, carInput);
 // …
           }
-          carCtrl.bump(nx / len, nz / len, BUMP_OPTS);
+          if (impact > 6) carCtrl.bump(nx / len, nz / len, BUMP_OPTS);
 // …
             if (Math.abs(carCtrl.speed) > 8) activeCarMesh.harm?.(clamp((Math.abs(carCtrl.speed) - 7) * 0.012, 0.04, 0.16));
             carCtrl.bump();

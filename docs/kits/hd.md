@@ -155,11 +155,51 @@ half a second, nearly all in a second (`--q curve` on the page prints it every t
 be read in a compute pass (three asks for the camera there): the rays are a pass of pixels and only the adds are
 compute. `detail-test.cjs --page cache --webgpu`.
 
+**Bounce in a room with fixed walls.** When you know the floor and wall meshes, use them to carry
+the light. Register them while building the view, before its first draw.
+
+```js
+const bounce = v.surfaceBounce?.({ sun, spacing: .6, bounces: 2 });
+bounce?.add(floor, { face: '+y' }).add(backWall, { face: '+z' }).block(crate);
+```
+
+Here the floor and wall are boxes. Choose the side facing into the room. Use a separate geometry
+for each box, without a second UV set. A plane needs no `face`. Each receiver needs its own
+standard or physical material with no light map. For a patterned wall pass a representative
+`albedo` colour. Keep direct lighting in place. This works on WebGL and WebGPU, including light from
+outside the picture. The optional call leaves older streamed readers with the room's usual lighting.
+
+The first frame builds a table of which patches light each other. Larger `spacing` in scene units
+reduces setup time. Use at most twelve receivers and keep blockers simple. Each `block` uses
+the object's world bounding box. After moving a blocker call `bounce?.invalidate()`. Changes
+to the directional sun, plain material colours or emission update the light automatically.
+Camera motion alone costs no table updates. Call `bounce?.remove()` to release it early.
+See [the lighting guide](../nextgen-3d.md#light-on-fixed-surfaces) for limits and measurements.
+
+**Light reflected from visible surfaces.** For moving light in a small room, set this once when building the view.
+
+```js
+if (gs.hd.HD.screenBounce) v.liveBounce = { kind: 'screen', radius: 4, strength: .8 };
+```
+
+The check keeps older streamed readers on their usual lighting. On WebGPU high and ultra the view gathers
+diffuse colour from nearby visible surfaces. `radius` is the reach in scene units (default 6) and `strength`
+scales the result (default 1). Keep the direct lights and any baked light useful on their own. The bounce
+disappears when the source leaves the picture or the device uses WebGL or a lower tier. Call `v.cut()` on
+teleports. For a fixed room that needs light from behind the camera, try `v.bounce(box)` first.
+
+The screen pass samples five patches per gather pixel, ten at a cut. The grid is at most a quarter of
+the drawn width and height and 256 on the long edge. The governor can reduce both dimensions again. Frame Lab lists the sample
+count and small target memory. A separate surface colour attachment uses four bytes per scene pixel.
+Where the device's attachment limit leaves no room, the engine can store the colour in the normal
+picture at lower precision. This requires a single sample per pixel. Use the whole frame when comparing
+costs, since the final pass can also apply the light. For the checks run
+`node scripts/detail-test.cjs --page ssgi --webgpu` and the same command without `--webgpu`.
+
 **Bounce light with no noise, phones too.** `v.liveBounce = 'cascades'` (WebGPU, high and ultra) lights what is round the
 floor and the walls with the light they bounce, from screen-space radiance cascades (`hd3d-gpu-cascades.js`): nothing random
 and nothing kept from frame to frame, so a still picture holds still, the sun going in takes its bounce with it in the same
-frame and it costs the same every frame. On the Fold's picture size it took the test machine's chip about a seventh of what
-three's SSGI (`'screen'`) takes, a little under the ambient occlusion. What it draws is what is on screen: a lamp or a sunlit
+frame and it costs the same every frame. It uses only visible surfaces. A lamp or a sunlit
 floor off screen bounces nothing, so it suits rooms and small scenes better than open ground seen from far. A white room
 gets bright, as a real one does (light bounces again each frame): bring it down with `strength`. A game that wants the
 traced kind where rays are traced and this one on phones says `{ kind: 'traced', fallback: 'cascades' }`. On a slow phone
@@ -173,8 +213,10 @@ Checked by `node scripts/detail-test.cjs --page cascades --webgpu`.
 From `src/gamescroll.d.ts` (`HdPart`), where every option and field is described.
 
 - `ContactShadows: new (o?: { y?: number; size?: number; blur?: number; darkness?: number; opacity?: number; height?: number }) => Loose`
-- `HDView: new (...a: Loose[]) => Loose`
-- `HD: Loose`
+- `HDView: new (...a: Loose[]) => HdView`
+  - `liveBounce: HdBounce | null`
+  - `surfaceBounce(options?: { sun?: Loose; spacing?: number; strength?: number; bounces?: 0 | 1 | 2 | 3; ambient?: number }): SurfaceLight`
+- `HD: { readonly screenBounce: boolean; readonly info: { /** Current gather grid and sample budget. bytes counts the small targets. albedoBytes is separate. */ readonly …`
 - `TIERS: Loose`
 - `hasHD(): boolean`
 - `groundLevel(): number` How finely a Land's real bumps near the camera are drawn now: 0 none (low quality, or HD.groundRelief false) to 3; a number in HD.groundRelief picks one.
@@ -238,6 +280,12 @@ and caves pick up the colour of their walls and windows (several blend as the ca
 `v.probeAt`, moves; bake once after building the level: it returns a promise and joins a frame or two later), `v.bounce(box)` adds bounce light over a level (a grid of probes: a red wall tints the floor, light from a door fills a room; WebGL and WebGPU), `v.room(box)` gives shiny things in a room box-projected reflections of that room, `v.detail(meshes)` asks for cluster detail on meshes under 8,000 triangles (big meshes get it by themselves, still or moving, copies, several materials, cut-outs, skinned and morphing: each part is drawn only as finely as shows, see docs/nextgen-3d.md; `v.detail(meshes, false)` draws them whole), what is fully hidden behind other things is left out of the frame by itself (occlusion culling, from the last frame's own depth: nothing to list; `mesh.userData.noOcclude = true` always draws a mesh, and `v.occluders(boxes)` adds big solid boxes of your own, as `gs.city` does for its buildings), and `v.shafts = 1` adds sun shafts streaming
 past whatever blocks the sky (not on the lowest tier).
 
+For light that changes during play, `v.liveBounce = 'screen'` adds diffuse bounce from visible surfaces
+on WebGPU high and ultra. Keep the room playable with direct or baked light alone. For a streamed
+game use `if (gs.hd.HD.screenBounce) v.liveBounce = { kind: 'screen', strength: .8, radius: 4 };`
+so older apps keep their usual lighting. `radius` is the reach in scene units. Call `v.cut()` after
+a camera jump. [Next Gen lighting](nextgen-3d.md) covers the other choices and their cost.
+
 From [Props that feel alive, mirrors and a room's light](../maker-kit.md#props-that-feel-alive-mirrors-and-a-rooms-light):
 
 **An upright mirror** (`gs.hd.Mirror(glass, { hide })`): see the page ([kits/hd.md](kits/hd.md)). Traced in the view's
@@ -248,38 +296,35 @@ depth, a second drawing of the scene every frame.
 
 41 games use it (`node scripts/examples.mjs gs.hd` lists them). The shortest:
 
-`src/games/echo-drums.js` (Echo Drums, AR · Memory, 130 lines):
+`src/games/ghost-torch.js` (Ghost Torch, AR · Spooky, 169 lines):
 
 ```js
-const { Gestures } = gs.controls;
-const { Particles, pbr, rbox, THREE } = gs.hd;
-// …
-    drums = DRUMS.map((d, i) => {
-      const grp = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(.22, .2, .5, 28), pbr(d.col, { rough: .35, clear: 1 }));
-// …
-      body.position.y = .25;
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(.22, .02, 8, 28), pbr('#d8d8e0', { rough: .2, metal: .9 })); rim.rotation.x = Math.PI / 2; ri
-      const skinMat = pbr('#f4ecd8', { rough: .7, glow: 0, glowCol: d.col });
-      const skin = new THREE.Mesh(new THREE.CylinderGeometry(.21, .21, .02, 28), skinMat); skin.position.y = .5;
-      const legs = new THREE.Mesh(rbox(.06, .5, .06, .02), pbr('#30303a', { metal: .6, rough: .4 })); legs.position.y = -.25;
-      grp.add(body, rim, skin, legs); grp.traverse(o => { o.castShadow = true; });
-```
-
-`src/games/ghost-torch.js` (Ghost Torch, AR · Spooky, 138 lines):
-
-```js
-const { Gestures } = gs.controls;
+const { Ready } = gs.rounds;
 const { Particles, pbr, THREE } = gs.hd;
 // …
     v = new ARView();
     sparks = new Particles(v, { max: 400, additive: true });
-    geo = { head: new THREE.SphereGeometry(.2, 20, 14), skirt: new THREE.ConeGeometry(.2, .38, 20, 1, true), eye: new THREE.SphereGeometry(.035, 8, 6)
+    geo = { head: new THREE.SphereGeometry(.2, 20, 14), eye: new THREE.SphereGeometry(.035, 8, 6) };
 // …
-    for (let i = 0; i < 8; i++) {
-      const m = new THREE.Group();
-      const mat = pbr('#e8f0ff', { glow: .8, rough: .4, transparent: true, opacity: .1, depthWrite: false });
-      const head = new THREE.Mesh(geo.head, mat); head.position.y = .1;
-      const skirt = new THREE.Mesh(geo.skirt, mat); skirt.rotation.x = Math.PI; skirt.position.y = -.1;
-      const eyeMat = new THREE.MeshBasicMaterial({ color: '#101020', transparent: true, opacity: .1 });
+    // Wavy cloth hem. All ghosts share a single silhouette and only vary in opacity.
+    const cloth = new THREE.CylinderGeometry(.197, .25, .33, 24, 3, true);
+// …
+    for (let i = 0; i < pos.count; i++) {
+      const fall = (.165 - pos.getY(i)) / .33;
+      const phase = 6 * Math.atan2(pos.getX(i), pos.getZ(i));
+      pos.setY(i, pos.getY(i) + .052 * fall * fall * Math.cos(phase));
+      pos.setX(i, pos.getX(i) + .045 * fall * fall);
+```
+
+`src/games/tile-isles.js` (Tile Isles, Board · Tiles, 172 lines):
+
+```js
+const { Table, slab, dot, fuse, sounds } = gs.tabletop;
+const { pbr } = gs.hd;
+// …
+    // one of each tile, built from simple shapes and joined up; every tile laid is a copy
+    const R = SIZE * .95, base = t => { const m = new Mesh(new CylinderGeometry(R, R, .16, 6), pbr(KIND[t].col, t === LAKE ? { rough: .06, clear: 1 }
+// …
+    const put = (g, geo, mat, x, y, z, ry = 0) => { const m = new Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; g.add(m); };
+    const leaf = pbr('#2a6e38', { rough: .9 }), trunk = pbr('#6a4a2c', { rough: .9 }), wall = pbr('#f2e8d6', { rough: .8 }), roof = pbr('#b8402e', { r
 ```

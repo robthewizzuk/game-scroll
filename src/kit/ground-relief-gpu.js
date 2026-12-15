@@ -78,7 +78,9 @@ export function reliefLook(m, s, o, { frameWide, live }) {
     const dep = float(0).toVar(), hx = float(0).toVar(), hz = float(0).toVar();
     if (ground) {
       If(Am.greaterThan(0).and(gone.not()), () => {
-        const o = max(sp, .02), at = xy => vec3(xy.x, t.x, xy.y).add(ORG);
+        // The ring grid is already in world metres. Only positions from the drawing matrices
+        // (the normal map and lowered land below) need the centre added back.
+        const o = max(sp, .02), at = xy => vec3(xy.x, t.x, xy.y);
         dep.assign(ground(at(xz), mk, lod, wd).mul(Am));
         hx.assign(ground(at(xz.add(vec2(o, 0))), mk, lod, wd).mul(Am).sub(dep).div(o));
         hz.assign(ground(at(xz.add(vec2(0, o))), mk, lod, wd).mul(Am).sub(dep).div(o));
@@ -94,7 +96,7 @@ export function reliefLook(m, s, o, { frameWide, live }) {
   const nm = m.normalMap;
   if (nm) {
     const T = uniform(new Matrix3()).onRenderUpdate(() => { if (nm.matrixAutoUpdate) nm.updateMatrix(); return nm.matrix; });
-    const at = positionWorld.xz, uvW = vec2(dot(UU, vec3(at, 1)), dot(UV, vec3(at, 1))), uvT = T.mul(vec3(uvW, 1)).xy, ns = live({ get value() { return m.normalScale; } });
+    const at = positionWorld.xz.add(ORG.xz), uvW = vec2(dot(UU, vec3(at, 1)), dot(UV, vec3(at, 1))), uvT = T.mul(vec3(uvW, 1)).xy, ns = live({ get value() { return m.normalScale; } });
     // (three's own normalMap() finds its tangents from the mesh's uvs, which the rings have none of: the same sums
     // as its perturbNormal2Arb, from these uvs)
     m.normalNode = Fn(() => {
@@ -112,7 +114,7 @@ export function sinkLook(m, s, o, { frameWide }) {
   const u = s.uniforms, S = frameWide(u.gsSink), out = frameWide(u.gsSinkOut), prev = m.positionNode;
   m.gsSinkOnly = !prev;
   m.positionNode = Fn(builder => {
-    const p = (prev || positionLocal).toVar(), wp = modelWorldMatrix.mul(vec4(p, 1)).xyz, e = abs(wp.xz.sub(S.xy));
+    const p = (prev || positionLocal).toVar(), wp = modelWorldMatrix.mul(vec4(p, 1)).xyz, e = abs(wp.xz.add(ORG.xz).sub(S.xy));
     const k = S.w.mul(float(1).sub(smoothstep(S.z, out, max(e.x, e.y))));
     const r = p.sub(modelWorldMatrixInverse.mul(vec4(0, k, 0, 0)).xyz);
     if (builder.needsPreviousData()) positionPrevious.assign(r);

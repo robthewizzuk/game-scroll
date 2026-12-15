@@ -100,7 +100,8 @@ vec4 gsRgBase(vec2 xz, out vec4 mk) {
 }
 float gsRgDepth(vec2 xz, vec3 b, vec4 mk, float lod, float w) {
 #ifdef GS_RG_GROUND
-  return lkGroundDepth(vec3(xz.x, b.x, xz.y) + gsOrigin, mk, lod, w);
+  // xz is the ring's position on the land, already in world coordinates.
+  return lkGroundDepth(vec3(xz.x, b.x, xz.y), mk, lod, w);
 #else
   return 0.;
 #endif
@@ -126,7 +127,7 @@ const RELIEF_MAIN = `
     gsRgNr = normalize(vec3(n.x / max(n.y, .2) + hx, 1., n.z / max(n.y, .2) + hz));
     gsRgM = mk; gsRgUv = vec2(dot(gsRgUvU, vec3(xz, 1.)), dot(gsRgUvV, vec3(xz, 1.))); }`;
 const SINK_GLSL = `
-  { vec3 gsSkW = transpose(mat3(viewMatrix)) * (mvPosition.xyz - viewMatrix[3].xyz); vec2 e = abs(gsSkW.xz - gsSink.xy);
+  { vec3 gsSkW = transpose(mat3(viewMatrix)) * (mvPosition.xyz - viewMatrix[3].xyz); vec2 e = abs(gsSkW.xz + gsOrigin.xz - gsSink.xy);
     float k = gsSink.w * (1. - smoothstep(gsSink.z, gsSinkOut, max(e.x, e.y)));
     mvPosition.xyz -= mat3(viewMatrix)[1] * k; gl_Position = projectionMatrix * mvPosition; }`;
 
@@ -141,8 +142,8 @@ export function readySink(land) {
   const u = land.sink?.material ? land.sink.u : { gsSink: { value: new Vector4(0, 0, 0, 0) }, gsSinkOut: { value: 0 } };
   const own = lookSpec(m, 'sink');
   if (own) return (land.sink = { material: m, u: own.uniforms });
-  lookPatch(m, 'sink', { uniforms: u, gpuShared: true,
-    vertexHead: '\nuniform vec4 gsSink; uniform float gsSinkOut;\n', vertex: [['#include <project_vertex>', 'after', SINK_GLSL]] });
+  lookPatch(m, 'sink', { uniforms: { ...u, gsOrigin: ORIGIN_U }, gpuShared: true,
+    vertexHead: ORIGIN_GLSL + '\nuniform vec4 gsSink; uniform float gsSinkOut;\n', vertex: [['#include <project_vertex>', 'after', SINK_GLSL]] });
   return (land.sink = { material: m, u });
 }
 
@@ -153,8 +154,8 @@ function ringMaterial(base, shared, ring, ground) {
   m.userData = { ...ud }; delete m.userData.gsLooks; delete m.userData.gsGpu; delete m.gsGpuKey;
   for (const n of looksOf(base)) if (n !== 'sink') lookPatch(m, n, lookSpec(base, n));
   const u = { ...shared, gsRgC: { value: ring.c }, gsRgI: { value: ring.i } };
-  const pars = (ground ? '\n#define GS_RG_GROUND\n' + ORIGIN_GLSL + GROUND_DEPTH_GLSL : '') + RELIEF_PARS;
-  lookPatch(m, 'relief', { uniforms: { ...u, gsOrigin: ORIGIN_U }, gpuKey: ground ? 'g' : '', ground,
+  const pars = (ground ? '\n#define GS_RG_GROUND\n' + GROUND_DEPTH_GLSL : '') + RELIEF_PARS;
+  lookPatch(m, 'relief', { uniforms: u, gpuKey: ground ? 'g' : '', ground,
     vertex: [
       ['void main() {', 'before', pars + '\n'],
       ['void main() {', 'after', RELIEF_MAIN],

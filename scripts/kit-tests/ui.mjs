@@ -48,3 +48,26 @@ import assert from 'node:assert/strict';
   kb.layout(0, 0, 720, 300); assert.ok(key('p').x + key('p').w <= 720 && key('enter').y + key('enter').h <= 300, 'laid out again in a new box');
   console.log('ui: keyboard ok');
 }
+
+{
+  const { UI } = await import('../../src/kit/ui.js');
+  const { ownedBy, ownedRound, release } = await import('../../src/kit/cleanup.js');
+  const card = {}, panels = [];
+  const permanent = ownedBy(card, () => new UI(100, 100, {}));
+  let frees = 0;
+  for (let i = 0; i < 50; i++) ownedRound(card, () => {
+    const ui = new UI(100, 100, { children: [{ id: 'tap', h: 50, tap: true }] });
+    ui.down(1, 1);
+    const root = ui.root.ynode, free = root.freeRecursive.bind(root);
+    root.freeRecursive = () => { frees++; free(); };
+    if (i % 2) ui.set({ children: [{ id: 'new', h: 10, tap: true }] });
+    panels.push(ui);
+  });
+  assert(permanent.root && panels.at(-1).root);
+  assert(panels.slice(0, -1).every(p => !p.root && !p.list.length && !p.touches.size));
+  release(card); release(card); permanent.free();
+  assert.equal(frees, 50);
+  assert.equal(permanent.root, null);
+  assert.equal(panels.at(-1).root, null);
+  console.log('ui: repeated resets, tree replacement and manual release free Yoga nodes once');
+}

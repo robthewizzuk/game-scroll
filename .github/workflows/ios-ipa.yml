@@ -45,6 +45,8 @@ jobs:
         run: npm run onnx-ios
 
       - name: Build the web app
+        env:
+          GS_RELEASE: '1'
         run: npm run build
 
       - name: Copy it into the iOS project
@@ -78,6 +80,7 @@ jobs:
           APP="$RUNNER_TEMP/ipa/Payload/App.app"
           du -sh "$APP"; du -sh "$APP"/* | sort -h | tail -8
           test -f "$APP/public/index.html" || { echo "::error::Web app missing from the bundle"; exit 1; }
+          node scripts/release-status.mjs "$APP/public" ${{ github.ref == 'refs/heads/main' && '--publishing' || '' }}
           # Every @rpath framework the app links must be inside the bundle, or it crashes on launch.
           for fw in $(otool -L "$APP/App" | awk '/@rpath\//{print $1}'); do
             name="${fw#@rpath/}"

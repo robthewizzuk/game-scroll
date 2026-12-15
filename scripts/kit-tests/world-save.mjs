@@ -39,3 +39,38 @@ import assert from 'node:assert/strict';
   assert.throws(() => k.save.slot(4), /slot 4/);
   console.log('world save: gs.rpg quests, growth, reputation and flags kept by themselves, saved soon after a quest moves on, parts kept on the phone, save slots ok');
 }
+
+// A rejected write must be retried even if the data is unchanged. Never present a rejected
+// slot creation or deletion as successful in the phone's save menu.
+{
+  const { WorldSave } = await import('../../src/kit/missions.js');
+  const { StillLoading } = await import('../../src/kit/lazy.js');
+  let ok = false, cloud = 0, phone = 0;
+  const api = { save() { cloud++; return ok; }, saveLocal() { phone++; return ok; } };
+  const world = new WorldSave(api, { link: false });
+  world.keep('name', () => '雪と🌙');
+  world.keep('map', () => [42], null, { local: true });
+  assert.equal(world.pack().size, Buffer.byteLength(world.pack().text));
+  assert.equal(world.now(), false);
+  assert.equal(world.now(), false);
+  ok = true;
+  assert(world.now());
+  assert(world.now());
+  assert.deepEqual([cloud, phone], [3, 3]);
+  world.keep('optional', () => '雪'.repeat(3000), null, { optional: true });
+  assert.deepEqual(world.pack().dropped, ['optional']);
+  assert(world.slot(1, 'known'));
+  ok = false;
+  assert.equal(world.slot(1, 'new'), false);
+  world.clear(1);
+  assert.equal(world.slots[0].label, 'known');
+  api.saveLocal = () => { throw new StillLoading('save', Promise.resolve()); };
+  assert.throws(() => world.slot(2), StillLoading);
+  assert.equal(world.slots[1], null);
+  const local = new WorldSave({ loadLocal: () => ({ w: { map: [123] } }) }, { link: false });
+  let restored;
+  local.keep('map', () => restored, d => { restored = d; }, { local: true });
+  local.load();
+  assert.deepEqual(restored, [123]);
+  console.log('world save: rejected writes retried, local slots protected, UTF-8 sizes and phone-only restore ok');
+}

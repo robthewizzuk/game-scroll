@@ -108,6 +108,8 @@ From [Big worlds in parts](../maker-kit.md#big-worlds-in-parts):
 let go of when they are not. Use it for levels a game should build only once the player picks one (a
 campaign's missions, the inside of a house), for a world bigger than a phone can hold at once (squares of
 it made round the player as they walk, and freed behind), and for ground in tiles that are finer close by.
+Check `r.signal.aborted` before publishing the result of background work. Releasing a part or
+abandoning its build cancels that signal.
 
 ```js
 const { Regions } = gs.regions;
@@ -133,18 +135,30 @@ if (!regions.has('fort')) drawLoading(regions.progress);
 
 ## In real games
 
-53 games use it (`node scripts/examples.mjs gs.math` lists them). The shortest:
+51 games use it (`node scripts/examples.mjs gs.math` lists them). The shortest:
 
-`src/games/untangle.js` (Untangle, Casual · Puzzle, 58 lines):
+`src/games/untangle.js` (Untangle, Casual · Puzzle, 61 lines):
 
 ```js
 const { Feel } = gs.effects;
 const shuffle = gs.math.rng().shuffle;   // a fair shuffle
+// …
+    for (const [i, j] of cand) { if (edges.length >= n * 1.6) break; if (edges.some(([a, b]) => a !== i && a !== j && b !== i && b !== j && cross(sol[
+    do { pts = Array.from({ length: n }, (_, i) => { const a = i / n * Math.PI * 2 + rnd(-.2, .2); return { x: W / 2 + Math.cos(a) * 130, y: (TOP + BO
 ```
 
-`src/games/ball-sort.js` (Ball Sort, Casual · Sort, 66 lines):
+`src/games/colour-word.js` (Colour Word Trap, Casual · Brain, 72 lines):
 
 ```js
-const { Feel } = gs.effects;
-const shuffle = gs.math.rng().shuffle;   // a fair shuffle
+const { icon } = gs.icons;
+const shuffle = gs.math.rng().shuffle;   // a fair shuffle (a sort with a random compare favours some orders)
+// …
+    limit = Math.max(K.minTime, K.startTime - score * .07); time = limit;
+    if (score >= K.shuffleFrom) btnOrder = shuffle(btnOrder);
+// …
+      c.fillStyle = C[ink][1]; c.font = '800 54px Rubik, sans-serif'; c.fillText(C[word][0], 0, 0); c.restore();
+      btnOrder.forEach((k, i) => {
+// …
+    },
+    key(k, d) { if (!d) return; const i = { 1: 0, 2: 1, 3: 2, 4: 3 }[k]; if (i != null) { const idx = btnOrder.indexOf(i); self.down(BX(idx) + BW() /
 ```

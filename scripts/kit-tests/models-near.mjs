@@ -1,6 +1,55 @@
 // Kit test part "models-near": node scripts/kit-test.mjs models-near   (every part: npm run kit-test)
 import assert from 'node:assert/strict';
 
+// Pick the same seam twin from a close mesh with or without compact lists.
+// A bone or colour used only at close range can require wider storage.
+{
+  const { BufferGeometry, BufferAttribute } = await import('three');
+  const { nearLevel } = await import('../../src/kit/models/human.js');
+  const { SLIM, slim } = await import('../../src/kit/slim.js');
+  const initial = SLIM.on, stats = { ...SLIM.stats };
+  try {
+    for (const mode of ['plain', 'packed', 'wide', 'bright']) {
+      SLIM.on = mode !== 'plain';
+      const P = Float32Array.of(0, 1, 0, .05, 1, 0, 0, 1.05, 0, .05, 1.05, 0, .1, 1.05, 0);
+      const attrs = {
+        position: new BufferAttribute(P, 3),
+        normal: new BufferAttribute(Float32Array.of(0, 1, 0, 1, 0, 1, 0, .3, .7, 0, 0, 1, 1, 0, 0), 3),
+        color: new BufferAttribute(Float32Array.of(.3, .4, .5, .9, .1, .7, .1, .08, .2, mode === 'bright' ? 70000 : 1, .1, 0, 0, 0, 0), 3),
+        skinIndex: new BufferAttribute(Uint16Array.of(3, 0, 0, 0, 4, 5, 7, 8, 1, 6, 0, 0, mode === 'wide' ? 300 : 1, 0, 0, 0, 2, 0, 0, 0), 4),
+        skinWeight: new BufferAttribute(Float32Array.of(1, 0, 0, 0, .1, .25, .35, .3, .6, .4, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0), 4),
+      };
+      const close = new BufferGeometry(), expected = new BufferGeometry();
+      for (const [name, a] of Object.entries(attrs)) {
+        close.setAttribute(name, a);
+        const s = a.itemSize, values = [2, 0, 1, 1].flatMap(i => [...a.array.subarray(i * s, (i + 1) * s)]);
+        expected.setAttribute(name, new BufferAttribute(new a.array.constructor(values), s));
+      }
+      slim(close, { force: true });
+      slim(expected, { force: true });
+      const piece = { near: { src: [2, 0, 1], uv: [0, 1, 0, 0, 1, 0], I: [0, 1, 2] } };
+      const near = nearLevel([piece], [0], [{ lay: [2, 0, 2, 2, 2] }], {
+        P, attrs, U: new Float32Array(10), TU: new Float32Array(20), WR: [3, 2, 1, 4, 5], cls: [2, 2, 2, 2, 2],
+      }, close);
+      assert.deepEqual([...near.index.array], [0, 1, 3]);
+      assert.deepEqual(near.groups, [{ start: 0, count: 3, materialIndex: 10 }]);
+      assert.deepEqual([...near.userData.wear], [1, 3, 2, 2]);
+      assert.deepEqual([...near.userData.bake.uv], [0, 1, 0, 0, 1, 0, 1, 0]);
+      assert.deepEqual(near.userData.gsSlim, expected.userData.gsSlim);
+      for (const [name, original] of Object.entries(expected.attributes)) {
+        const got = near.attributes[name];
+        assert.deepEqual(got.array, original.array, mode + ' ' + name);
+        assert.equal(got.normalized, original.normalized);
+        assert.equal(got.offset, original.offset);
+        assert.notEqual(got.array.buffer, close.attributes[name].array.buffer);
+      }
+      if (SLIM.on) assert.equal(near.attributes.skinIndex.data, near.attributes.skinWeight.data);
+      close.dispose(); near.dispose(); expected.dispose();
+      assert.deepEqual(SLIM.stats, stats);
+    }
+  } finally { SLIM.on = initial; }
+}
+
 // a person's near level (bake-normals.js bakeNear): the close triangles thinned, laid out in charts on one square picture, and the close
 // surface's normal and shade baked into it in the frame a shader makes for itself (hd3d-gpu.js bakedN). Here on a bumpy ball: the near
 // level has to keep under half the triangles, every locked point, and a picture that gives the bumps back far better than its own

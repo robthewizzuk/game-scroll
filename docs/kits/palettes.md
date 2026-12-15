@@ -16,18 +16,24 @@ From `src/gamescroll.d.ts` (`PalettesPart`), where every option and field is des
 
 ## In real games
 
-78 games use it (`node scripts/examples.mjs gs.palettes` lists them). The shortest:
+74 games use it (`node scripts/examples.mjs gs.palettes` lists them). The shortest:
 
-`src/games/colour-flood.js` (Colour Flood, Pocket · Puzzle, 47 lines):
+`src/games/colour-flood.js` (Colour Flood, Pocket · Puzzle, 53 lines):
 
 ```js
 const { haptic } = gs.device;
 const { PAL } = gs.palettes;
+// …
+// Fill the whole board within the move limit.
+const R = PAL.mint, W = 160, H = 160, N = 10, CS = 12, OX = 20, OY = 16, K = 4;
 ```
 
-`src/games/picture-logic.js` (Picture Logic, Pocket · Logic, 55 lines):
+`src/games/ice-slide.js` (Ice Slide, Pocket · Puzzle, 73 lines):
 
 ```js
 const { haptic } = gs.device;
 const { PAL } = gs.palettes;
+// …
+// On ice you can't stop until you hit a rock. Swipe to slide, and come to rest on the flag. Fewer moves score more.
+const R = PAL.ice, W = 160, H = 160, N = 9, CS = 14, OX = (W - N * CS) / 2, OY = 22, D = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 ```

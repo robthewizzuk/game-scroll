@@ -2,6 +2,13 @@
 
 Board games: a table in a 3D room or on your floor in AR, pieces, dice, turns, opponents.
 
+For a claimed drag such as the striker in Carrom, handle [`cancel(id)`](../action-maps.md).
+Discard the in-progress move and call `T.cancel(id)` to drop a touch without tapping a piece or an AR chip.
+
+To label board controls, share [a HUD](../accessible-hud.md) with `new Table(api, { hud })`.
+Call `hud.set` in draw order before `T.hud`. The table appends controls for its built-in chips
+and scales its player strip and status text. Mancala shows how to project a pit and label its contents.
+
 `gs.tabletop` (Board games; guide `docs/board-games.md`): `Table(api, { span, room, table, pitch, frame })` is the table in a 3D room and, on the AR chip, on the player's floor: `board` (add pieces here, in board units), `update`/`draw`/`hud`, `down`/`move`/`up` (a tap, or `{ chip }`), `claim(id)`, `pick`, `over`, `nearest`, `toScreen`; turns as promises (`run`, `hop`, `slide`, `drop`, `pop`, `tween`, `wait`, `until`, `busy`), `think(search, state)` (a `gs.solve.Search` opponent, a little each frame), `dice(n, { tray })` (real dice: `roll({ keep })`, `park`), `crumble`, `puff`, `shake`, `lookAt`, `strip`, `status`, `say`, `frame`, `tall`, `hidden`. Pieces made in code: `slab({ w, d, paint })`, `decal`, `pawn`, `disc`, `stone`, `die`, `chessman`, `eyes`, `ring`, `dot`, `wood`, `fuse(group)`; `sounds`; `ROOMS`; `Chess` (rules + worker opponent: `moves`, `move`, `think({ level })`, `fen`).
 
 `T.think(search, state, o)` thinks a slice of each frame, by default a share of the frame the phone can
@@ -61,7 +68,7 @@ From `src/gamescroll.d.ts` (`TabletopPart`), where every option and field is des
   - `status(c: CanvasRenderingContext2D, W: number, y: number, text: string, col?: string): number`
   - `down(x: number, y: number, id?: number): boolean` Pass the game's touches through these.
   - `claim(id?: number): TableT` The game is dragging something itself with this touch: the kit won't turn the view with it.
-  - …9 more in `TableT`
+  - …10 more in `TableT`
 - `thinkSlice(cls?: 'top' | 'mid' | 'low', hz?: number): number` The milliseconds a frame Table.think() thinks for when no slice is given: a share of the frame by phone class (top .24, mid .2, low .15), 0.8 to 4.
 - `ROOMS: Record<RoomName, RoomLook>`
 - `sounds: Record<'clack' | 'tick' | 'clink' | 'rattle' | 'slide' | 'thud' | 'flip' | 'chime' | 'gong', (v?: number) => void>` Table sounds, each with a volume 0..1.
@@ -96,7 +103,7 @@ functions, real dice, pieces made in code and chess. The guide, with the options
 
 11 games use it (`node scripts/examples.mjs gs.tabletop` lists them). The shortest:
 
-`src/games/tavern-dice.js` (Tavern Dice, Board · Dice, 160 lines):
+`src/games/tavern-dice.js` (Tavern Dice, Board · Dice, 164 lines):
 
 ```js
 const { haptic, onShake } = gs.device;
@@ -111,14 +118,14 @@ const { Table, slab, ring, dot, sounds } = gs.tabletop;
     rings = SIX.map(() => { const r = ring('#ffe08a', { r: .56, w: .05, glow: 1.5 }); r.visible = false; T.board.add(r); return r; });
     dots = SIX.map(() => { const d = dot('#ffcf70', { r: .1, glow: 1 }); d.visible = false; T.board.add(d); return d; });
 // …
+      state = 'busy'; show();
+      vals = await dice.roll({ keep: held });
+// …
       if (!can.length) {                                          // nothing scores: the turn's points are gone
         note = 'Bust!'; pot = 0; sounds.thud(1.2); haptic('error'); T.shake(.4); await T.wait(1.3); break;
-// …
-        state = 'pick'; sel = new Set(); show();
-        ({ take, stop } = await T.until(new Promise(res => { decide = res; })));
 ```
 
-`src/games/tile-isles.js` (Tile Isles, Board · Tiles, 162 lines):
+`src/games/tile-isles.js` (Tile Isles, Board · Tiles, 172 lines):
 
 ```js
 const { rng } = gs.math;
@@ -134,12 +141,12 @@ const { Table, slab, dot, fuse, sounds } = gs.tabletop;
       const f = fuse(g); f.userData.h = .3; return f;
 // …
     });
-    marks = cells.map(c => { const d = dot('#ffffff', { r: .13, glow: .7 }); d.position.set(c.x, .02, c.y); d.visible = false; T.board.add(d); return 
+    marks = cells.map(c => { const d = dot('#ffffff', { r: .13, glow: .7 }); d.position.set(c.x, .02, c.y); d.visible = false; T.board.add(d); return
+// …
+  const worth = (c, t) => 1 + c.data.near.reduce((n, o) => n + (o.data.t != null ? PAIR[t][o.data.t] : 0), 0);
+  function stand(c, t) { const m = protos[t].clone(); m.position.set(c.x, 0, c.y); m.rotation.y = Math.floor(Math.random() * 6) * Math.PI / 3; T.board
 // …
     const m = stand(c, t); placed.push(c.data.i, t);
-    await T.drop(m, { from: 2.4, time: .34 });
+    await T.drop(m, { from: 2.4, time: K.drop });
     T.puff({ x: c.x, y: .1, z: c.y }, { n: 8, speed: 1.3, size: .3, col: '#eaf6ff' });
-// …
-    score += n; api.score(score); pops.push({ x: c.x, z: c.y, text: '+' + n, t: 0 });
-    if (n >= 5) { sounds.chime(.8); haptic('success'); } else if (n >= 3) sounds.clink(1.2);
 ```

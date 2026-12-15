@@ -1,0 +1,98 @@
+Package root,Declaration,Package,Requested,Resolved or local version,System,Code anchor,Recommendation,Next step
+.,dependencies,@2toad/profanity,3.3.0,3.3.0,Word checks,src/kit/words.js,Keep,Maintain language-specific fixtures and editorial review.
+.,dependencies,@capacitor-community/keep-awake,8.0.1,8.0.1,Wake lock,src/kit/awake.js,Keep,Test release on card exit and background.
+.,dependencies,@capacitor-community/text-to-speech,8.0.2,8.0.2,Native speech,src/kit/sound.js,Keep,Registered as TextToSpeech. Exercise voice absence and interruption.
+.,dependencies,@capacitor/android,^8.6.0,8.6.0,Mobile host,capacitor.config.json,Keep,Check the supported Capacitor major and clean native sync as one test matrix.
+.,dependencies,@capacitor/app,^8.1.2,8.1.2,Lifecycle and URLs,src/share.js,Keep,Test deep links on cold and resumed launches.
+.,dependencies,@capacitor/core,^8.6.0,8.6.0,Mobile host,capacitor.config.json,Keep,Check the supported Capacitor major and clean native sync as one test matrix.
+.,dependencies,@capacitor/device,^8.0.3,8.0.3,Device information,src/steer.js,Keep,Use bounded device categories for diagnostics and overrides.
+.,dependencies,@capacitor/filesystem,^8.1.5,8.1.5,Trace export,src/framelab.js,Keep,Scope export files and expire old captures.
+.,dependencies,@capacitor/geolocation,^8.2.4,8.2.4,Position,src/geo.js,Keep,"Test approximate, denied and revoked states and stop watches on exit."
+.,dependencies,@capacitor/haptics,^8.0.2,8.0.2,Haptics fallback,src/kit/device.js,Keep,Respect intensity settings and quiet fallback.
+.,dependencies,@capacitor/ios,^8.6.0,8.6.0,Mobile host,capacitor.config.json,Keep,Check the supported Capacitor major and clean native sync as one test matrix.
+.,dependencies,@capacitor/motion,^8.0.1,8.0.1,Motion,src/kit/device.js + src/tour.js,Removal candidate,"Test browser events and native builds, update the Motion QA probe before removal."
+.,dependencies,@capacitor/share,^8.0.3,8.0.3,Sharing,src/share.js,Keep,"Test app links, shared trace cleanup and cancelled shares."
+.,dependencies,@dgreenheck/ez-tree,^1.1.0,1.1.0,Procedural trees,vite.config.js,Keep,Build plugin uses the package. Guard source transforms on upgrades.
+.,dependencies,@dgreenheck/three-pinata,2.0.1,2.0.1,Fracture,src/kit/destruction.js,Isolate,Cap shard count and verify disposal on interrupted effects.
+.,dependencies,@dimforge/rapier2d-compat,^0.21.0,0.21.0,2D physics,src/kit/physics.js,Keep,Measure matched scalar and SIMD paths before pruning either.
+.,dependencies,@dimforge/rapier2d-simd-compat,^0.21.0,0.21.0,2D physics,src/kit/physics.js,Keep,Measure matched scalar and SIMD paths before pruning either.
+.,dependencies,@dimforge/rapier3d-compat,^0.21.0,0.21.0,3D physics,src/kit/physics3d.js,Keep,"Test initialization, scene snapshots and release with both variants."
+.,dependencies,@dimforge/rapier3d-simd-compat,^0.21.0,0.21.0,3D physics,src/kit/physics3d.js,Keep,"Test initialization, scene snapshots and release with both variants."
+.,dependencies,@fontsource/bangers,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@fontsource/black-ops-one,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@fontsource/bungee,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@fontsource/cinzel,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@fontsource/courier-prime,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@fontsource/creepster,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@fontsource/fredoka,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@fontsource/jersey-10,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@fontsource/monoton,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@fontsource/orbitron,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@fontsource/patrick-hand,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@fontsource/pirata-one,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@fontsource/press-start-2p,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@fontsource/rubik,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@fontsource/rye,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@fontsource/silkscreen,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@fontsource/tiny5,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@fontsource/titan-one,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@fontsource/vt323,5.3.0,5.3.0,Typeface,src/kit/font-files.js,Keep,Retain lazy font selection and check glyph coverage for new languages.
+.,dependencies,@ludicon/spark.js,^0.1.6,0.1.6,GPU texture packing,src/kit/pack.js,Isolate,"Guard Three internals, benchmark peak transient bytes and plain fallback."
+.,dependencies,@mapbox/tiny-sdf,2.3.0,2.3.0,Text atlas,src/kit/text3d.js,Keep,Check missing glyphs and atlas eviction.
+.,dependencies,@mediapipe/tasks-audio,1.2.2,1.2.2,Audio recognition,src/kit/hear.js,Isolate,"Track worker latency, queue depth and mic shutdown."
+.,dependencies,@mediapipe/tasks-vision,1.2.2,1.2.2,Camera inference,src/kit/vision.js,Isolate,Prefer bounded worker loads and drop outdated frames.
+.,dependencies,@three.ez/instanced-mesh,0.3.16,0.3.16,Instancing,src/kit/props.js,Compare,Benchmark native InstancedMesh on repeated plain props. Retain advanced culling where useful.
+.,dependencies,animejs,4.5.0,4.5.0,Tweens,src/kit/juice.js,Keep,Keep optional timelines and drive them from the game clock.
+.,dependencies,app-health,file:plugins/app-health,0.1.0,Last exits,src/exits.js,Keep,Version native records and test restart after memory pressure.
+.,dependencies,chess.js,1.4.0,1.4.0,Board rules,src/kit/chess.js,Keep,Use legal move and resume fixtures in worker and UI.
+.,dependencies,d3-contour,4.0.3,4.0.3,Procedural contours,src/kit/models/gen-crests.js,Keep,Check contours and bounds against seeded examples.
+.,dependencies,fflate,0.8.3,0.8.3,Save packing,src/saves.js,Keep,Measure encoded size and expose persistence failure independently.
+.,dependencies,game-services,file:plugins/game-services,0.1.0,Achievements and cloud,src/kit/services.js,Extend,"Report acknowledgements, conflicts, retries and pending progress."
+.,dependencies,honeycomb-grid,4.1.5,4.1.5,Hex layout,src/kit/hex.js,Keep,Test point to cell round trips across scales.
+.,dependencies,inkjs,2.4.0,2.4.0,Branching narrative,src/kit/story.js,Keep,Preserve lazy loading and add skip and localisation fixtures.
+.,dependencies,isosurface,1.0.0,1.0.0,Sculpt reference,scripts/kit-tests/sculpt-arrays.mjs,Move to dev,Keep the parity reference and attribution for derived code.
+.,dependencies,lil-gui,0.21.0,0.21.0,Maker inspection,src/kit/tweak.js,Keep,Load only for authoring and connect settings to replay diffs.
+.,dependencies,mistreevous,4.3.1,4.3.1,Behaviour trees,src/kit/bt.js,Keep,Share a decision trace with other AI behind the public API.
+.,dependencies,native-ar,file:plugins/native-ar,0.1.0,ARKit and ARCore,src/kit/native-ar.js,Keep,"Test anchor cleanup, camera loss and touch fallback."
+.,dependencies,npu,file:plugins/npu,0.1.0,Native inference,src/kit/npu.js,Isolate,"Test provider selection, CPU fallback and initialisation under memory pressure."
+.,dependencies,onnxruntime-web,^1.31.1,1.31.1,Speech fallback,src/kit/speech-worker.js,Compare,Measure required operators and actual use. Compare a reduced build while preserving offline support.
+.,dependencies,perfect-freehand,1.2.3,1.2.3,Sketch rendering,src/kit/sketch.js,Keep,Keep lazy and cache stable stroke geometry.
+.,dependencies,phone-ai,file:plugins/phone-ai,0.1.0,Phone AI,src/kit/phoneai.js + src/kit/hear.js,Isolate,Expose availability and cancellation with deterministic fallback.
+.,dependencies,phone-sensors,file:plugins/phone-sensors,0.1.0,Native sensor adapters,src/kit/sensors.js,Keep,Scope subscriptions and stop them on pause and exit.
+.,dependencies,pitchy,4.1.0,4.1.0,Pitch,src/kit/device.js,Keep,Measure work only during active input and test denied mic.
+.,dependencies,pixi-filters,6.1.5,6.1.5,2D effects,src/kit/look2d.js,Compare,Retain optional path pending a canvas comparison on a concrete effect-heavy game.
+.,dependencies,pixi.js,8.22.0,8.22.0,2D effects,src/kit/look2d.js,Compare,Retain optional path pending a canvas comparison on a concrete effect-heavy game.
+.,dependencies,play-update,file:plugins/play-update,0.1.0,Android update,src/update.js,Keep,Check deferred or failed updates preserve the current play state.
+.,dependencies,pokersolver,2.1.4,2.1.4,Hand evaluation,src/kit/cards.js,Keep,Test classification and tie handling.
+.,dependencies,power-state,file:plugins/power-state,0.1.0,"Power, heat and memory",src/kit/power.js,Extend,Connect reported pressure to scoped work and cache limits.
+.,dependencies,recast-navigation,0.44.0,0.44.0,Navigation,src/kit/nav3d.js,Repair adapter,Remove forced eviction of live maps and release after dependants.
+.,dependencies,rich-haptics,file:plugins/rich-haptics,0.1.0,Haptic patterns,src/kit/device.js,Keep,Provide simple pulses and a quiet alternative.
+.,dependencies,rot-js,2.2.1,2.2.1,Generation,src/kit/gen.js,Keep,"Bound retries, log seeds and verify playability."
+.,dependencies,roughjs,4.6.6,4.6.6,Sketch rendering,src/kit/sketch.js,Keep,Keep lazy and cache stable stroke geometry.
+.,dependencies,screen-rate,file:plugins/screen-rate,0.1.0,Refresh rate,src/kit/screenrate.js,Keep,Verify frame pacing across rate and power changes.
+.,dependencies,simplex-noise,4.0.3,4.0.3,Procedural noise,src/kit/math.js,Keep,Source repeatable randomness from a named stream.
+.,dependencies,speech-audio,file:plugins/speech-audio,0.1.0,Native voice rendering,src/kit/sound.js,Keep,Coordinate cancellation and audio focus with the mixer.
+.,dependencies,suncalc,2.1.1,2.1.1,Environment,src/kit/real.js,Keep,Maintain a deterministic default when location is unavailable.
+.,dependencies,three,^0.187.0,0.187.0,Rendering,src/gs-3d.js,Keep,Concentrate revision-specific calls behind tested adapters.
+.,dependencies,three-mesh-bvh,0.9.18,0.9.18,Spatial acceleration,src/kit/trace-build.js,Keep,Reuse per mesh version and benchmark rebuild against refit.
+.,dependencies,three-subdivide,^1.1.5,1.1.5,Surface subdivision,src/kit/models/wear.js,Repair adapter,Prefer an upstream ESM export. Test ESM entry against the pinned build.
+.,dependencies,three.terrain.js,3.1.1,3.1.1,Terrain,src/kit/outdoors.js,Keep,Use shared tile budgets and deterministic generation fixtures.
+.,dependencies,tonal,6.5.1,6.5.1,Music theory,src/kit/compose.js,Keep,Profile actual composition cost before narrowing imports.
+.,dependencies,tone,15.1.22,15.1.22,Synthesis and scheduling,src/kit/sound.js,Keep,Retain lazy synth path and align clocks on resume.
+.,dependencies,wavefunctioncollapse,2.1.0,2.1.0,Generation,src/kit/gen.js,Keep,"Bound retries, log seeds and verify playability."
+.,dependencies,wordlist-english,1.2.1,1.2.1,Word content,src/kit/words.js,Keep,Label language and support optional vetted locale packs.
+.,dependencies,yoga-layout,3.2.1,3.2.1,Layout,src/kit/ui.js,Repair adapter,Free the tree on owner release and add optional RTL and semantic focus.
+.,dependencies,yuka,0.7.8,0.7.8,Agent steering and AI,src/kit/ai.js,Keep,Keep optional and use a common trace contract.
+.,dependencies,zxing-wasm,3.1.6,3.1.6,Code reading,src/kit/code-worker.js,Isolate,Limit inflight images and dispose the worker on exit.
+.,devDependencies,@capacitor/cli,^8.7.1,8.7.1,Mobile host,capacitor.config.json,Keep,Check the supported Capacitor major and clean native sync as one test matrix.
+.,devDependencies,@iconify-json/game-icons,1.2.4,1.2.4,Icon generation,scripts/icons/build.mjs,Keep,Check licence attribution and produce alias-aware subsets only if useful.
+.,devDependencies,rolldown,^1.3.0,1.3.0,Game compilation,scripts/build-games.mjs,Extend,Use the installed parser for build-time capability analysis.
+.,devDependencies,typescript,7.0.2,7.0.2,Game checking,scripts/game-types.mjs,Keep,Exercise real templates and a previous-client surface in CI.
+.,devDependencies,vite,^8.3.6,8.3.6,Host bundling,vite.config.js,Extend,Track static closure by group and filter unreachable web assets.
+desktop,devDependencies,electron,45.3.1,45.3.1,Desktop,desktop/package.json,Keep,"Exercise packaged lifecycle, sandbox settings, permissions and signed distribution."
+desktop,devDependencies,electron-builder,26.18.1,26.18.1,Desktop,desktop/package.json,Keep,"Exercise packaged lifecycle, sandbox settings, permissions and signed distribution."
+workers/hearts,dependencies,@peculiar/x509,3.1.0,3.1.0,Verification,workers/hearts/src/appattest.js,Keep,Pin and run fixture tests when changing the verification stack.
+workers/hearts,dependencies,reflect-metadata,0.2.2,0.2.2,Verification,workers/hearts/src/appattest.js,Keep,Pin and run fixture tests when changing the verification stack.
+workers/hearts,devDependencies,cbor-x,^1.6.9,1.6.9,Worker test fixtures,workers/hearts/test.mjs,Keep,Keep as a test dependency.
+workers/hearts,devDependencies,wrangler,4.158.0,4.158.0,Worker toolchain,workers/hearts/wrangler.toml,Keep,Run local migration and deploy previews with the matching lock.
+workers/site,devDependencies,wrangler,4.158.0,4.158.0,Worker toolchain,workers/site/wrangler.toml,Keep,Run local migration and deploy previews with the matching lock.

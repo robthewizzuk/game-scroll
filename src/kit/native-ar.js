@@ -8,7 +8,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 const has = Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('NativeAR');
 const AR = has ? registerPlugin('NativeAR') : null;
 
-let probe = null, supported = null, sink = null, listening = false;
+let probe = null, supported = null, sink = null, listening = false, pending = null;
 
 /** Ask once whether this phone can do native AR. Resolves true / false. */
 export function nativeARProbe() {
@@ -34,20 +34,28 @@ function listen() {
  * Resolves { started, reason, depth, walls, light, sync, floorDepth, fps, image }: what this phone gave.
  */
 export async function nativeStart(view, ask = {}) {
-  if (!AR || !(await nativeARProbe())) return { started: false, reason: 'unsupported' };
+  if (!AR) return { started: false, reason: 'unsupported' };
+  // The same view can be played again before either the availability check or camera permission
+  // settles. A view identity alone cannot distinguish that second request from its predecessor.
+  const request = pending = { view };
+  const available = await nativeARProbe();
+  if (pending !== request) return { started: false, reason: 'switched' };
+  if (!available) { pending = null; return { started: false, reason: 'unsupported' }; }
   listen(); sink = view;
   let r;
   try { r = await AR.start({ depth: !!ask.depth, walls: !!ask.walls, light: ask.light === 'real' ? 'real' : 'ambient', sync: !!ask.sync, floorDepth: !!ask.floorDepth }); } catch (e) { r = { started: false, reason: String(e?.message || e) }; }
-  if (sink !== view) {   // the game stopped (or another took over) while starting
+  if (pending !== request || sink !== view) {   // the game stopped (or another took over) while starting
     if (r?.started && !sink) AR.stop().catch(() => {});
     return { started: false, reason: 'switched' };
   }
+  pending = null;
   if (!r?.started) nativeStop(view);
   else document.documentElement.classList.add('ar-live');   // see-through page: the camera shows behind
   return r;
 }
 /** Stop native AR if this view (or any view, when none is given) owns it. Resolves when the phone has let go of the camera. */
 export function nativeStop(view) {
+  if (!view || pending?.view === view) pending = null;
   if (view && sink !== view) return Promise.resolve();
   sink = null;
   document.documentElement.classList.remove('ar-live');

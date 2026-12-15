@@ -300,6 +300,8 @@ let v, light, lamp, walls, lows, bases, floorM, voidM, doorPool, painting, playe
   plateM, slabM, glitchM, glitchMats;
 function setup() {
   v = new HDView({ bg: '#0d1115', fog: 0, env: .3, sky: '#eef6ff', ground: '#3a4148', amb: .22, fov: 40 });
+  // A little reflected colour from the moving doors on the nearby floor.
+  if (gs.hd.HD.screenBounce) v.liveBounce = { kind: 'screen', strength: .7, radius: 3.5 };
   v.exposure = .9;
   // an office drama on film: soft halation round the ceiling light, fine grain
   v.film = { halation: .16, grain: .45, fringe: .005 };
@@ -552,6 +554,9 @@ function make(api) {
   }
 
   function loadRoom(key) {
+    // A different room can have the same camera and floor. Discard the
+    // previous room's lighting and motion history before replacing it.
+    v.cut?.();
     roomKey = key; room = ROOMS[key];
     grid = room.map.map(r => r.split(''));
     doors = []; items = []; plates = []; slab = null; hasKey = false; gemsGot = 0; payT = K.payWait; scrub = 0; humT = 0;

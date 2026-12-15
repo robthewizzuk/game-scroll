@@ -9,6 +9,24 @@ Made-up cities: streets, lit buildings with rooms to walk into, traffic and peop
 For a large city, call `City.prepareOpening(looks, ['beach'])` in `make()` before creating the view.
 Pass the opening cast and the starting district style. The kit prepares reusable street materials and cars
 while workers prepare the cast. With `view.warmVisibleFirst`, Metro prepares the remaining styles on approach.
+For a city with a crowd, include `...City.folk` in `looks` and pass a third argument matching the city's
+`lean` setting, for example `City.prepareOpening(looks, ['beach'], { lean: true })`. The app can prepare
+the street animations while the lead characters load. Swiping away releases any unused crowd.
+For a city which only needs middle and far street figures, pass `{ lean: true, crowdLod: 1 }` to both
+`prepareOpening` and the City or Metro constructor. This caps the crowd at the middle mesh, including on
+the first frame. Clean street figures skip the points used only by their close mesh. The middle mesh,
+far mesh, clothes and pose sequences stay the same. Leave out `crowdLod` to keep automatic close detail.
+For a Next Gen game with police, call `Wanted.prepareVehicles()` before building the city to plan patrol vehicles
+in parallel. Pass the same `air` and `water` options you use when constructing `Wanted`.
+
+### Budgeting distant poses
+
+Parcel Dash uses `new City(view, { farPoses: true })`. A calm walker more than 11 metres from **both**
+the camera and the player can skip one pose if they're at least four metres outside the picture.
+The view checks again before drawing, so a camera cut or a wider screen catches them up immediately.
+The first pose, movement, reactions and all promotion distances stay the same. The default is off.
+With three or fewer full people, the ordinary phone setting, the city skips the queue entirely.
+See **Street poses** in Studio and **AI jobs** in Frame Lab when the queue is active.
 
 ## Coasts, climates and water
 
@@ -283,6 +301,11 @@ people so.
 
 From [Worlds, craft, soft things, cards and menus](../maker-kit.md#worlds-craft-soft-things-cards-and-menus):
 
+**Distant walkers** (`gs.city`). Parcel Dash opts into `new City(view, { farPoses: true })`. In a crowd
+with more than three full people, a calm walker well outside the picture and over 11 metres from the
+camera and player may skip one pose. The view catches up before drawing a newly visible walker.
+Movement and reactions run as usual. Leave this off for games that read individual joint positions.
+
 **Cities** (`gs.city`, 3D): `new City(view, { seed, blocks: 6, style: 'downtown' | 'oldtown' | 'harbour' | 'suburb' })`
 makes a made-up city from a seed: streets and junctions with traffic lights, buildings with lit windows,
 shops, roof tanks and fire escapes, parks, trees and lamps, cars that keep to their lanes, stop at
@@ -303,6 +326,10 @@ road. `new Interiors(city)` opens the city's front doors onto rooms: walk up to 
 or a warehouse and its room is made, the door swings open and you walk straight in (`room.spots` for a keeper, the counter and
 seats). The full guide is [docs/city.md](city.md).
 
+Next Gen games that use `Wanted` can call `gs.city.Wanted.prepareVehicles()` before building the city.
+Workers plan the patrol car, helicopter and two launches while the streets are built. Set `air: false` or
+`water: false` to skip vehicles your game disables. Calling this again reuses matching plans.
+
 From [Feel, sound, touch and 2D animation (round 9)](../maker-kit.md#feel-sound-touch-and-2d-animation-round-9):
 
 **Next Gen extras** (`gs.hd` HDView): `v.decal(mesh, point, normal, { size, colour, paint, life })` puts a
@@ -318,54 +345,54 @@ More in docs/maker-kit.md: "A yard, a street or a square to stand on", "Towns th
 
 2 games use it (`node scripts/examples.mjs gs.city` lists them). The shortest:
 
-`src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 223 lines):
+`src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 411 lines):
 
 ```js
 const { HDView, pbr, rbox, sun, THREE } = gs.hd;
 const { City, Gps } = gs.city;
 // …
-  sky = new Sky(v, { time: 17.9, speed: 0, stars: 200, sun: light, physical: true, fog: true });
-  city = new City(v, { seed: 7, blocks: 5, style: 'downtown', sky, traffic: .65, people: .65, detail: 38 });
+  // sky and lighting so a retry cannot leave a half-built scene behind.
+  if (City.prepareOpening) City.prepareOpening(City.folk, ['downtown']);
+  else gs.models.human.need(City.folk);
+// …
+  sky = new Sky(v, { time: 17.35, speed: 0, stars: 200, sun: light, physical: true, fog: true, groundBounce: { colour: '#b4a398', strength: .45 } });
+  city = new City(v, { seed: 7, at: { x: 0, z: 0 }, blocks: 5, style: 'downtown', sky, traffic: .65, people: .65, farPoses: true, detail: 46 });
+// …
+  // here so a delivery never pays for building them on a driving frame.
+  city.warm();
 // …
   // the GPS: the way to the drop, worked out again when you leave it, on the minimap, as the next turn and as arrows on the road
   gps = new Gps(city, { icon }); gps.show(v, { reach: 160, width: 1.6, opacity: .8 });
 // …
   const pickTarget = () => {
-    target = city.spot('door', { near: { x: car.x, z: car.y }, min: 110, max: 300, rnd: R }) || city.spot('door', { rnd: R });
+    target = city.spot('door', { near: { x: car.x, z: car.y }, min: 110, max: 300, rnd: R }) || city.spot('door', { rnd: R }) || city.road(0, 0) || {
 // …
-    ring.position.set(target.x, .2, target.z); beacon.position.set(target.x, 80, target.z);
-    drop.at = target; gps.to(target); trip = city.route({ x: car.x, z: car.y }, target)?.length || 0;   // (how far it is by road, for the bonus)
-// …
-      if (!v) setup();
-      city.reset(); R = rng(11);
-      const st = city.spot('street', { near: city.start, max: 60, rnd: R }) || city.road(0, 0);
-// …
-      camPos = new THREE.Vector3(car.x, 6, car.y - 10); camLook = new THREE.Vector3(car.x, 1, car.y);
-      gps.clear(); gps.add(drop); pickTarget(); gps.update(0, { x: car.x, z: car.y, heading: Math.PI / 2 - car.angle });
+    // Use the GPS's first route for the bonus, even if the player takes a detour.
+    drop.at = target; gps.to(target); trip = null;
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
 
 ```js
 const { Sky, Weather } = gs.sky;
 const { Metro, Gps, Wanted, Interiors, City } = gs.city;
 // …
-      dinerPos.z = dinerDoor.z + (dinerDoor.nz || 0) * 1.8;
-      dinerPos.y = metro.ground(dinerPos.x, dinerPos.z);
+  try {
+    if (City.prepareOpening) City.prepareOpening(looks, ['beach'], { lean: true, crowdLod: 1 });
 // …
-        const sx = (a.x + b.x) * 0.5, sz = (a.z + b.z) * 0.5;
-        const sy = metro.ground(sx, sz);
+  // the port is assembled, before Wanted needs them in the finished city.
+  if ('prepareVehicles' in Wanted && typeof Wanted.prepareVehicles === 'function') Wanted.prepareVehicles();
 // …
-
-    metro = new Metro(v, {
+function openingCast() {
+  return [MAKO_LOOK, NADIA_LOOK, GANG_LOOK, ...(City.folk || []), ...(Wanted.looks || [])];
 // …
-    v.lampLights?.(26);
-    metro.solid(world, { cars: 2, people: 0, within: 34, furniture: false, parked: true });
+  const buildHarbourSkyline = () => {
+    const strip = metro.districts.find(d => d.name === 'Coral Strip');
 // …
-        if (metro.water?.wet(x, z)) return 'water';
-        const d = metro.districtAt(x, z, 20);
+    // skyline's geometry and material so this adds one batch and no shader.
+    const fronts = strip.plan.buildings.filter(b => b.shops && b.floors >= 2 && !b.fire);
 // …
-
-    gps = new Gps(metro, { off: 48, arrive: 14, icon, colour: '#38f8b0' });
-    law = new Wanted(metro, api, { max: 5, cars: 3, officers: true, brains: true, armed: true, air: true, water: true });
+    if (metro.paint) {
+      metro.paint.add(yardPadMesh, 'yard');
+      metro.paint.lane(YARD_X - 27, YARD_Z, YARD_X + 27, YARD_Z, { width: 4.5, strength: 0.85 });
 ```

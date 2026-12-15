@@ -19,8 +19,8 @@
 // Measured against three's SSGI on the same room: scripts/detail-test.cjs --page cascades --webgpu.
 //
 // Kit use only (hd3d-gpu.js's chain makes it for v.liveBounce = 'cascades', hd3d.js decides when).
-import { Node, QuadMesh, NodeMaterial, RendererUtils, RenderTarget, HalfFloatType, NearestFilter, LinearFilter, Vector2, Matrix4 } from 'three/webgpu';
-import { Fn, NodeUpdateType, uniform, uv, vec2, vec3, vec4, ivec2, float, floor, abs, sign, normalize, dot, max, clamp, select, If, Loop, Break, getViewPosition, getScreenPosition, passTexture, texture, context } from 'three/tsl';
+import { Node, QuadMesh, StorageTexture, NodeMaterial, RendererUtils, RenderTarget, HalfFloatType, NearestFilter, LinearFilter, Vector2, Matrix4 } from 'three/webgpu';
+import { Fn, NodeUpdateType, instanceIndex, textureStore, uint, uniform, uv, vec2, vec3, vec4, ivec2, float, floor, abs, sign, normalize, dot, max, clamp, select, If, Loop, Break, getViewPosition, getScreenPosition, passTexture, texture, context } from 'three/tsl';
 import { noDepth } from './depth-gpu.js';
 
 /** The cascades (each cascade's probes twice as far apart, looking four times as many ways, four times further). */
@@ -63,9 +63,17 @@ const octDir = e => {
   return normalize(vec3(xy, z));
 };
 
-const target = (filter, name) => {
-  const t = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false, generateMipmaps: false, minFilter: filter, magFilter: filter });
-  t.texture.name = name; t.gsPart = 'bounce light';   // (the frame lab's chip time by part)
+const colourTarget = name => {
+  const t = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false, generateMipmaps: false, minFilter: LinearFilter, magFilter: LinearFilter });
+  t.texture.name = name; t.gsPart = 'bounce light'; t.gsStep = name;   // (the frame lab's chip time by part)
+  return t;
+};
+
+const probeTarget = (name, filter = NearestFilter) => {
+  const t = new StorageTexture();
+  t.type = HalfFloatType; t.generateMipmaps = false;
+  t.minFilter = t.magFilter = filter;
+  t.name = name;
   return t;
 };
 
@@ -81,17 +89,17 @@ export class CascadesNode extends Node {
     super('vec4');
     this.updateBeforeType = NodeUpdateType.FRAME;
     Object.assign(this, { colour, depth, normals, cam, diffuse, spacing: Math.max(2, spacing | 0) });
-    this.pyr = Array.from({ length: CASCADES }, (_, i) => target(LinearFilter, 'Cascades colour ' + i));
-    this.atl = Array.from({ length: CASCADES }, (_, i) => target(LinearFilter, 'Cascade ' + i));
-    this.irr = target(NearestFilter, 'Cascades light'); this.irr2 = target(NearestFilter, 'Cascades light smoothed');
+    this.pyr = Array.from({ length: CASCADES }, (_, i) => colourTarget('Cascades colour ' + i));
+    this.atl = Array.from({ length: CASCADES }, (_, i) => probeTarget('Cascade ' + i, LinearFilter));
+    this.irr = probeTarget('Cascades light'); this.irr2 = probeTarget('Cascades light smoothed');
     this.U = {
       screen: uniform(new Vector2(1, 1)), proj: uniform(new Matrix4()), invProj: uniform(new Matrix4()),
       // (cascade 0's probe spacing in the world a metre from the camera, and how far rays reach against it: v.liveBounce { reach })
       unit: uniform(.01), reach: uniform(1), sp: uniform(this.spacing), gaps: SMOOTH.map(() => uniform(1)),
       probes: this.atl.map(() => uniform(new Vector2(1, 1))), atlas: this.atl.map(() => uniform(new Vector2(1, 1)))
     };
-    this.mats = []; this.sizes = null; this.key = '';
-    this.irrN = passTexture(this, this.irr.texture);
+    this.mats = []; this.jobs = []; this.sizes = null; this.key = '';
+    this.irrN = passTexture(this, this.irr);
   }
   /** The light reaching the pixel at q (vec3: irradiance over pi), from the four cascade 0 probes round it, those whose surface is nearest its own counting most. */
   at(q, irrN = this.irrN) {
@@ -128,30 +136,45 @@ export class CascadesNode extends Node {
     try {
       const pass = (rt, m) => { r.setRenderTarget(rt); Q.material = m; Q.name = m.name; Q.render(r); };
       for (let i = 0; i < CASCADES; i++) pass(this.pyr[i], this.mats[i]);
-      for (let i = CASCADES - 1; i >= 0; i--) pass(this.atl[i], this.mats[CASCADES + i]);
-      pass(this.irr, this.mats[2 * CASCADES]);
-      // (smoothed over the probes round each on its own surface, four times, 1, 2, 4 and 8 probes apart: a probe's step between a ray
-      // that met something and one that went on is a step of light from one probe to the next, which drawn straight showed as
-      // patches the size of the cascades' probes, up to 64 pixels)
+
+      // The four edge-aware smoothing passes keep probe boundaries from showing up as patches.
+      // Their reach follows the size of the picture, even when the effect ladder changes spacing.
       for (let k = 0; k < SMOOTH.length; k++) this.U.gaps[k].value = Math.max(1, Math.round(SMOOTH[k] * h / this.spacing));
-      for (let k = 0; k < SMOOTH.length; k++) pass(k % 2 ? this.irr : this.irr2, this.mats[2 * CASCADES + 1 + k]);
+      for (const job of this.jobs) job.count = job.outputImage.width * job.outputImage.height;
+      r.compute(this.jobs);
     } finally { RendererUtils.restoreRendererState(r, RS); }
   }
   setup(builder) {
     // (what this reads is drawn first: the scene's pass)
     this.depth.build(builder); this.colour.build(builder);
     for (const m of this.mats) m.dispose();
+    for (const j of this.jobs) j.dispose();
     const ctx = context(builder.getSharedContext()), mk = (name, node) => { const m = new NodeMaterial(); m.name = name; m.contextNode = ctx; m.fragmentNode = node; m.needsUpdate = true; return m; };
-    const pyrN = this.pyr.map(t => texture(t.texture)), atlN = this.atl.map(t => texture(t.texture));
+    const pyrN = this.pyr.map(t => texture(t.texture)), atlN = this.atl.map(t => texture(t));
     this.mats = [
       // (the first picture of the pyramid: the lit picture, and where the surfaces' own colours are known, the light the last
       // frame's cascades bounced onto them, so light goes on bouncing: a wall lit only by the floor lights the next with its colour)
-      mk('Cascades colour 0', vec4(this.diffuse ? this.colour.sample(uv()).rgb.add(this.diffuse.sample(uv()).rgb.mul(this.at(uv(), texture(this.irr.texture))).mul(AGAIN)) : this.colour.sample(uv()).rgb, 1)),
+      mk('Cascades colour 0', vec4(this.diffuse ? this.colour.sample(uv()).rgb.add(this.diffuse.sample(uv()).rgb.mul(this.at(uv(), texture(this.irr))).mul(AGAIN)) : this.colour.sample(uv()).rgb, 1)),
       ...this.pyr.slice(1).map((_, i) => mk('Cascades colour ' + (i + 1), vec4(pyrN[i].sample(uv()).rgb, 1))),
-      ...this.atl.map((_, i) => mk('Cascade ' + i, this.cascade(i, pyrN[i], i + 1 < CASCADES ? atlN[i + 1] : null))),
-      mk('Cascades light', this.gather(atlN[0])),
-      ...SMOOTH.map((_, k) => mk('Cascades light smoothed ' + (k + 1), this.smooth(texture((k % 2 ? this.irr2 : this.irr).texture), this.U.gaps[k])))
     ];
+    // Keep raster sampling at the original pixel centres for the colour pyramid. The
+    // atlases use integer texels. Run them from far to near, then gather and smooth
+    // in one compute pass. Each dispatch reads only pictures the previous ones finished.
+    const job = (target, size, f, name = target.name) => {
+      const j = Fn(() => {
+        const width = uint(size.x), p = ivec2(instanceIndex.mod(width), instanceIndex.div(width)).toConst();
+        textureStore(target, p, f(vec2(p)));
+      })().compute(1).setName(name);
+      j.outputImage = target.image;   // setSize changes the same image when the view or spacing changes
+      return j;
+    };
+    this.jobs = [
+      ...this.atl.map((t, i) => job(t, this.U.atlas[i], p => this.cascade(i, pyrN[i], atlN[i + 1], p))).reverse(),
+      job(this.irr, this.U.probes[0], p => this.gather(atlN[0], p)),
+      ...SMOOTH.map((_, k) => job(k % 2 ? this.irr : this.irr2, this.U.probes[0],
+        p => this.smooth(texture(k % 2 ? this.irr2 : this.irr), this.U.gaps[k], p), 'Cascades light smoothed ' + (k + 1)))
+    ];
+    this.jobs.gsPart = 'bounce light';   // charge the entire compute pass to the same effect as the pyramid
     return this.irrN;
   }
   // a probe's surface: its place in the camera's space, its distance and normal (n zero where nothing solid was drawn)
@@ -163,10 +186,10 @@ export class CascadesNode extends Node {
   // the probe pixel q belongs to, in a cascade of spacing s and probes P: [index, the screen point it stands on]
   probeOf(probe, s) { const U = this.U; return clamp(probe.add(.5).mul(s).div(U.screen), vec2(0), vec2(1).sub(vec2(.5).div(U.screen))); }
   // one cascade: each texel is one probe's one direction, traced over the cascade's own stretch, then what lies beyond from the cascade above
-  cascade(i, colN, upN) {
+  cascade(i, colN, upN, t) {
     const U = this.U, D = this.depth, N = this.normals, dirs = D0 * 2 ** i, s = U.sp.mul(2 ** i), steps = STEPS[i], from = FROM(i), to = TO(i);
     return Fn(() => {
-      const t = floor(uv().mul(U.atlas[i])).toConst(), probe = floor(t.div(dirs)).toConst(), dt = t.sub(probe.mul(dirs)).toConst();
+      const probe = floor(t.div(dirs)).toConst(), dt = t.sub(probe.mul(dirs)).toConst();
       const pq = this.probeOf(probe, s).toConst(), P = this.probeAt(pq), z = P.z.toConst(), n = P.n.toConst();
       const dir = octDir(dt.add(.5).div(dirs).mul(2).sub(1)).toConst();
       const out = vec4(0).toVar();
@@ -214,10 +237,10 @@ export class CascadesNode extends Node {
     })();
   }
   // each cascade 0 probe's irradiance over pi (its light over the side its surface faces, by the cosine), and its distance in alpha (0: none)
-  gather(atlN) {
+  gather(atlN, probe) {
     const U = this.U;
     return Fn(() => {
-      const probe = floor(uv().mul(U.probes[0])).toConst(), P = this.probeAt(this.probeOf(probe, U.sp)), n = P.n.toConst();
+      const P = this.probeAt(this.probeOf(probe, U.sp)), n = P.n.toConst();
       const e = vec3(0).toVar();
       for (let y = 0; y < D0; y++) for (let x = 0; x < D0; x++) {
         const dir = octDir(vec2((x + .5) / D0 * 2 - 1, (y + .5) / D0 * 2 - 1));
@@ -230,10 +253,10 @@ export class CascadesNode extends Node {
   }
   // the probes' light smoothed over the 3 x 3 round each, `gap` probes apart, by how near each one's surface is to its own
   // (distance and normal); a probe with none stays none
-  smooth(src, gap) {
+  smooth(src, gap, probe) {
     const U = this.U;
     return Fn(() => {
-      const probe = floor(uv().mul(U.probes[0])).toConst(), c = src.load(ivec2(probe)).toConst(), n = this.normals.sample(this.probeOf(probe, U.sp)).xyz.toConst(), top = U.probes[0].sub(1);
+      const c = src.load(ivec2(probe)).toConst(), n = this.normals.sample(this.probeOf(probe, U.sp)).xyz.toConst(), top = U.probes[0].sub(1);
       const sum = vec3(0).toVar(), ws = float(0).toVar();
       for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
         const p = clamp(probe.add(vec2(i, j).mul(gap)), vec2(0), top).toConst(), v = src.load(ivec2(p)).toConst();
@@ -246,5 +269,10 @@ export class CascadesNode extends Node {
   }
   /** What it draws a frame: probes, rays (texels of all the cascades) and pictures. */
   get info() { const S = this.sizes; return S ? { probes: S.probes, rays: S.rays, cascades: CASCADES, spacing: this.spacing } : null; }
-  dispose() { super.dispose(); for (const t of [...this.pyr, ...this.atl, this.irr, this.irr2]) t.dispose(); for (const m of this.mats) m.dispose(); }
+  dispose() {
+    super.dispose();
+    for (const t of [...this.pyr, ...this.atl, this.irr, this.irr2]) t.dispose();
+    for (const m of this.mats) m.dispose();
+    for (const j of this.jobs) j.dispose();
+  }
 }

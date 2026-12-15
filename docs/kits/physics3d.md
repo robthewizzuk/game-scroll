@@ -166,7 +166,7 @@ More in docs/maker-kit.md: "Worlds, craft, soft things, cards and menus", "Big w
 
 ## In real games
 
-4 games use it (`node scripts/examples.mjs gs.physics3d` lists them). The shortest:
+5 games use it (`node scripts/examples.mjs gs.physics3d` lists them). The shortest:
 
 `src/games/totem-drop.js` (Totem Drop, floor, 864 lines):
 
@@ -200,20 +200,6 @@ const { World3D } = gs.physics3d;
 const { Ink } = gs.sketch;
 const { World3D } = gs.physics3d;
 // …
-    h.dead = true;
-    if (h.body) world.remove(h.body);
-// …
-    p.dead = true;
-    if (p.body) world.remove(p.body);
-// …
-  function buildWorld() {
     if (world) world.free();
     world = new World3D({ gravity: -K.gravity, smooth: true });
-// …
-
-    world.ground(hillColliderMesh, { friction: 0.28, bounce: 0.22, tag: 'hill', sound: 'stone' });
-    world.ground(pitGroup, { friction: 0.45, bounce: 0.2, tag: 'pit', sound: 'stone' });
-// …
-      m.position.set(0, 6.2, wz);
-      world.box(m, 19, 14, 0.4, { fixed: true, friction: 0, bounce: 0.05, tag: 'lane' });
 ```

@@ -42,6 +42,7 @@
 //  - v.marker(picture, { width }): find a picture in the room (a printed card, another screen).
 import { HDView, HD, pbr, surface, speckle, sun, THREE } from './hd3d.js';
 import { pause, built, later } from './slices.js';
+import { register } from './cleanup.js';
 import { startCamera, stopCamera, orientation, haptic } from './device.js';
 import { store } from '../util.js';
 import { prefs } from './prefs.js';
@@ -101,10 +102,11 @@ const GOOD = { TRACKING: 1, LIMITED: 1 };
 // One listener for every AR view, held weakly: a listener per view kept each dropped card's whole
 // scene in memory for the rest of the session.
 const views = new Set();
-if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) return;
+function stopViews() {
   for (const r of views) { const v = r.deref(); if (!v) views.delete(r); else try { v.off(); } catch (_) { /* best effort */ } }
-});
+}
+register('ar', { stop: stopViews, pause: stopViews });
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.hidden) stopViews(); });
 // The floor of the last round, in the AR session's own space: { y, src, sure }. The session and its
 // map of the room carry on between rounds and games, so the next round starts from it.
 let KEPT = null, TOLD = false;
@@ -231,14 +233,15 @@ export class ARView extends HDView {
     // calibration grid: a 6 m teal grid on the floor, shown while the player lines it up
     this.calGrid = new Mesh(new PlaneGeometry(6, 6), new MeshBasicMaterial({ map: gridTex(), color: TEAL, transparent: true, depthWrite: false, toneMapped: false }));
     this.calGrid.rotation.x = -Math.PI / 2; this.calGrid.position.y = FLOOR + .004; this.calGrid.visible = false; this.scene.add(this.calGrid);
-    this.eye = store.get(EYE_KEY, null); this.cal = null; this.chip = null;
+    // HDView.eye is the exposure meter. A rendered frame must not overwrite the player's floor height.
+    this.floorEye = store.get(EYE_KEY, null); this.cal = null; this.chip = null;
     // light estimate from the camera picture
     this.lightCv = null; this.lightN = 0; this.lum = .45; this.tint = [1, 1, 1];
     this.camState = 'off'; this.camera = null; this.yaw0 = null; this.yaw = 0; this.pitch = 0; this.sensor = false;
     this.camQ = new Quaternion(); this.nat = null; this.rect = null; this.noNative = false;
     this.ask = { depth: !!occlude, walls: !!mapWalls, light: light === 'real' ? 'real' : null };
     this.occ = null; this.depthShown = false; this.anchors = []; this.markers = []; this.sky = null;
-    views.add(new WeakRef(this));   // camera off when the app hides (one listener for all views, below)
+    this.cameraGeneration = 0; this.viewRef = new WeakRef(this);
   }
   /** Let a game react to quality changes (the kit already handles the sun's shadows). */
   onTier(fn) { this.gameTier = fn; return this; }
@@ -248,18 +251,24 @@ export class ARView extends HDView {
     // the camera was stopped by the app (round over, player left) without off(): ask for it again
     if (this.camState === 'on' && this.camera && this.camera.video.srcObject?.active === false) { this.camState = 'off'; this.camera = null; }
     if (this.camState !== 'off') return this;
+    views.add(this.viewRef);
+    const gen = ++this.cameraGeneration;
     this.camState = 'asking';
-    const web = () => startCamera().then(c => {
-      if (this.camState !== 'asking') { if (c) stopCamera(); return; }   // switched off while asking
+    const web = async () => {
+      this.webOpening = true;
+      const c = await startCamera();
+      if (gen !== this.cameraGeneration) return;
+      this.webOpening = false;
       this.camera = c; this.camState = c ? 'on' : 'denied';
-      if (c && this.eye == null) this.calibrate();   // first time with a camera: line up the floor
-    });
+      if (c && this.floorEye == null) this.calibrate();   // first time with a camera: line up the floor
+    };
     if (this.noNative) { web(); return this; }   // the player chose look-around mode (toLook)
     // native AR first (phone app with ARKit / ARCore), else the web camera with the gyro
     nativeStart(this, { ...this.ask, sync: true, floorDepth: true }).then(r => {
-      if (this.camState !== 'asking') { if (r.started) nativeStop(this); return; }
+      if (gen !== this.cameraGeneration) return;
+      if (r.reason === 'switched') { this.camState = 'off'; return; }
       if (r.started) {
-        this.camState = 'native'; this.nat = natState(this.eye ?? -FLOOR); this.cal = null; this.calGrid.visible = false;
+        this.camState = 'native'; this.nat = natState(this.floorEye ?? -FLOOR); this.cal = null; this.calGrid.visible = false;
         this.nat.on = { depth: !!r.depth, walls: !!r.walls, light: r.light === 'real' };   // (an older app answers none of these: all off)
         this.nat.sync = !!r.sync;   // the phone shows the camera picture the 3D was drawn for (Android)
         this.nat.fps = r.fps | 0;   // pictures a second the camera takes, where the phone says (Android)
@@ -275,7 +284,9 @@ export class ARView extends HDView {
   }
   /** Stop the camera (call from reset() and before api.over()). Denied stays denied for this game. */
   off() {
-    if (this.camState === 'on' || this.camState === 'asking') stopCamera();
+    views.delete(this.viewRef); this.cameraGeneration++;
+    if (this.webOpening) { stopCamera(); this.webOpening = false; }
+    this.camera?.stop();
     nativeStop(this); this.nat = null; this.letGo();
     if (this.cal?.world) { this.cal = null; this.calGrid.visible = false; }   // lining the floor up by hand in world mode
     if (this.camState !== 'denied') this.camState = 'off'; this.camera = null; return this;
@@ -287,10 +298,11 @@ export class ARView extends HDView {
   toLook() {
     if (!this.nat) return this;
     this.noNative = true; this.nat = null; this.letGo(); this.cal = null; this.calGrid.visible = false; this.yaw0 = null;
+    const gen = ++this.cameraGeneration;
     this.camState = 'asking';
     // the phone has to let go of the camera before the page can have it
     Promise.resolve(nativeStop(this)).then(() => new Promise(r => setTimeout(r, 250))).then(() => {
-      if (this.camState !== 'asking') return;   // switched off meanwhile
+      if (gen !== this.cameraGeneration) return;   // switched off meanwhile
       this.camState = 'off'; this.live();
     });
     return this;
@@ -387,7 +399,7 @@ export class ARView extends HDView {
     if (f.src === 'hand') this.feed(false);
     if (ev === 'moved') return;
     n.scan = false;
-    if (f.sure) { this.eye = Math.round(Math.max(EYE_MIN, Math.min(EYE_MAX, f.py0 - f.floor)) * 100) / 100; store.set(EYE_KEY, this.eye); }   // the usual phone height, for next time's first guess
+    if (f.sure) { this.floorEye = Math.round(Math.max(EYE_MIN, Math.min(EYE_MAX, f.py0 - f.floor)) * 100) / 100; store.set(EYE_KEY, this.floorEye); }   // the usual phone height, for next time's first guess
     if (this.cal) return;   // being lined up by hand: the grid is showing already
     // the grid shows on the floor for a moment: teal for a real floor, amber for an estimate
     n.est = !(f.sure || (ev === 'kept' && f.kept?.sure)); n.shown = 1.8; n.grow = 0;
@@ -724,7 +736,7 @@ export class ARView extends HDView {
     return this;
   }
   /** How high the phone is held above the floor, in metres. */
-  get eyeH() { return this.nat?.has ? this.cam.position.y - FLOOR : this.cal ? this.cal.eye : this.eye ?? -FLOOR; }
+  get eyeH() { return this.nat?.has ? this.cam.position.y - FLOOR : this.cal ? this.cal.eye : this.floorEye ?? -FLOOR; }
   /** Where the phone is (the camera position). */
   get eyePos() { return this.cam.position; }
 
@@ -737,7 +749,7 @@ export class ARView extends HDView {
     if (this.cal) return this;
     const n = this.nat, g = this.calGrid;
     if (n) { if (!n.has || n.ff.floor == null) return this; this.cal = { world: true, fy: n.ff.floor, y0: n.ff.floor, drag: null, moved: 0 }; }
-    else { this.cal = { eye: this.eye ?? -FLOOR, drag: null, moved: 0 }; g.scale.setScalar(1); g.material.opacity = 1; g.material.color.set(TEAL); g.position.set(0, FLOOR + .004, 0); }
+    else { this.cal = { eye: this.floorEye ?? -FLOOR, drag: null, moved: 0 }; g.scale.setScalar(1); g.material.opacity = 1; g.material.color.set(TEAL); g.position.set(0, FLOOR + .004, 0); }
     g.visible = true;
     return this;
   }
@@ -776,8 +788,8 @@ export class ARView extends HDView {
       c.drag = null;
       if (c.moved >= 8) return true;
       if (on(c.done)) {
-        if (c.world) { if (c.fy !== c.y0) { this.eye = Math.round(Math.max(EYE_MIN, Math.min(EYE_MAX, n.ff.py - c.fy)) * 100) / 100; store.set(EYE_KEY, this.eye); } n.shown = 0; }
-        else { this.eye = Math.round(c.eye * 100) / 100; store.set(EYE_KEY, this.eye); }
+        if (c.world) { if (c.fy !== c.y0) { this.floorEye = Math.round(Math.max(EYE_MIN, Math.min(EYE_MAX, n.ff.py - c.fy)) * 100) / 100; store.set(EYE_KEY, this.floorEye); } n.shown = 0; }
+        else { this.floorEye = Math.round(c.eye * 100) / 100; store.set(EYE_KEY, this.floorEye); }
         this.cal = null; this.calGrid.visible = false; haptic('success');
       } else if (c.world && on(c.again)) {
         // forget the floor and search again

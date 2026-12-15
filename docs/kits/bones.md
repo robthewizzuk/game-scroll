@@ -2,6 +2,9 @@
 
 2D bone characters: poses, blends, clips, IK, wobble.
 
+A clip can take a [`gs.anim.Cues`](../animation-cues.md) track. Its markers use the clip's time,
+speed and loop. A change of clip cancels any open range.
+
 `gs.bones.Rig`: 2D bone characters (`bone`, `pose`, `blend`, `clip`/`play`, `reach` IK, `look`, `wobble`, `kick`, `draw`).
 
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
@@ -22,7 +25,8 @@ From `src/gamescroll.d.ts` (`BonesPart`), where every option and field is descri
   - `pose(angles: Record<string, number>, o?: { rest?: boolean }): this`
   - `snapshot(): Record<string, number>`
   - `blend(a: Record<string, number>, b: Record<string, number>, t: number): this`
-  - `clip(name: string, c: { len: number; loop?: boolean; keys: Record<string, [number, number][]>; ease?: (t: number) => number; events?: [number, string][] }): this`
+  - `readonly cues?: Cues | null`
+  - `clip(name: string, c: { len: number; loop?: boolean; keys: Record<string, [number, number][]>; ease?: (t: number) => number; events?: [number, string][]; cues?: Cues }…`
   - `play(name: string, o?: { fade?: number; speed?: number; from?: number }): this`
   - `stop(): this`
   - `on(ev: string, fn: (rig: Rig, clip?: string) => void): this`

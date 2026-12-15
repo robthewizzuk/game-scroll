@@ -17,6 +17,8 @@
 //  - v.persp(fov): a free perspective camera (runners, racers) the game moves itself; use
 //    v.toScreen(x, y, z) to place 2D HUD effects over 3D things.
 import { timed } from './prof.js';
+import { ownOnDraw } from './cleanup.js';
+import { releaseScene } from './scene-release.js';
 import { BODY_LAYER } from './scene-list.js';
 import {
   Scene, Color, Fog, OrthographicCamera, PerspectiveCamera, DirectionalLight, HemisphereLight,
@@ -121,9 +123,10 @@ export function toon(col, { glow = 0, opacity = 1 } = {}) {
 }
 /** Unlit flat colour (sky cards, light beams, view cones). */
 export function flat(col, opacity = 1, { side = 0, depthWrite } = {}) {
-  const k = 'f' + col + '|' + opacity + '|' + side;
+  depthWrite ??= opacity >= 1;
+  const k = 'f' + col + '|' + opacity + '|' + side + '|' + depthWrite;
   let m = mats.get(k);
-  if (!m) { m = retro(new MeshBasicMaterial({ color: col, transparent: opacity < 1, opacity, side: side ? DoubleSide : 0, depthWrite: depthWrite ?? opacity >= 1 })); mats.set(k, m); }
+  if (!m) { m = retro(new MeshBasicMaterial({ color: col, transparent: opacity < 1, opacity, side: side ? DoubleSide : 0, depthWrite })); mats.set(k, m); }
   return m;
 }
 
@@ -252,7 +255,7 @@ function shadowSetup(v, s = v.sun.shadow) {
     base.call(this, fake);
   };
 }
-const _fwd = new Vector3(), QBG = new Color();
+const _fwd = new Vector3(), QBG = new Color(), savedClear = new Color();
 function fitSun(v) {
   const f = v.fit, cam = v.cam, s = v.sun.shadow, sc = s.camera;
   if (v.mode === 'board') { f.c.set(0, 0, 0); f.r = Math.hypot(v.W, v.H / (v.sin || 1)) / 2 * 1.2; f.snap = false; }
@@ -319,9 +322,35 @@ export class View {
     // a board view's bare background is its floor: it takes shadows too. Drawn before everything else and
     // with no depth, so whatever the game draws there (a floor of its own) covers it.
     const cm = new ShadowMaterial({ color: 0x000000, opacity: .2, depthTest: false, depthWrite: false });
+    this._private = [cm];
     cm.transparent = false; cm.blending = CustomBlending; cm.blendSrc = SrcAlphaFactor; cm.blendDst = OneMinusSrcAlphaFactor; cm.blendSrcAlpha = ZeroFactor; cm.blendDstAlpha = OneFactor;   // (the canvas stays solid under the shadow)
     const ct = this.catcher = new Mesh(G.plane, cm); ct.layers.set(1); ct.renderOrder = -1e9; ct.receiveShadow = true; ct.frustumCulled = false; ct.visible = false; dressed.add(ct);
     this.scene.add(ct);
+    ownOnDraw(this);
+  }
+  // The host retires a view when its last card leaves. A game may keep the view
+  // in its module and draw it again. Three can re-upload the fan and catcher,
+  // but it needs null shadow targets to allocate new maps on the next draw.
+  free() {
+    if (this._retiring) return;
+    this._retiring = true;
+    this._shaderEpoch = (this._shaderEpoch || 0) + 1;
+    releaseScene(this, this._gpuRenderer);
+    this._gpuRenderer = null;
+    // r187's GPU light node can dispose its map during the light's dispose
+    // event, before DirectionalLight itself calls shadow.dispose().
+    const gpu = this.shades.gpu;
+    if (gpu?.map) {
+      const forget = e => { e.target.removeEventListener('dispose', forget); gpu.map = null; };
+      gpu.map.addEventListener('dispose', forget);
+    }
+    this.sun.dispose();
+    for (const sh of Object.values(this.shades)) if (sh) {
+      if (sh !== this.sun.shadow) sh.dispose();
+      sh.map = sh.mapPass = null;
+    }
+    // G, toon(), flat() and the game's own prefabs can belong to other scenes.
+    for (const item of this._private) item.dispose();
   }
   /**
    * Tilted top-down view of a W x H floor. elev = camera angle above the horizon (radians).
@@ -422,7 +451,8 @@ export class View {
   fan(pts, col, a = .4, h = .3) {
     if (!this.kinds.has('__fan')) this.def('__fan', () => {
       const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array(64 * 9), 3));
-      const m = new Mesh(g, retro(new MeshBasicMaterial({ transparent: true, depthWrite: false, side: DoubleSide }))); m.frustumCulled = false; m.renderOrder = 1; m.layers.set(1); return m;
+      const m = new Mesh(g, retro(new MeshBasicMaterial({ transparent: true, depthWrite: false, side: DoubleSide }))); m.frustumCulled = false; m.renderOrder = 1; m.layers.set(1);
+      this._private.push(g, m.material); return m;
     });
     const m = this.put('__fan', [0, 0, 0]).children[0], arr = m.geometry.attributes.position.array, n = Math.min(pts.length, 64);
     const P = i => this.at(pts[i][0], pts[i][1], h);
@@ -473,6 +503,8 @@ export class View {
   }
   /** Render this frame into the 2D canvas context c (which uses the game's logical units). */
   render(c, w = this.W, h = this.H) {
+    ownOnDraw(this);
+    this._retiring = false;
     for (const p of this.pools.values()) for (let i = p.n; i < p.list.length; i++) p.list[i].visible = false;
     // WebGPU where the device has it and everything in the view has a WebGPU version (a view with something
     // that has none stays on WebGL from then on)
@@ -516,31 +548,45 @@ export class View {
     // (a retro look's few shades: the background's colour is one of them too)
     const bg0 = this.scene.background, cut = !!(look?.bits && bg0?.isColor);
     if (cut) { const n = (1 << look.bits) - 1; QBG.copy(bg0).convertLinearToSRGB(); this.scene.background = QBG.setRGB(Math.round(QBG.r * n) / n, Math.round(QBG.g * n) / n, Math.round(QBG.b * n) / n, SRGBColorSpace); }
-    if (G) {
-      G.fx.draw(G.r, this, pw, ph, { ink: inkU, cel: CEL });
-    } else {
-      const cv = r.domElement; if (cv.width !== pw || cv.height !== ph) r.setSize(pw, ph, false);
-      r.setRenderTarget(null); r.render(this.scene, cam);
-      if (this.ink !== false) {
-        // normals + depth pass at the same size, then the ink pass on top
-        inkSetup();
-        if (!normRT || normRT.width !== pw || normRT.height !== ph) {
-          normRT?.dispose(); normRT = new WebGLRenderTarget(pw, ph, { depthTexture: new DepthTexture(pw, ph) });
-          normRT.depthTexture.type = UnsignedIntType;
-        }
-        const bg = this.scene.background; this.scene.background = null; this.scene.fog = null; this.scene.overrideMaterial = normMat;
-        r.shadowMap.autoUpdate = false;   // (the shadow map is this frame's already)
-        cam.layers.set(0); r.setRenderTarget(normRT); r.setClearColor(0x8080ff, 1); r.clear(); r.render(this.scene, cam);
-        r.shadowMap.autoUpdate = true;
-        this.scene.background = bg; this.scene.fog = fog; this.scene.overrideMaterial = null; cam.layers.enableAll(); cam.layers.disable(BODY_LAYER); r.setRenderTarget(null);
-        inkU.tN.value = normRT.texture; inkU.tD.value = normRT.depthTexture;
-        r.autoClear = false; r.render(inkQuad, inkCam); r.autoClear = true;
-      }
-    }
-    if (cut) this.scene.background = bg0;
-    c.save(); c.imageSmoothingEnabled = !look || look.smooth; copyFrame(r, c, 0, 0, pw, ph, 0, 0, w, h); c.restore();
+    try {
+      if (G) {
+        this._gpuRenderer = G.r;   // keep track even if the view later falls back to WebGL
+        G.fx.draw(G.r, this, pw, ph, { ink: inkU, cel: CEL });
+      } else drawGL(r, this, pw, ph);
+    } finally { if (cut) this.scene.background = bg0; }
+    c.save();
+    try { c.imageSmoothingEnabled = !look || look.smooth; copyFrame(r, c, 0, 0, pw, ph, 0, 0, w, h); }
+    finally { c.restore(); }
     if (look?.scan) scanlines(c, w, h, ph, look.scan);
   }
+}
+
+function drawGL(r, { scene, cam, ink }, pw, ph) {
+  const cv = r.domElement; if (cv.width !== pw || cv.height !== ph) r.setSize(pw, ph, false);
+  r.setRenderTarget(null); r.render(scene, cam);
+  if (ink === false) return;
+  // Normals + depth pass at the same size, then the ink pass on top. The
+  // next card shares this renderer even if drawing this one throws.
+  inkSetup();
+  if (!normRT || normRT.width !== pw || normRT.height !== ph) {
+    normRT?.dispose(); normRT = new WebGLRenderTarget(pw, ph, { depthTexture: new DepthTexture(pw, ph) });
+    normRT.depthTexture.type = UnsignedIntType;
+  }
+  const { background, fog, overrideMaterial } = scene, mask = cam.layers.mask;
+  const { autoUpdate } = r.shadowMap, { autoClear } = r, alpha = r.getClearAlpha();
+  r.getClearColor(savedClear);
+  try {
+    scene.background = null; scene.fog = null; scene.overrideMaterial = normMat;
+    r.shadowMap.autoUpdate = false;   // (the shadow map is this frame's already)
+    cam.layers.set(0); r.setRenderTarget(normRT); r.setClearColor(0x8080ff, 1); r.clear(); r.render(scene, cam);
+  } finally {
+    r.shadowMap.autoUpdate = autoUpdate;
+    scene.background = background; scene.fog = fog; scene.overrideMaterial = overrideMaterial;
+    cam.layers.mask = mask; r.setRenderTarget(null); r.setClearColor(savedClear, alpha);
+  }
+  inkU.tN.value = normRT.texture; inkU.tD.value = normRT.depthTexture;
+  try { r.autoClear = false; r.render(inkQuad, inkCam); }
+  finally { r.autoClear = autoClear; }
 }
 
 // Which materials have a WebGPU version: three's own, and the kit's looks that toon3d-gpu.js has twins for.

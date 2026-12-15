@@ -1,6 +1,6 @@
 // Game controllers (Bluetooth or USB pads: Xbox, PlayStation, Switch, phone clip-on controllers).
-// The app already turns a pad into keys for every game: the d-pad and left stick are the arrow
-// keys, A is Space, B is 'x', X is 'z', Y is 'c', Start pauses. A game with key(k, down) works
+// By default the d-pad and left stick send arrow keys. An active 'leftStick' action uses that
+// stick directly. A is Space, B is 'x', X is 'z', Y is 'c', Start pauses. A game with key(k, down) works
 // with a pad for free. For analog sticks and triggers, read the pad yourself:
 //
 //   const { pad, rumble } = gs.pad;
@@ -82,18 +82,31 @@ export const KEYS = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right
 // on one key, or a handheld's own buttons seen twice, send it once)
 let held = new Set(), was = new Set();
 const sent = new Set();   // the keys sent down (a button the app took is held but never sent)
+const dpad = { up: 12, down: 13, left: 14, right: 15 };
 /**
  * Called by the app once per frame. Sends key(k, down) for buttons, and tells it about start (pause),
  * a (play) and up / down (move through the feed). take(name) (optional): true where the app used a button
  * itself this frame (src/padnav.js: menus, the pointer), so it isn't sent as a key too. Kit use only.
  */
-export function pollPads(send, take) {
+export function pollPads(send, take, actions) {
   frameNo++;
   [was, held] = [held, was]; held.clear();
-  let start = false;
+  let start = false, direct;
   for (const g of list()) {
-    const p = read(g);
-    for (const n of Object.keys(KEYS)) if (p.held(n)) held.add(n);
+    const p = read(g), s = state.get(g.index);
+    // A map using the left stick gets its full analogue value. Suppress
+    // only the virtual arrows until neutral, including through a pause or
+    // context change. The physical D-pad remains independent.
+    if (s.poll !== frameNo - 1 || (!p.x && !p.y)) s.direct = false;
+    s.poll = frameNo;
+    if ((p.x || p.y) && (direct ??= !!actions?._usesLeftStick?.())) s.direct = true;
+    for (const n of Object.keys(KEYS)) if (p.held(n)) {
+      if (s.direct && dpad[n] != null) {
+        const b = g.buttons[dpad[n]];
+        if (!b?.pressed && !(b?.value > .5)) continue;
+      }
+      held.add(n);
+    }
     if (p.pressed('start')) start = true;
   }
   for (const [n, k] of Object.entries(KEYS)) {

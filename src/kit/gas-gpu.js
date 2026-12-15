@@ -8,11 +8,11 @@
 // two dozen rounds (jacobi); the flow gives way to it (project). gas.js explains each: the maths here is
 // the same line for line, so the two versions behave alike. Once a frame the light is worked out (the sun
 // through the smoke, and the glow of the flames spreading out) and the pictures are written; every few
-// frames the gas is copied back, four cells to one, for the gas's questions.
+// frames the gas is copied back in small blocks for the gas's questions.
 // Kit use only (hd3d-gpu.js exports gpuGas; hd3d-gpu-fx.js puts gasStage in the chain of screen passes).
-import { Storage3DTexture, Data3DTexture, HalfFloatType, LinearFilter, Matrix4, Vector2, Vector3, Vector4, Color } from 'three/webgpu';
+import { DataUtils, Storage3DTexture, Data3DTexture, HalfFloatType, LinearFilter, Matrix4, Vector2, Vector3, Vector4, Color } from 'three/webgpu';
 import {
-  Fn, instancedArray, instanceIndex, uniform, uniformArray, Loop, If, Break, int, uint, float, vec2, vec3, vec4, uvec3, max, min, abs, floor, length, dot, cross, exp, pow,
+  Fn, instancedArray, instanceIndex, uniform, uniformArray, Loop, If, Break, int, uint, float, vec2, vec3, vec4, uvec3, uvec4, packHalf2x16, max, min, abs, floor, length, dot, cross, exp, pow,
   select, clamp, mix, smoothstep, textureStore, texture3D, uv, rtt, getViewPosition, interleavedGradientNoise, screenCoordinate,
 } from 'three/tsl';
 import { SOURCES, SOLIDS, SOLID, IGNITE, HEAT, BURNS_AT, FLAME, SMOKE_MAX, VMAX, SHARP, NEAR, GAS, CHEB, CHEB_W, emptyField } from './gas.js';
@@ -33,7 +33,7 @@ export function gpuGas(F) {
   const fld = emptyField(S), ax = fld.nx, ay = fld.ny, az = fld.nz, acells = ax * ay * az;
   const Ub = instancedArray(cells, 'vec4'), Sb = instancedArray(cells, 'vec4'), U2b = instancedArray(cells, 'vec4'), S2b = instancedArray(cells, 'vec4'), S3b = instancedArray(cells, 'vec4'), Ob = instancedArray(cells, 'vec4'), Wb = instancedArray(cells, 'vec4');
   const Pb = instancedArray(cells, 'float'), P2b = instancedArray(cells, 'float'), Db = instancedArray(cells, 'float'), Mb = instancedArray(cells, 'float'), Bb = instancedArray(cells, 'uint');
-  const Lb = instancedArray(lcells, 'vec4'), L2b = instancedArray(lcells, 'vec4'), Ab = instancedArray(acells * 2, 'vec4');
+  const Lb = instancedArray(lcells, 'vec4'), L2b = instancedArray(lcells, 'vec4'), Ab = instancedArray(acells * 2, 'uvec4');
   const tex3 = (a, b, c) => { const t = new Storage3DTexture(a, b, c); t.type = HalfFloatType; t.magFilter = t.minFilter = LinearFilter; t.generateMipmaps = false; return t; };
   const densT = tex3(nx, ny, nz), lightT = tex3(lx, ly, lz);
   const rows = n => Array.from({ length: n }, () => new Vector4());
@@ -233,12 +233,25 @@ export function gpuGas(F) {
   const litA = lit(Lb, L2b), litB = lit(L2b, Lb);
   // the picture the gas is drawn from: smoke, heat, tinted smoke, fuel
   const bake = pass(cells, () => { const [i, j, k] = xyz(), s = Sb.element(int(instanceIndex)); textureStore(densT, uvec3(i, j, k), vec4(s.x, s.y, s.w, s.z)).toWriteOnly(); });
-  // the gas four cells to one, for the questions (gas.js Gas.read)
+  // Keep the same 32 bytes per 4³ block. Half-float pairs leave room for
+  // eight 2³ smoke averages, so a narrow plume survives the readback.
+  const smoke = fld.smoke = { lanes: 1, nx: ax * 2, ny: ay * 2, nz: az * 2, h: S.h * 2,
+    ox: S.ox, oy: S.oy, oz: S.oz, S: new Float32Array(acells * 8) };
   const answers = pass(acells, () => {
     const c = int(instanceIndex), X = c.mod(ax), Y = c.div(ax).mod(ay), Z = c.div(ax * ay), s = vec4(0).toVar(), u = vec4(0).toVar();
-    // (the flow's spare fourth number: how much of the cell is flame, for gas.glow)
-    Loop(4, 4, 4, ({ i, j, k }) => { const q = at(min(X.mul(4).add(i), nx - 1), min(Y.mul(4).add(j), ny - 1), min(Z.mul(4).add(k), nz - 1)).toVar(), sq = Sb.element(q); s.addAssign(sq); u.addAssign(vec4(Ub.element(q).xyz, max(float(0), sq.y.sub(FLAME)))); });
-    Ab.element(c.mul(2)).assign(s.div(64)); Ab.element(c.mul(2).add(1)).assign(u.div(64));
+    const d = Array.from({ length: 8 }, () => float(0).toVar());
+    Loop(2, 2, 2, ({ i, j, k }) => {
+      const x = X.mul(4).add(i), y = Y.mul(4).add(j), z = Z.mul(4).add(k);
+      for (let n = 0; n < 8; n++) {
+        const q = at(min(x.add((n & 1) * 2), nx - 1), min(y.add(n & 2), ny - 1), min(z.add((n & 4) >> 1), nz - 1)).toVar();
+        const sq = Sb.element(q).toVar();
+        d[n].addAssign(sq.x); s.addAssign(sq);
+        u.addAssign(vec4(Ub.element(q).xyz, max(float(0), sq.y.sub(FLAME))));
+      }
+    });
+    const pair = n => packHalf2x16(vec2(d[n], d[n + 1]).div(8));
+    Ab.element(c.mul(2)).assign(uvec4(packHalf2x16(s.xy.div(64)), packHalf2x16(s.zw.div(64)), packHalf2x16(u.xy.div(64)), packHalf2x16(u.zw.div(64))));
+    Ab.element(c.mul(2).add(1)).assign(uvec4(pair(0), pair(2), pair(4), pair(6)));
   });
 
   // (the rounds, as gas.js pressure(): a plain one, then Chebyshev's; an even count ends in Pb, which project reads)
@@ -251,15 +264,26 @@ export function gpuGas(F) {
   const lo = new Vector3(S.ox, S.oy, S.oz), size = new Vector3(nx * S.h, ny * S.h, nz * S.h), lk = new Vector3(nx / (2 * lx), ny / (2 * ly), nz / (2 * lz));
   const pseudo = { enabled: false, needsSwap: false, setSize() {}, render() {}, gsFx: { kind: 'gas', id: 0 }, gas: F };   // the gas's place in the view's chain of screen passes (gasStage below)
   const copy = r => {
+    const { stamp, steps } = S;
     r.compute(answers);
     return reading = r.getArrayBufferAsync(Ab.value).then(buf => {
-      const A = new Float32Array(buf), fs = fld.S, fu = fld.U;
-      for (let q = 0; q < acells; q++) { const o = q * 8, a = q * 4; fs[a] = A[o]; fs[a + 1] = A[o + 1]; fs[a + 2] = A[o + 2]; fs[a + 3] = A[o + 3]; fu[a] = A[o + 4]; fu[a + 1] = A[o + 5]; fu[a + 2] = A[o + 6]; fu[a + 3] = A[o + 7]; }
-      fld.steps = S.steps; if (F.twin?.sim === S) F.read(fld);
+      if (F.twin?.buffers?.Sb !== Sb || stamp !== S.stamp || F.fresh) return;   // cleared or replaced during the read
+      const A = new Uint16Array(buf), half = DataUtils.fromHalfFloat, D = smoke.S;
+      const row = smoke.nx, layer = row * smoke.ny;
+      for (let q = 0; q < acells; q++) {
+        const o = q * 16, a = q * 4;
+        for (let i = 0; i < 4; i++) { fld.S[a + i] = half(A[o + i]); fld.U[a + i] = half(A[o + 4 + i]); }
+        const j = (q / ax) | 0, p = 2 * (q % ax + j % ay * row + ((j / ay) | 0) * layer);
+        D[p] = half(A[o + 8]); D[p + 1] = half(A[o + 9]);
+        D[p + row] = half(A[o + 10]); D[p + row + 1] = half(A[o + 11]);
+        D[p + layer] = half(A[o + 12]); D[p + layer + 1] = half(A[o + 13]);
+        D[p + layer + row] = half(A[o + 14]); D[p + layer + row + 1] = half(A[o + 15]);
+      }
+      fld.steps = steps; F.read(fld);
     }).catch(() => {}).finally(() => { reading = null; });
   };
   return {
-    densT, lightT, lo, size, lk, buffers: { Ub, Sb, Pb, Bb, Ob },
+    densT, lightT, lo, size, lk, buffers: { Ub, Sb, Pb, Bb, Ob, Ab },
     /** Puts the gas in the view's chain of screen passes (or takes it out). */
     show(on) { const v = F.view, ex = v.extras ||= [], i = ex.indexOf(pseudo); if (on && i < 0) ex.push(pseudo); else if (!on && i >= 0) ex.splice(i, 1); },
     /** Runs n steps on the graphics chip, with what gas.js has ready: the sources, the solid things and the world as they are now. */
@@ -289,7 +313,7 @@ export function gpuGas(F) {
         r.compute([flip ? litB : litA, bake]); flip = !flip;
       }
       GAS.backend = 'gpu'; GAS.cells = cells;
-      // every few frames the gas is copied back, four cells to one, for the gas's questions
+      // Keep the previous readback interval. Skip a copy if the last one is still pending.
       if (++frame % 6 === 0 && !reading && n) copy(r);
     },
     /** A promise that the gas's answers are up to date with the graphics chip (tests). */

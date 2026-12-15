@@ -66,7 +66,7 @@ Settings (also `rig.set({...})`): `distance`, `height`, `side`, `look`, `lag`, `
 
 1 game uses it (`node scripts/examples.mjs gs.camera` lists them). The shortest:
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
 
 ```js
 const { Cover3D, TakeCover } = gs.tactics;
@@ -76,6 +76,12 @@ const { CameraRig, GunRig } = gs.camera;
     camRig = new CameraRig(v, { mode: 'chase', distance: 5.8, height: 2.3, look: 1.35, lag: 0.14, walls: world, fov: 60 });
     gunRig = new GunRig(v, fpWeapons.pistol, { kind: 'pistol', rig: camRig });
 // …
+    feel.lose();
+    camRig?.shake(0.6);
+// …
+      updateWieldModels();
+      if (gunRig && ARSENAL[kind]?.gun && fpWeapons[kind]) gunRig.draw?.();
+// …
       if (fpWeapons[k] && gunRig.model !== fpWeapons[k] && hasGun) {
         gunRig.hold(fpWeapons[k], k);
 // …
@@ -84,10 +90,4 @@ const { CameraRig, GunRig } = gs.camera;
 // …
       } else {
         camRig.to('shoulder', 0.14, { distance: 2.45, height: 1.66, side: 0.62, look: 1.5, lag: 0.05, walls: world });
-// …
-      v.aiming = 0;
-      camRig.to('chase', 0.2, { distance: 5.8, height: 2.3, look: 1.35, walls: world });
-// …
-    sounds.boom?.();
-    camRig.shake(0.55);
 ```

@@ -99,7 +99,7 @@ From [Cliffs, caves and overhangs](../maker-kit.md#cliffs-caves-and-overhangs):
 
 1 game uses it (`node scripts/examples.mjs gs.climb` lists them). The shortest:
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
 
 ```js
 const { Boat, Hover } = gs.craft;
@@ -107,6 +107,18 @@ const { Swimmer } = gs.climb;
 // …
     hide = new TakeCover(cover);
     swim = new Swimmer({ height: 1.8, water: metro.water, world });
+// …
+    if (!alreadySeated) activeCarMesh.putIn?.(activeLead.body, seatName);
+    swim.reset();
+// …
+    if (!alreadySeated) boatMesh.putIn?.(activeLead.body, 'helm', { from: swim.state !== 'out' ? 'water' : undefined });
+    swim.reset();
+// …
+    if (!alreadySeated) heliMesh.putIn?.(activeLead.body, 'pilot');
+    swim.reset();
+// …
+    leadIdx = 1 - leadIdx;
+    swim.reset();
 // …
       hide.reset();
       swim.reset();

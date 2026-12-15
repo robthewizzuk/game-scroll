@@ -10,7 +10,7 @@ import { looks, growScreen } from '../looks.js';
 import { pause, built, loading } from '../slices.js';
 import { plant, plantHeight, ivy as growIvy, weeds as growWeeds, PLANT_KINDS } from './plants.js';
 import { linksFor } from '../links.js';
-import { solidify, solidPicture, SOLID_LEAVES } from './solid-cards.js';
+import { solidify, solidLevels, solidPicture, SOLID_LEAVES } from './solid-cards.js';
 
 // (links.js) with no wind or bend given, a plant sways in the Wind the game made and is brushed aside through the Marks it made
 // (made before the plant); false: a breeze of its own, and nothing brushes it
@@ -67,10 +67,13 @@ function leafMat(type, colour, wind, part = null, solid = false) {
  * options are in plants.js. A Group (branches + leaves, and fruit, flowers or moss for some), its foot at
  * y = 0. The same options again give a copy sharing shapes and materials.
  */
-export function tree(kind = 'oak', o = {}) {
+export function tree(kind = 'oak', o = {}) { return makeTree(kind, o); }
+// City opening: expose the cached uncut leaves without constructing a live tree.
+export function prepareTree(kind, options, prepare) { makeTree(kind, options, prepare); }
+function makeTree(kind, o, prepare = null) {
   o = found(o);
   if (!TREE_KINDS.includes(kind)) throw new Error(`gs.models.tree: no tree '${kind}' (try ${TREE_KINDS.join(', ')})`);
-  if (PLANT_KINDS.includes(kind)) return plant(kind, { ...o, leaves: o.leaves ?? o.colour ?? o.color, height: o.height ?? (o.size === 'small' ? .6 : o.size === 'large' ? 1.4 : 1) * plantHeight(kind) }, sway, tick);
+  if (PLANT_KINDS.includes(kind)) return plant(kind, { ...o, leaves: o.leaves ?? o.colour ?? o.color, height: o.height ?? (o.size === 'small' ? .6 : o.size === 'large' ? 1.4 : 1) * plantHeight(kind) }, sway, tick, prepare);
   if (!lib) throw new Error('gs.models.tree: not loaded yet (make trees in make() or reset())');
   const { size = 'medium', seed = 0, height = HEIGHT[kind] * (size === 'small' ? .6 : size === 'large' ? 1.4 : 1), leaves = o.colour ?? o.color ?? (kind === 'pine' ? '#3f6a3a' : '#5a8a3a'), bark = kind === 'aspen' ? '#c8c2b4' : '#6a5440', wind, bend } = o, part = fieldOf(bend);
   const key = JSON.stringify([kind, size, seed, height, bark]);
@@ -93,10 +96,15 @@ export function tree(kind = 'oak', o = {}) {
     if (made.size >= 48 && !loading()) made.delete(made.keys().next().value);
     made.set(key, parts); built();
   }
+  if (prepare) {
+    if (parts.solid === undefined) prepare(parts.lg, getLeafTexture(parts.type), parts.type);
+    return;
+  }
   const out = new Group(); out.name = 'tree:' + kind; out.userData.tree = kind;
   // (the leaves as solid shapes where their picture allows, solid-cards.js: made once, lg stays the cards they were cut from)
-  if (parts.solid === undefined && SOLID_LEAVES.on) parts.solid = solidify(parts.lg, getLeafTexture(parts.type), parts.type);
+  if (parts.solid === undefined && SOLID_LEAVES.on) parts.solid = solidify(parts.lg, getLeafTexture(parts.type), parts.type, 0, true);
   const solid = SOLID_LEAVES.on ? parts.solid : null;
+  if (solid && !o.cityLod) solidLevels(solid);   // including a cached tree first made for city props
   const b = new Mesh(parts.bg, parts.bm), l = new Mesh(solid || parts.lg, leafMat(parts.type, leaves, wind, part, !!solid));
   b.castShadow = b.receiveShadow = l.castShadow = l.receiveShadow = true; b.name = 'branches'; l.name = 'leaves';
   if (solid) l.userData.noAO = true;   // (kept out of the shade worked out from the screen, as the cut-out cards are: solid-cards.js)

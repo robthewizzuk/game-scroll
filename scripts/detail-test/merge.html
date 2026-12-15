@@ -1,4 +1,4 @@
-<!doctype html><meta charset="utf-8"><body style="margin:0;background:#000">
+<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><body style="margin:0;background:#000">
 <script type="module">
 // Many kinds of gs.props drawn as one (src/kit/props-merge.js, HD.gpuMerge), for scripts/detail-test.cjs --page merge --webgpu.
 // A street's worth of small things that share one plain material (crates, posts, bins, cones and signal boxes, each with a
@@ -11,7 +11,7 @@
 // 4. The chip's lists: the camera's part holds fewer clusters than every view's.
 // 5. A kind made later joins the mesh without new shaders, and still draws as kind by kind.
 // 6. With shadows kept from frame to frame, as in a game, a copy hidden and one moved take their shadows with them.
-//   ?gpu  WebGPU (required)   ?tier=2   ?w=480&h=360   ?n=600 (copies a kind)
+//   ?gpu  WebGPU (required)   ?tier=2   ?w=480&h=360   ?n=600 (copies a kind)   ?rain  first draw in wet air
 import gs, { loadParts } from '../../src/gamescroll.js';
 import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
 import { MERGE } from '../../src/kit/props-merge.js';
@@ -58,7 +58,17 @@ try {
   const both = async () => { HD.gpuMerge = true; await settle(); const a = await draw(), ca = HD.info.calls; HD.gpuMerge = false; await settle(); const b = await draw(), cb = HD.info.calls; HD.gpuMerge = true; return { a, b, ca, cb }; };
 
   // 1. one mesh for the four plain kinds
-  pose(0); await settle();
+  pose(0);
+  if (Q.has('rain')) {
+    v.air({ wet: .65, haze: .003 });
+    await draw();
+    const first = [...v.merged.values()].map(pool => pool.mesh.material);
+    const versions = first.map(m => m.version);
+    check('the very first pooled draws have air', first.length && first.every(m => m.userData.gsLooks?.includes('air')));
+    await draw();
+    check('the second draw does not change those materials', first.every((m, i) => versions[i] === m.version));
+  }
+  await settle();
   const M = [...(v.merged?.values() || [])];
   info.merged = M.map(m => ({ members: m.members.map(o => o.name), mesh: m.mesh?.name }));
   check('the four kinds that share the plain material draw through one mesh, the rock as before', M.length === 1 && M[0].members.length === 4 && !M[0].members.some(o => o.name === 'props:rock'), JSON.stringify(info.merged));

@@ -296,7 +296,7 @@ import assert from 'node:assert/strict';
 {
   const { HDView } = await import('../../src/kit/hd3d.js');
   const { Mesh, MeshStandardMaterial, BoxGeometry } = await import('three');
-  const { noWait } = await import('../../src/kit/nowait.js');
+  const { noWait, noWaitFrame } = await import('../../src/kit/nowait.js');
   const makeView = () => {
     const v = new HDView();
     v.scene.add(new Mesh(new BoxGeometry(), new MeshStandardMaterial()));
@@ -345,6 +345,7 @@ import assert from 'node:assert/strict';
   };
   const x = a.scene.children.at(-1), y = b.scene.children.at(-1), z = x.clone();
   a.scene.add(z);
+  const stop = q.measureOpening();
   queue(a, x); queue(a, z); queue(b, y);
   await started;
   a.free();
@@ -355,5 +356,167 @@ import assert from 'node:assert/strict';
   assert.deepEqual(drawn, [y, z], 'a freed in-flight item never reaches bindings or pipelines');
   assert.equal(q.pending + q.has.size + gpu.gsBuilding, 0);
   assert.equal(gpu._precompilationState, null);
+  const counts = stop();
+  assert.deepEqual([counts.jobs, counts.built, counts.dropped, counts.failed], [4, 2, 2, 0]);
+  assert.equal(q.meter, null);
+
+  // A distant scene and its foreground can change the lighting key
+  // during the same opening frame. The player still sees the cover.
+  {
+    const visit = { cam: {}, warmVisibleFirst: true }, n = drawn.length;
+    let light = 0;
+    gpu._nodes.getCacheKey = () => light;
+    q.opening = true;
+    queue(visit, x.clone()); await gpu.gsCompiling;
+    light++;
+    queue(visit, x.clone()); await gpu.gsCompiling;
+    assert.equal(drawn.length, n + 2, 'a covered lighting change stays on the sliced build queue');
+    noWaitFrame(gpu);
+    q.opening = false; light++;
+    queue(visit, x.clone()); await gpu.gsCompiling;
+    assert.equal(drawn.length, n + 2, 'a new light in live play still draws the whole frame directly');
+    gpu._nodes.getCacheKey = zero;
+  }
+
+  // A main-view shader for a street batch can wait until one of its
+  // copies is in frame. A shadow camera always gets the original draw.
+  {
+    const { anyStreetCopy } = await import('../../src/kit/city-instances.js');
+    const { InstancedMesh, Matrix4, PerspectiveCamera, WebGPUCoordinateSystem } = await import('three');
+    const batch = new InstancedMesh(new BoxGeometry(), new MeshStandardMaterial(), 2);
+    batch.gsVisibleFrom = anyStreetCopy;
+    const matrix = new Matrix4(), cam = new PerspectiveCamera(60, 1, .1, 100);
+    cam.coordinateSystem = WebGPUCoordinateSystem; cam.updateProjectionMatrix();
+    cam.position.set(768, 0, -512); cam.updateMatrixWorld();
+    batch.position.copy(cam.position); batch.updateMatrixWorld();
+    batch.setMatrixAt(0, matrix.makeTranslation(-30, 0, -5));
+    batch.setMatrixAt(1, matrix.makeTranslation(30, 0, -5));
+    const visit = { cam, warmVisibleFirst: true };
+    const start = drawn.length;
+    queue(visit, batch);
+    await gpu.gsCompiling;
+    assert.equal(drawn.length, start, 'no shader requested for two copies straddling the view');
+    q.begin(false, visit);
+    try { gpu._renderObjectDirect(batch, batch.material, {}, cam.clone()); } finally { q.end(false); }
+    await gpu.gsCompiling;
+    assert.equal(drawn.length, start + 1, 'the caster still draws');
+    batch.setMatrixAt(1, matrix.makeTranslation(3, 0, -5));
+    queue(visit, batch); await gpu.gsCompiling;
+    assert.equal(drawn.length, start + 2, 'a corner of one copy enters the frame');
+    batch.setMatrixAt(1, matrix.makeTranslation(0, 0, 3));
+    assert.equal(batch.gsVisibleFrom(cam), false, 'a moving copy can leave');
+    cam.rotateY(Math.PI); cam.updateMatrixWorld();
+    assert.ok(batch.gsVisibleFrom(cam), 'a turn finds the copy again');
+    batch.count = 0;
+    assert.ok(!batch.gsVisibleFrom(cam), 'ignore stale matrices in empty slots');
+    batch.dispose(); batch.geometry.dispose(); batch.material.dispose();
+  }
+
+  // Queue telemetry must account for wall time once, even when a direct
+  // frame pipeline overlaps the entire drain of 40 queued pipelines.
+  const descriptor = Object.getOwnPropertyDescriptor(performance, 'now');
+  let ms = 0, n = 0, serial, slot, tail, frame;
+  const one = new Promise(r => { slot = r; }), rest = new Promise(r => { tail = r; });
+  const next = () => new Promise(resolve => setImmediate(resolve));
+  try {
+    Object.defineProperty(performance, 'now', { configurable: true, value: () => ms });
+    gpu.gsCompiling = new Promise(r => { serial = r; });
+    gpu._nodes.getForRenderAsync = () => { ms += .25; };
+    gpu._pipelines.getForRender = (_, promises) => promises.push(n++ ? rest : one);
+    q.opening = true;
+    const finish = q.measureOpening();
+    q.sink = [new Promise(r => { frame = r; })];
+    noWaitFrame(gpu);
+    for (let i = 0; i < 40; i++) queue(a, x.clone());
+    ms += 7; serial(); await next();
+    assert.equal(n, 40);
+    ms += 12; slot(); await next();
+    ms += 15; tail(); frame(); await gpu.gsCompiling;
+    assert.deepEqual(finish(), {
+      inherited: 0, jobs: 40, peakQueued: 40, built: 40, dropped: 0, failed: 0,
+      pipelines: 41, framePipelines: 1, peakInFlight: 41, yields: 0, capacityWaits: 1, longestCapacityMs: 12,
+      serialMs: 7, buildMs: 10, yieldMs: 0, capacityMs: 12, tailMs: 15,
+    });
+    gpu._pipelines.getForRender = noop;
+    gpu._nodes.getForRenderAsync = async (_, yieldNow) => { ms += 40; const p = yieldNow(); ms += 11; await p; };
+    const release = q.measureOpening();
+    queue(a, x.clone()); await gpu.gsCompiling;
+    const yielded = release();
+    assert.deepEqual([yielded.yields, yielded.yieldMs, yielded.buildMs], [1, 11, 40]);
+    const abandon = q.measureOpening();
+    queue(a, x.clone());
+    const left = abandon();
+    const newer = q.measureOpening();
+    await gpu.gsCompiling;
+    assert.equal(left.built, 0, 'late completion cannot mutate a finished snapshot');
+    assert.equal(newer().built, 0, 'an old job cannot count towards a later Play');
+    assert.equal(q.meter, null);
+  } finally {
+    if (descriptor) Object.defineProperty(performance, 'now', descriptor); else delete performance.now;
+  }
   console.log('gs.hd shader queues handle freed and reused views ok');
+}
+
+// Use the pinned Three implementation to catch changes to its internal key format.
+{
+  const { noWait, NOWAIT } = await import('../../src/kit/nowait.js');
+  const { default: RenderObject } = await import('three/src/renderers/common/RenderObject.js');
+  const { Mesh, MeshStandardMaterial, BoxGeometry, DoubleSide, Texture } = await import('three');
+  const nodes = {
+    getCacheKey: () => 11, getCustomProgramCacheKey: m => m.customProgramCacheKey(),
+    getForRenderCacheKey: ro => ro.initialCacheKey,
+  };
+  const r = { _currentSourceMaterial: null, _nodes: nodes, _renderObjectDirect() {}, _pipelines: {}, backend: { isWebGPUBackend: true }, contextNode: { id: 1, version: 0 } };
+  noWait(r);
+  const geometry = new BoxGeometry();
+  const make = (opts, context = 1) => {
+    const m = new MeshStandardMaterial(opts);
+    return new RenderObject(nodes, {}, r, new Mesh(geometry, m), m, {}, {}, geometry, { stateKey: context }, null);
+  };
+  const key = ro => nodes.getForRenderCacheKey(ro);
+  const a = make({}), b = make({ metalness: 1, roughness: 0, emissiveIntensity: 0, shadowSide: DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 });
+  assert.notEqual(a.initialCacheKey, b.initialCacheKey);
+  assert.equal(key(a), key(b));
+  assert.equal(b.material.metalness, 1);
+  assert.equal(b.material.roughness, 0);
+  assert.equal(b.getCacheKey(), b.initialCacheKey, 'real material and pipeline keys stay intact');
+  for (const c of [make({ map: new Texture() }), make({ side: DoubleSide }), make({ vertexColors: true }), make({}, 2)]) {
+    assert.notEqual(key(a), key(c), 'shader switches and render contexts stay distinct');
+  }
+  const own = make({});
+  own.material.customProgramCacheKey = () => 'pool-specific';
+  own.initialCacheKey = own.getCacheKey();
+  assert.equal(key(own), own.initialCacheKey);
+  b.material.vertexColors = true;
+  assert.equal(key(a), key(b), 'disposal keeps the original builder key');
+
+  // A few of Solis Bay's big lit materials differ only in an unused UV and
+  // how slim.js stores normals. The GPU still gets each mesh's exact layout.
+  const { BufferAttribute } = await import('three');
+  const air = ({ packed = false, uv = true, mapped = false, look = '|gsair', extra = false, morph = false, custom = false } = {}) => {
+    const g = new BoxGeometry(), count = g.attributes.position.count;
+    g.setAttribute('color', new BufferAttribute(new Float32Array(count * 3), 3));
+    if (packed) g.setAttribute('normal', new BufferAttribute(new Int8Array(count * 3), 3, true));
+    if (!uv) g.deleteAttribute('uv');
+    if (extra) g.setAttribute('mask', new BufferAttribute(new Float32Array(count), 1));
+    if (morph) g.morphAttributes.position = [g.attributes.position.clone()];
+    const m = new MeshStandardMaterial({ vertexColors: true, map: mapped ? new Texture() : null });
+    m.userData.gsLooks = ['air'];
+    if (custom) m.setupPosition = () => {};
+    m.customProgramCacheKey = function () { return this.onBeforeCompile.toString() + look; };
+    return new RenderObject(nodes, {}, r, new Mesh(g, m), m, {}, {}, g, { stateKey: 1 }, null);
+  };
+  const full = air(), packed = air({ packed: true, uv: false });
+  assert.equal(key(full), key(packed), 'the same float normals reach an untextured colour shader');
+  assert.notEqual(full.initialCacheKey, packed.initialCacheKey, 'the pipeline still sees the real layout');
+  assert.ok(full.geometry.attributes.uv && !packed.geometry.attributes.uv);
+  assert.equal(packed.geometry.attributes.normal.normalized, true);
+  assert.equal(packed.getCacheKey(), packed.initialCacheKey);
+  for (const opts of [{ mapped: true }, { look: '|gscarglass|gsair' }, { look: '|gsMerged7|gsair' }, { extra: true }, { morph: true }, { custom: true }])
+    assert.notEqual(key(air(opts)), key(air({ ...opts, uv: false })), 'maps, other looks and nonstandard layouts stay distinct');
+  assert.notEqual(key(air({ look: '|gsMerged1|gsair' })), key(air({ look: '|gsMerged2|gsair' })), 'each pool still has its own built state');
+  NOWAIT.shareAir = false;
+  assert.notEqual(key(air()), key(air({ packed: true, uv: false })), 'when off, new builders key on the full layout');
+  assert.equal(key(full), key(packed), 'old layouts keep their disposal keys');
+  NOWAIT.shareAir = true;
 }

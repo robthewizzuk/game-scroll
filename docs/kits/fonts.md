@@ -72,16 +72,44 @@ From [3D extras](../maker-kit.md#3d-extras):
 
 3 games use it (`node scripts/examples.mjs gs.fonts` lists them). The shortest:
 
-`src/games/mud-pie-duel.js` (Mud Pie Duel, Casual · Duel, 268 lines):
+`src/games/mud-pie-duel.js` (Mud Pie Duel, Casual · Duel, 282 lines):
 
 ```js
 import gs from '../gamescroll.js';
 const { Feel } = gs.effects, { Ready } = gs.rounds, { Brain } = gs.brains, { icon } = gs.icons, { font, use } = gs.fonts;
+// …
+  const feel = new Feel(), ready = new Ready({ eat: false });
+  use('Bangers');
+// …
+      icon(c, 'sparkles', 24, -92, 14, { color: '#ffd23f' });
+      c.fillStyle = '#ffd23f'; c.font = font('Bangers', 26); c.textAlign = 'center'; c.fillText('!', -24, -86);
+// …
+        c.globalAlpha = ready.playing ? 1 - ready.since / 1.5 : 1;
+        c.fillStyle = '#ffffff'; c.font = font('Bangers', 24); c.textAlign = 'center';
 ```
 
-`src/games/pup-school.js` (Pup School, Casual · Pet, 363 lines):
+`src/games/pup-school.js` (Pup School, Casual · Pet, 370 lines):
 
 ```js
 import gs from '../gamescroll.js';
 const { Feel } = gs.effects, { Ready } = gs.rounds, { Coach } = gs.brains, { icon } = gs.icons, { font, use } = gs.fonts;
+// …
+  let coach, coat, pupName, walk, things, idx, gap, passed, score, hearts, t, scroll, hold, mode, modeT, modeLen, cur, late, lessons, bubble, press, t
+  use('Fredoka');
+// …
+        glyph(c, bubble.o.plan, 0, -2, 34, INK[bubble.o.plan]);
+        if (bubble.gold) { blob(c, 25, -25, 10, 10, '#ffc21f'); c.fillStyle = '#5a3c00'; c.font = font('Fredoka', 15); c.textAlign = 'center'; c.textB
+// …
+        c.save(); c.translate(PUP + 58, GROUND - 142); const s = 1 + Math.sin(t * 10) * .06; blob(c, -18, 30, 3, 3, '#ffffff'); blob(c, -12, 22, 5, 5,
+        c.fillStyle = '#ffffff'; rr(c, -27, -27, 54, 50, 20); c.fill(); c.fillStyle = '#e8504a'; c.font = font('Fredoka', 34); c.textAlign = 'center';
+// …
+        glyph(c, trick, b.x + b.w / 2, b.y + down + 46, 42, '#ffffff');
+        c.fillStyle = '#ffffff'; c.font = font('Fredoka', 15); c.fillText(trick.toUpperCase(), b.x + b.w / 2, b.y + down + 88);
+// …
+        c.fillStyle = '#00000050'; rr(c, W / 2 - 150, 92, 300, walked ? 112 : 90, 18); c.fill();
+        c.fillStyle = '#ffffff'; c.font = font('Fredoka', 24); c.fillText(`Walk ${pupName} home`, W / 2, 118);
+        c.font = font('Fredoka', 15); c.fillText('The bubble shows the plan.', W / 2, 143);
+// …
+        c.fillText('Tap GRAB to take the treat.', W / 2, 164);
+        if (walked) { c.fillStyle = '#ffffffb0'; c.font = font('Fredoka', 13); c.fillText(`${walked} ${walked === 1 ? 'pup' : 'pups'} walked home so f
 ```

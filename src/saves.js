@@ -1,254 +1,271 @@
-// Save slots: every game gets its own save (unlocked levels, settings, a run to continue), through
-// api.save(data) / api.load(fallback) / api.clearSave() in make(api).
-//
-// Saves are kept per game, so one game can't read or change another's, and ride along in the
-// player's cloud save (Game Center / Play Games, via progress.section) so they follow the player to
-// a new phone. When two devices both saved a game, the newer save wins (a clear counts as a save).
-//
-// A save may be SAVE_MAX of JSON (8 KB; it was 2 KB). They're kept packed (deflate, by fflate), which
-// makes typical save data (the same keys over and over, lots of small numbers) three to six times
-// smaller, so the bigger limit costs the cloud save about what the old one did.
-//
-// For more than that there's a second, larger slot that stays on this phone: api.saveLocal(data) /
-// api.loadLocal(fallback) / api.clearLocal(), LOCAL_MAX of JSON (512 KB) each. It's for things that
-// are big and wouldn't be missed on a new phone: a built world, drawings, recorded runs to race.
-// It lives in the phone's database (IndexedDB), packed by the browser, and is read the first time a
-// game asks, which takes a moment: loadLocal() in make() or reset() makes the app wait for it the way
-// it waits for the physics engine (the card says "Loading…", then the game is made again).
-//
-// This is app-only code: games never import it (see src/game-modules.js), they only get the api.
-import { deflateSync, inflateSync, strToU8, strFromU8 } from 'fflate';
-import { store } from './util.js';
-import { progress } from './kit/progress.js';
-import { StillLoading } from './kit/lazy.js';
-import { currentOwner } from './kit/cleanup.js';
+// Host-only save slots. The game still gets six synchronous methods via make(api).
+// A true return accepts the new turn into memory. The host tracks persistence separately.
+import { deflateSync, inflateSync, strToU8 } from 'fflate';
+import { entryKey, progress, profileIssue, requireProfile, saveMap } from './kit/progress.js';
+import { editVersion, fits, header, idOf, listen, nextRecord, notify, order, SAVE_MAX, slotApi, status } from './save-record.js';
+import { localStatus, retryLocal } from './save-local.js';
+import { SAVE_INDEX, saveJournal } from './save-journal.js';
+export { LOCAL_MAX, SAVE_MAX } from './save-record.js';
+export { localSavesFor, _localFlushed, _forgetLocal } from './save-local.js';
 
-const KEY = 'gs_saves';
-/** Most a single game may save to its cloud slot, as JSON text. Saves for every game must fit in one cloud save. */
-export const SAVE_MAX = 8192;
-/** Most a single game may keep in its phone-only slot, as JSON text. */
-export const LOCAL_MAX = 512 * 1024;
+const slots = new Map();
+const packed = new WeakMap();   // compress once per record, even when another game's save changes
+const deflate = text => btoa(String.fromCharCode(...deflateSync(strToU8(text), { level: 6 })));
+let empty;
 
-// Packed saves: { t, v, z } where z is the JSON deflated, as base64 text. A save that packing doesn't
-// shrink (short ones) stays { t, v, d }. In memory every save is { t, v, d }.
-const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
-const unb64 = s => { const b = atob(s), u8 = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u8[i] = b.charCodeAt(i); return u8; };
-const packedOf = new WeakMap();   // a save in memory -> how it's stored (worked out once per save)
 function pack(rec) {
-  if (!rec || rec.gone || rec.d === undefined) return rec;
-  let p = packedOf.get(rec);
-  if (!p) {
-    p = rec;
-    try { const text = JSON.stringify(rec.d); if (text.length > 200) { const z = b64(deflateSync(strToU8(text), { level: 6 })); if (z.length < text.length * .9) p = { t: rec.t, ...(rec.v > 1 ? { v: rec.v } : {}), z }; } } catch { p = rec; }
-    packedOf.set(rec, p);
+  if (rec.gone && rec.v === 1) return rec;
+  if (packed.has(rec)) return packed.get(rec);
+  const { text, gone, ...stamp } = rec;
+  let value;
+  // Old shells drop the schema from a deletion, even on an unrelated save.
+  // They preserve packed rows verbatim and read this one as a versioned
+  // null. Only the explicit marker distinguishes a clear from save(null).
+  if (gone) value = { ...stamp, cleared: true, z: empty ||= deflate('null') };
+  else if (rec.from || text.length > 200) {
+    // The packed form also preserves the last edit schema across upgrades.
+    const z = deflate(text);
+    if (rec.from || z.length < text.length * .9) value = { ...stamp, z };
   }
-  return p;
+  value ||= { ...stamp, d: JSON.parse(text) };
+  packed.set(rec, value);
+  return value;
 }
-/** A stored save back to { t, v, d }, or null if it can't be read or is over the limit. */
-function unpack(rec) {
-  if (!rec || typeof rec !== 'object' || typeof rec.t !== 'number') return null;
-  if (rec.gone) return { t: rec.t, gone: true };
-  const v = Number.isInteger(rec.v) && rec.v > 1 ? { v: rec.v } : {};
+
+function unpack(row) {
+  const stamp = header(row);
+  if (!stamp || Object.keys(row).some(k => !['t', 'v', 'r', 'w', 'd', 'z', 'gone', 'cleared', 'from'].includes(k))) return null;
+  if (row.cleared !== undefined && (row.cleared !== true || stamp.v === 1 || row.gone || row.from !== undefined || row.z === undefined)) return null;
+  if (row.from !== undefined) {
+    if (row.gone || !stamp.r || !stamp.w || !Number.isSafeInteger(row.from) || row.from < 1 || row.from >= stamp.v) return null;
+    stamp.from = row.from;
+  }
+  if (row.gone) return row.d === undefined && row.z === undefined ? { ...stamp, gone: true } : null;
+  if ((row.d === undefined) === (row.z === undefined)) return null;
   try {
-    if (typeof rec.z === 'string') {
-      if (rec.z.length > SAVE_MAX * 1.5) return null;
-      const text = strFromU8(inflateSync(unb64(rec.z)));
-      if (text.length > SAVE_MAX) return null;
-      const out = { t: rec.t, ...v, d: JSON.parse(text) }; packedOf.set(out, rec); return out;
-    }
-    if (JSON.stringify(rec.d ?? null).length > SAVE_MAX) return null;
-    return { t: rec.t, ...v, d: rec.d ?? null };
+    let text;
+    if (row.z !== undefined) {
+      if (typeof row.z !== 'string' || row.z.length > SAVE_MAX * 1.5) return null;
+      const bytes = Uint8Array.from(atob(row.z), c => c.charCodeAt(0));
+      // Three bytes per code unit covers even a legacy Unicode slot. Leave a byte to detect truncation.
+      const raw = inflateSync(bytes, { out: new Uint8Array(SAVE_MAX * 3 + 1) });
+      if (raw.length > SAVE_MAX * 3) return null;
+      text = new TextDecoder('utf-8', { fatal: true }).decode(raw);
+      if (row.cleared) return text === 'null' ? { ...stamp, gone: true } : null;
+      JSON.parse(text);
+    } else text = JSON.stringify(row.d);
+    if (!fits(text, SAVE_MAX, stamp.r === undefined)) return null;
+    const rec = { ...stamp, text };
+    if (row.z !== undefined) packed.set(rec, { ...stamp, z: row.z });
+    return rec;
   } catch { return null; }
 }
-const packAll = () => { const out = {}; for (const [id, rec] of Object.entries(S)) out[id] = pack(rec); return out; };
 
-// gameId -> { t: time saved, d: the game's data } or { t, gone: true } after clearSave()
-let S = {};
-{
-  const kept = store.get(KEY, {});
-  if (kept && typeof kept === 'object' && !Array.isArray(kept)) for (const [id, rec] of Object.entries(kept)) { const r = unpack(rec); if (r) S[id] = r; }
-}
-const persist = () => store.set(KEY, packAll());
-
-let pending = 0;
-function changed() {   // tell the cloud save, a moment later so a burst of saves is one write
-  persist();
-  if (!pending) pending = setTimeout(() => { pending = 0; progress.touch(); }, 1500);
+function get(id) {
+  if (!slots.has(id)) slots.set(id, {});
+  return slots.get(id);
 }
 
-// Save versions: a game that changes what it saves gives its definition
-//   save: { version: 2, migrate(data, from) { ...return the data in the new shape } }
-// Each save remembers the version it was written with. load() hands older saves to migrate() first
-// (once per version step is up to the game: `from` says which version the data is), and keeps the
-// result. A save from a newer version of the game (the player's other phone has an update this one
-// doesn't) is left alone: load() returns the fallback and save() won't write over it until this
-// copy of the game is updated too. A migrate that throws or returns undefined gives the fallback.
+const journal = saveJournal(unpack, reconcile);
+let unread = false, lastIndex, edits = 0, hadStorage = false;
+// Check for changes made by another tab before a write. A quota failure leaves the last index
+// intact. On a failed or partial read keep good slots accessible but never replace the index.
+function refresh(force = false) {
+  let raw, index, waiting, installation, failed = false;
+  try {
+    installation = requireProfile();
+    const storage = globalThis.localStorage;
+    raw = storage?.getItem(SAVE_INDEX) ?? null;
+    try { waiting = journal.read(force || unread); } catch { failed = true; }
+    if (raw === lastIndex && !unread && !waiting && !failed && (raw !== null || !hadStorage)) return;
+    index = raw === null ? {} : JSON.parse(raw);
+    if (!index || typeof index !== 'object' || Array.isArray(index)) throw new Error('Invalid save index');
+  } catch {
+    unread = true;
+    notify();
+    return;
+  }
+  unread = failed;
+  const disk = new Map();
+  for (const [id, value] of Object.entries(index)) {
+    if (!entryKey(id)) { unread = true; continue; }
+    disk.set(id, { rec: unpack(value) });
+  }
+  // Include other tabs' committed turns even before a publisher has run.
+  for (const row of waiting || []) {
+    const prior = disk.get(row.id);
+    if (!prior || prior.rec && order(row.rec, prior.rec) > 0) disk.set(row.id, row);
+  }
+  const present = raw !== null || !!waiting?.length;
+  if (!failed) {
+    if (!present && hadStorage) slots.clear();   // the whole site was erased
+    hadStorage = present;
+  }
+  // A second tab may have written an older copy of the whole index. A real clear has a
+  // tombstone, so preserve known records missing from that copy for the next write or retry.
+  for (const [id, s] of slots) if (!disk.has(id)) {
+    if (s.rec && (present || failed)) { s.pending = true; s.bad = false; }
+    else if (!s.pending && !s.rejected) slots.delete(id);
+  }
+  let arrived = false;
+  for (const [id, { rec, edit }] of disk) {
+    // Recover other games from a partial index. Leave the original untouched until repaired.
+    const s = get(id);
+    s.bad = !rec;
+    if (!rec) { unread = true; continue; }
+    const change = order(rec, s.rec);
+    if (change < 0) { s.pending = true; continue; }
+    if (change > 0) {
+      if (edit !== undefined) arrived = true;
+      // A publisher writes this installation's turns straight to the
+      // index. The tab waiting for the cloud may never get a journal event.
+      // A conversion preserves the original edit and is not a new turn.
+      const localEdit = edit ?? (rec.w === installation && !rec.from);
+      s.edit = localEdit ? ++edits : 0;
+      s.migration = false;
+      s.blocked = false;
+      s.rec = rec;
+    }
+    s.pending = false;
+  }
+  lastIndex = raw;
+  notify();
+  if (arrived) progress.dirty();
+}
 
-/** The save api for one game (its definition, or just its id). Data must be JSON. */
-export function savesFor(game) {
-  const id = typeof game === 'string' ? game : game.id;
-  const ver = () => { const v = typeof game === 'object' && game.save && game.save.version; return Number.isInteger(v) && v > 0 ? v : 1; };
-  const verOf = rec => (Number.isInteger(rec?.v) && rec.v > 0 ? rec.v : 1);
-  const newer = () => S[id] && !S[id].gone && verOf(S[id]) > ver();
-  const write = d => { S[id] = { t: Math.max(Date.now(), (S[id]?.t || 0) + 1), v: ver(), d }; changed(); };
-  return {
-    /** Replaces the game's save. Returns false (and saves nothing) if it isn't JSON, is too big, or a newer version of the game saved last. */
-    save(data) {
-      let text;
-      try { text = JSON.stringify(data); } catch { console.warn(`[save] ${id}: data is not JSON`); return false; }
-      if (text === undefined) return false;
-      if (text.length > SAVE_MAX) { console.warn(`[save] ${id}: ${text.length} bytes, the limit is ${SAVE_MAX}`); return false; }
-      if (newer()) { console.warn(`[save] ${id}: the save is from a newer version of this game (${verOf(S[id])} > ${ver()}), so it is kept`); return false; }
-      write(JSON.parse(text));
-      return true;
-    },
-    /** A fresh copy of the game's save (brought up to this version), or `fallback` when it has none. */
-    load(fallback = null) {
-      const rec = S[id];
-      if (!rec || rec.gone) return fallback;
-      const from = verOf(rec), to = ver();
-      if (from > to) return fallback;
-      let d = JSON.parse(JSON.stringify(rec.d));
-      if (from < to) {
-        const m = typeof game === 'object' && game.save && game.save.migrate;
-        if (typeof m !== 'function') { console.warn(`[save] ${id}: save is version ${from}, the game is ${to} and has no migrate()`); return fallback; }
-        try { d = m(d, from); } catch (e) { console.warn(`[save] ${id}: migrate failed`, e); return fallback; }
-        if (d === undefined) return fallback;
-        let text; try { text = JSON.stringify(d); } catch { return fallback; }
-        if (text === undefined || text.length > SAVE_MAX) return fallback;
-        write(JSON.parse(text));
-        d = JSON.parse(text);
+function packAll() {
+  if (unread) throw new Error('Unreadable save index');
+  const out = Object.create(null);
+  for (const [id, s] of slots) if (s.rec) out[id] = pack(s.rec);
+  return out;
+}
+
+function persist() {
+  if (unread) { notify(); return; }
+  try {
+    if (journal.publisher()) {
+      const raw = JSON.stringify(packAll());
+      journal.publish(raw);
+      lastIndex = raw;
+      hadStorage = true;
+      for (const s of slots.values()) s.pending = false;
+    } else {
+      for (const [id, s] of slots) if (s.pending && s.rec) {
+        journal.stage(id, pack(s.rec), !!s.edit && !s.migration);
+        hadStorage = true;
+        s.pending = false;
       }
-      return d;
-    },
-    /** Deletes the game's save (on every device, once they sync). */
-    clearSave() {
-      if (!S[id] || S[id].gone) return;
-      S[id] = { t: Math.max(Date.now(), S[id].t + 1), gone: true };
-      changed();
-    },
-  };
+    }
+  } catch { /* quota, private mode or a partial index. Keep the latest turn pending. */ }
+  notify();
+}
+
+/** The cloud-backed slot. Reject an incompatible write before it can replace any stored data. */
+export function savesFor(game) {
+  const id = idOf(game);
+  if (!id) return slotApi(game, false, () => null);
+  return slotApi(game, false, () => {
+    refresh();
+    if (unread && profileIssue()) return null;
+    const s = get(id);
+    return s.bad || (unread && !s.rec) ? null : s;
+  }, (s, rec, migration) => {
+    if (migration) rec.from = editVersion(s.rec);
+    s.rec = rec;
+    s.pending = true;
+    // Keep the original edit count for this tab's sign-in. Other tabs must
+    // not mistake the format upgrade itself for a new move.
+    s.migration = migration;
+    if (!migration) s.edit = ++edits;
+    persist();
+    progress.dirty();
+  });
 }
 
 progress.section('saves', {
-  snapshot: packAll,
-  merge(other) {
-    if (!other || typeof other !== 'object') return;
+  // Observe previously committed turns before starting an asynchronous
+  // read so only moves made while it is outstanding receive protection.
+  mark() { refresh(true); return edits; },
+  snapshot() { refresh(true); return packAll(); },
+  validate(other) { return saveMap(other) && Object.values(other).every(row => unpack(row)); },
+  merge(other, mark) {
+    if (!saveMap(other)) return;
+    refresh();
+    if (unread) throw new Error('Unreadable save index');
     let any = false;
-    for (const [id, v] of Object.entries(other)) {
-      if (!v || typeof v !== 'object' || typeof v.t !== 'number' || !(v.t > (S[id]?.t || 0))) continue;
-      const r = unpack(v); if (!r) continue;   // unreadable, or over the limit
-      S[id] = r;
+    for (const [id, value] of Object.entries(other)) {
+      const rec = unpack(value);
+      if (!rec) continue;
+      const s = get(id);
+      if (order(rec, s.rec) <= 0) continue;
+      // An edit made after a cloud read began is newer even when the remote clock is ahead.
+      // Move it past the incoming revision so a duplicate merge cannot undo it.
+      if (s.edit > mark && editVersion(s.rec) === editVersion(rec)) {
+        const base = { t: rec.t, r: Math.max(rec.r ?? 0, s.rec.r ?? 0) };
+        const newer = nextRecord(base, s.rec.v, s.rec.text);
+        if (!newer) throw new Error('Save revision overflow');
+        if (s.rec.from) newer.from = s.rec.from;
+        s.rec = newer;
+      }
+      else { s.rec = rec; s.edit = 0; }
+      s.migration = false;
+      s.blocked = false;
+      s.pending = true;
       any = true;
     }
     if (any) persist();
   },
 });
 
-/** Test hook: wipe every game's save. */
-export function _resetSaves() { S = {}; persist(); }
+/** Host-only. Without a game, report the worst state in each store without revealing game IDs. */
+export function saveStatus(game) {
+  const id = game === undefined ? undefined : idOf(game);
+  if (id === null) return { save: 'blocked', local: 'blocked' };
+  const save = status(slots, id), local = localStatus(id);
+  const blocked = profileIssue();
+  const result = { save: blocked || unread ? 'blocked' : save.state, local: blocked ? 'blocked' : local.state };
+  if (local.isolated) result.isolated = true;
+  // A recoverable storage failure and an invalid edit can coexist.
+  if (save.rejected || local.rejected) result.rejected = true;
+  return result;
+}
+export function onSaveStatus(listener) {
+  let previous = saveStatus();
+  return listen(() => {
+    const next = saveStatus();
+    if (next.save === previous.save && next.local === previous.local && next.rejected === previous.rejected && next.isolated === previous.isolated) return;
+    previous = next;
+    listener(next);
+  });
+}
+function reconcile() {
+  refresh(true);
+  if (unread) return;
+  if (journal.publisher() && journal.waiting) persist();
+  else for (const s of slots.values()) if (s.pending) { persist(); break; }
+}
+export async function retrySaves() {
+  reconcile();
+  await retryLocal();
+  return saveStatus();
+}
 
-/* ---------- the larger slot that stays on this phone ---------- */
-// IndexedDB 'gs-local', one record per game: { t, v, z } (z: the JSON packed by the browser's own
-// CompressionStream, as bytes) or { t, v, text } where there's no CompressionStream.
-const L = new Map();        // gameId -> { v, d } read so far (d undefined: this game has none)
-const reading = new Map();  // gameId -> the promise of its first read
-let dbp = null;
-const db = () => dbp ||= new Promise((res, rej) => {
-  const rq = indexedDB.open('gs-local', 1);
-  rq.onupgradeneeded = () => rq.result.createObjectStore('saves');
-  rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error); rq.onblocked = () => rej(new Error('blocked'));
-}).catch(e => { dbp = null; throw e; });
-const tx = (mode, fn) => db().then(d => new Promise((res, rej) => { const t = d.transaction('saves', mode), rq = fn(t.objectStore('saves')); t.oncomplete = () => res(rq.result); t.onerror = t.onabort = () => rej(t.error); }));
-async function squeeze(text) {
-  if (typeof CompressionStream !== 'function') return { text };
-  const z = new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
-  return { z };
-}
-async function unsqueeze(rec) {
-  if (rec.z) return new Response(new Blob([rec.z]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
-  return rec.text;
-}
-// The first read of a game's slot. Never fails: a database that can't be opened or a record that can't
-// be read counts as "nothing saved", so the game still starts.
-function readLocal(id) {
-  let p = reading.get(id);
-  if (!p) reading.set(id, p = (async () => {
-    let got = { v: 1, d: undefined };
-    try { const rec = await tx('readonly', s => s.get(id)); if (rec) { const text = await unsqueeze(rec); if (typeof text === 'string' && text.length <= LOCAL_MAX) got = { v: Number.isInteger(rec.v) && rec.v > 0 ? rec.v : 1, d: JSON.parse(text) }; } }
-    catch (e) { console.warn(`[save] ${id}: couldn't read the phone's save`, e); }
-    if (!L.has(id)) L.set(id, got);   // (a save made while it was being read is newer: keep that)
-  })());
-  return p;
-}
-// Writes are queued per game: the newest data waiting is what's written, one write at a time.
-const queue = new Map(), writing = new Set();
-function writeLocal(id) {
-  if (writing.has(id)) return;
-  writing.add(id);
-  (async () => {
-    while (queue.has(id)) {
-      const job = queue.get(id); queue.delete(id);
-      try { if (job.gone) await tx('readwrite', s => s.delete(id)); else { const packed = await squeeze(job.text); await tx('readwrite', s => s.put({ t: Date.now(), v: job.v, ...packed }, id)); } }
-      catch (e) { console.warn(`[save] ${id}: couldn't write the phone's save`, e); }
-    }
-    writing.delete(id);
-  })();
-}
-/** Resolves when every phone save waiting to be written is on disk (tests; the app doesn't wait). */
-export async function _localFlushed() { while (queue.size || writing.size) await new Promise(r => setTimeout(r, 10)); }
-/** Test hook: forget what's been read, so the next loadLocal() reads the disk again. */
-export function _forgetLocal() { L.clear(); reading.clear(); }
+// Flush before surrendering the lock. A later pagehide handler that saves a
+// final turn still writes its own synchronous recovery record.
+function park() { retrySaves(); journal.park(); }
+function resume() { journal.acquire(); retrySaves(); }
+globalThis.document?.addEventListener?.('visibilitychange', () => document.hidden ? park() : resume());
+globalThis.document?.addEventListener?.('freeze', park);
+globalThis.document?.addEventListener?.('resume', resume);
+globalThis.addEventListener?.('pagehide', park);
+globalThis.addEventListener?.('pageshow', resume);
+globalThis.addEventListener?.('storage', event => {
+  if (event.key !== null && event.key !== 'gs_device' && event.key !== 'gs_cloud') return;
+  if (profileIssue() === 'account') { journal.park(); notify(); }
+  else journal.acquire();
+});
+refresh();
+journal.acquire();
 
-/** The phone-only save api for one game: saveLocal / loadLocal / clearLocal. Data must be JSON. */
-export function localSavesFor(game) {
-  const id = typeof game === 'string' ? game : game.id;
-  // read as the card is made, not when make() first asks: asked for there, make() stops (StillLoading), the app waits for the
-  // read and makes the game again from the top, and a big 3D game's make() is seconds of work (Solis Bay's pass after its save
-  // was asked for: 7.5 s on the build machine, for a read of 30 ms). Read ahead, the save is there when make() asks
-  if (typeof indexedDB !== 'undefined' && !L.has(id)) readLocal(id);
-  const ver = () => { const v = typeof game === 'object' && game.save && game.save.version; return Number.isInteger(v) && v > 0 ? v : 1; };
-  // what's on disk for this game, read if need be: inside make() / reset() the app waits and makes the game again
-  const have = () => {
-    if (L.has(id)) return L.get(id);
-    if (typeof indexedDB === 'undefined') { const none = { v: 1, d: undefined }; L.set(id, none); return none; }
-    const p = readLocal(id);
-    if (currentOwner()) throw new StillLoading('this game\'s save', p);
-    return null;   // asked for mid-round before it's in: nothing yet (ask in make() or reset())
-  };
-  const slot = {
-    /** Replaces the game's phone-only save. Returns false (and saves nothing) if it isn't JSON or is too big. */
-    saveLocal(data) {
-      let text;
-      try { text = JSON.stringify(data); } catch { console.warn(`[save] ${id}: data is not JSON`); return false; }
-      if (text === undefined) return false;
-      if (text.length > LOCAL_MAX) { console.warn(`[save] ${id}: ${text.length} bytes, the phone save's limit is ${LOCAL_MAX}`); return false; }
-      const cur = L.get(id);
-      if (cur && cur.d !== undefined && cur.v > ver()) { console.warn(`[save] ${id}: the phone save is from a newer version of this game, so it is kept`); return false; }
-      L.set(id, { v: ver(), d: JSON.parse(text) });
-      if (typeof indexedDB !== 'undefined') { queue.set(id, { text, v: ver() }); writeLocal(id); }
-      return true;
-    },
-    /** A fresh copy of the game's phone-only save (brought up to this version), or `fallback` when it has none. Call it in make() or reset(). */
-    loadLocal(fallback = null) {
-      const rec = have();
-      if (!rec) { console.warn(`[save] ${id}: loadLocal() before the save was read; call it in make() or reset()`); return fallback; }
-      if (rec.d === undefined || rec.v > ver()) return fallback;
-      let d = JSON.parse(JSON.stringify(rec.d));
-      if (rec.v < ver()) {
-        const m = typeof game === 'object' && game.save && game.save.migrateLocal;
-        if (typeof m !== 'function') { console.warn(`[save] ${id}: the phone save is version ${rec.v}, the game is ${ver()} and has no save.migrateLocal()`); return fallback; }
-        try { d = m(d, rec.v); } catch (e) { console.warn(`[save] ${id}: migrateLocal failed`, e); return fallback; }
-        if (d === undefined || !slot.saveLocal(d)) return fallback;
-        d = JSON.parse(JSON.stringify(L.get(id).d));
-      }
-      return d;
-    },
-    /** Deletes the game's phone-only save. */
-    clearLocal() {
-      L.set(id, { v: 1, d: undefined });
-      if (typeof indexedDB !== 'undefined') { queue.set(id, { gone: true }); writeLocal(id); }
-    },
-  };
-  return slot;
-}
+/** Test hook. Wipe the cloud-backed slots on this test device. */
+export function _resetSaves() { slots.clear(); unread = false; persist(); }

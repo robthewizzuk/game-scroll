@@ -222,6 +222,7 @@ export class Occlusion {
     this.w = w; this.max = max; this.bias = bias; this.boxes = []; this.levels = [];
     this.ready = false; this.stats = { boxes: 0, tested: 0, hidden: 0, ms: 0, depth: false, age: 0, still: false };
     this.vp = new Matrix4(); this.e = this.vp.elements; this.fx = 1; this.fy = 1;
+    this.originX = this.originZ = 0;
     // the last frame's depth: f counts frame() calls; src is the newest picture back from the chip; ev the
     // moves since (frame and the box's two corners each); stamp goes up whenever what hidden() would answer may have changed;
     // margin: texels a thing's bounds are widened by (boxes are drawn through texel centres; a depth picture's texels are sure all over)
@@ -280,12 +281,20 @@ export class Occlusion {
       this.reproject(S, L0, camera.getWorldPosition(C));
     }
     else {
-      this.margin = 1; L0.d.fill(0); FR.setFromProjectionMatrix(M, camera.coordinateSystem);
+      this.margin = 1; L0.d.fill(0);
+      // Listed buildings stay in world coordinates. Move only the camera
+      // used to choose and rasterise them. this.vp and the objects we test
+      // against that picture remain in the renderer's local coordinates.
       const cp = camera.getWorldPosition(C), near = this._near; let nrLen = 0;
+      if (this.originX || this.originZ) {
+        cp.x += this.originX; cp.z += this.originZ;
+        M.multiply(IM.makeTranslation(-this.originX, 0, -this.originZ));
+      }
+      FR.setFromProjectionMatrix(M, camera.coordinateSystem);
       for (const b of this.boxes) if (FR.intersectsBox(b) && !b.containsPoint(cp)) { const slot = near[nrLen] || (near[nrLen] = [0, null]); slot[0] = b.distanceToPoint(cp); slot[1] = b; nrLen++; }   // (a box the camera is in hides nothing)
       if (nrLen > 1) { near.length = nrLen; near.sort((a, b) => a[0] - b[0]); }
       n = Math.min(nrLen, this.max);
-      for (let i = 0; i < n; i++) this.drawBox(near[i][1], L0);
+      for (let i = 0; i < n; i++) this.drawBox(near[i][1], L0, M);
     }
     // the pyramid: each texel keeps the farthest (smallest 1/w) of the four below it
     for (let l = 1; l < this.levels.length; l++) {
@@ -530,9 +539,9 @@ export class Occlusion {
       T[e * 2] = (a[0] * x + a[4] * y + a[8] * zn + a[12]) / c * hw + hw; T[e * 2 + 1] = hh - (a[1] * x + a[5] * y + a[9] * zn + a[13]) / c * hh;
     }
   }
-  drawBox(b, L) {
+  drawBox(b, L, projection = this.vp) {
     const P = CORNERS, poly0 = this._poly, out = this._clip, cv = this._clipV, sp = this._sp;
-    for (let i = 0; i < 8; i++) P[i].set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z, 1).applyMatrix4(this.vp);
+    for (let i = 0; i < 8; i++) P[i].set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z, 1).applyMatrix4(projection);
     for (let t = 0; t < 36; t += 3) {
       poly0[0] = P[TRIS[t]]; poly0[1] = P[TRIS[t + 1]]; poly0[2] = P[TRIS[t + 2]];
       let poly = poly0, pn = 3;

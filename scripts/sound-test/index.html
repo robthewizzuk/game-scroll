@@ -37,6 +37,21 @@ async function render(a, jobs, slot) {
 }
 
 try {
+  // Start the live clock in a real gesture on browsers that require it. The analyser
+  // reads the full output at a.end. Silence only the final connection to the speakers.
+  if (new URLSearchParams(location.search).has('gesture')) {
+    const { audio } = await import('/src/sfx.js');
+    const button = document.createElement('button');
+    button.id = 'start-audio'; button.textContent = 'Start audio check';
+    document.body.appendChild(button);
+    const a = await new Promise(resolve => { button.onclick = () => resolve(audio()); });
+    button.remove();
+    const silence = a.ctx.createGain();
+    silence.gain.value = 0;
+    a.end.disconnect(a.ctx.destination);
+    a.end.connect(silence); silence.connect(a.ctx.destination);
+  }
+
   if (part === 'sounds') {
     const SLOT = 2.6; offline(SLOT * 140);
     const snd = await import('/src/kit/sound.js'), { audio, delay } = await import('/src/sfx.js');
@@ -237,6 +252,46 @@ try {
     ok(hallE > dryE * .04 && hallE < dryE * .4 && hallLate > dryE * 1e-5, `mixer.room('hall') rings after the sound as loud as a place does (${dB(hallE / dryE)} dB of its energy)`);
     ok(loopA > .5 && loopB < .05 && loopC > .5, `a sound that goes on is heard again as it moves: behind ${loopA.toFixed(2)}, in the open ${loopB.toFixed(2)}, behind again ${loopC.toFixed(2)}`);
   }
+  if (part === 'presets') {
+    const SLOT = .5; offline(SLOT * 12);
+    const { mixer, tone } = await import('/src/kit/sound.js'), { audio, setSound } = await import('/src/sfx.js');
+    const { Cues } = await import('/src/kit/anim.js');
+    const a = audio(), ping = () => tone(440, { bus: 'sfx', when: a.ctx.currentTime + .1, vol: .1, len: .2, hold: .15 });
+    let end, unmute;
+    const scene = new Cues([{ id: 'quiet', at: 0, until: 2 }]).on('quiet', (_, phase) => {
+      if (phase === 'start') end = mixer.push({ volume: { sfx: .25 } }, 0);
+      else end();
+    });
+    const jobs = [
+      ping,
+      () => { scene.update(.2); ping(); },
+      () => { unmute = mixer.push({ volume: { sfx: 0 } }, 0); ping(); },
+      () => { mixer.volume('sfx', .8); scene.skip(); ping(); },
+      () => { unmute(); ping(); },
+      () => { mixer.reset(); end(); unmute(); ping(); },
+      () => {
+        const a = mixer.push({ room: 'hall', place: { tail: 1, wet: .3 } }, 0);
+        const b = mixer.push({ room: 'pipe', muffle: 1, place: { tail: 2, wet: .2 } }, 0);
+        b(); a();
+        ok(mixer.settings().room === 'none' && !mixer.settings().muffle && !mixer.settings().place, 'room, place and filter restored');
+      },
+      // One continuous note. The player's switch also covers sounds already scheduled.
+      () => tone(220, { bus: 'music', wave: 'sine', vol: .1, len: 2.5, hold: 2.4 }),
+      () => { setSound({ music: false }); mixer.volume('music', .9); mixer.duck('music'); },
+      () => { mixer.reset(); },
+      ping,
+      () => setSound({ music: true }),
+    ];
+    const r = await render(a, jobs, SLOT);
+    const ratio = i => r[i].rms / r[0].rms;
+    ok(r[0].rms > .01 && ratio(1) > .2 && ratio(1) < .32, 'range cue lowers the rendered level');
+    ok(r[2].pre < .001 && r[3].pre < .001, 'a later mute survives skipping the earlier cue');
+    ok(ratio(4) > .75 && ratio(4) < .85, 'the new base level is audible on restore');
+    ok(ratio(5) > .99 && ratio(5) < 1.01, 'reset and stale restores leave the next game at full level');
+    ok(r[7].pre > .05 && r[9].pre < .0001 && r[11].pre > .05, 'the music switch silences a sustained note across mixer changes and restores it');
+    ok(r[10].pre > .05, 'effects remain audible with music off');
+  }
+
   if (part === 'cap') {
     // the voice cap: only so many sounds at once (32), the quietest give way, a pile of one sound plays a few
     // times, the music is never counted, and HRTF only for the nearest eight sounds at a point
@@ -532,13 +587,17 @@ try {
     while (!(s.ready) && performance.now() - t0 < 90000) await new Promise(r => setTimeout(r, 50));
     while (scoreStats().parts < 13 && performance.now() - t0 < 90000) await new Promise(r => setTimeout(r, 50));
     ok(s.ready && scoreStats().parts >= 13, `all 7 stems and 6 moments made in ${((performance.now() - t0) / 1000).toFixed(1)} s (${scoreStats().inWorker} in workers)`);
-    const SLOT = 3; offline(SLOT * 10);
-    const { audio } = await import('/src/sfx.js'), a = audio(); let landAt = 0, bar = 0, t0a = 0;
+    const SLOT = 3; offline(SLOT * 14);
+    const { audio, setSound } = await import('/src/sfx.js'), a = audio(); let landAt = 0, bar = 0, t0a = 0;
     const jobs = [
       () => { s.start(); s.intensity(0, .05); },
       () => {}, () => { s.intensity(.6, .05); }, () => {}, () => { s.intensity(1, .05); }, () => {},
       () => { landAt = s.riser(2) - s.startedAt; bar = 240 / s.tempo; },
       () => {}, () => { s.stop(); }, () => {},
+      () => { s.start(); s.intensity(.6, .05); },
+      () => setSound({ music: false }),
+      () => {},
+      () => setSound({ music: true }),
     ];
     const r = await render(a, jobs, SLOT);
     jobs.forEach((_, i) => note(`slot ${i}: rms ${db(r[i].rms)} dB peak ${db(r[i].pre)} dB`));
@@ -548,6 +607,8 @@ try {
     ok(r[5].pre < .95, 'the whole score stays under full scale');
     const lands = (landAt / bar) % 1; ok(landAt > 17 && (lands < .01 || lands > .99), `the riser's impact lands on a bar line (${landAt.toFixed(3)} s, bar ${(landAt / bar).toFixed(3)})`);
     ok(r[9].pre < .002, `stopped: silent (${db(r[9].pre)} dB)`);
+    ok(r[10].rms > .003 && r[12].pre < .0001 && r[13].rms > .003, 'music off mutes the live score, then enabling it resumes the same card');
+    s.stop();
   }
 } catch (e) { out.push('FAIL threw: ' + (e && e.stack || e)); }
 window.result = out;

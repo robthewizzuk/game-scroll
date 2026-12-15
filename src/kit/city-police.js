@@ -28,11 +28,12 @@
 // The kit gives answers; the game draws the stars and decides what being caught means.
 
 import { Brain, Wave, Predict } from './brains.js';
-import { human } from './models/human.js';
+import { human, middleHuman } from './models/human.js';
 import { Reactions } from './reactions.js';
 import { addMoves, leanBody } from './city-life.js';
 import { phoneClass } from './speed.js';
 import { Force, shootAt } from './city-force.js';
+import { preparePatrol } from './city-cars.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 /** How bad each crime is, in heat (a star at 1, 4, 9, 16 and 26). */
@@ -63,7 +64,11 @@ export class Wanted {
     this.turns = brains ? new Predict(api, { name: 'police-turns', moves: ['left', 'straight', 'right'] }) : null;
     // officers are full people (a few at most, near the player): sculpted first, as for any human()
     this.cops = null;
-    if (officers) { human.need(COPS); this.cops = COPS.map(o => { const h = human(o); addMoves(h.rig); return h; }); }
+    if (officers) {
+      human.need(COPS);
+      const build = (city.lean ?? city.opts?.lean) ? middleHuman : human;
+      this.cops = COPS.map(o => { const h = build(o); addMoves(h.rig); return h; });
+    }
     city.cars.lightBars();   // (made now, so their shaders are built with the rest)
     this.units = []; this.officers = [];
     this.force = new Force(this, { armed, air, water, brains });   // (armed officers, the helicopter, the boats)
@@ -71,6 +76,8 @@ export class Wanted {
   }
   /** Resolves when the officers are sculpted (tools and tests; a game's make() is made again by the app once they are). */
   static ready() { return human.ready(COPS); }
+  /** Schedule patrol geometry on workers while the city is being built. */
+  static prepareVehicles(options) { preparePatrol(options); }
   /** Back to no stars, no police (call in your game's reset(), after city.reset()). */
   reset() {
     for (const u of this.units.splice(0)) this.dismiss(u, true);

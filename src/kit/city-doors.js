@@ -6,6 +6,7 @@
 // once it is open and put back when it shuts.
 // Kit use only: city.js makes it.
 import { BoxGeometry, InstancedMesh, MeshStandardMaterial, Matrix4, Quaternion, Vector3, Color, DynamicDrawUsage } from 'three';
+import { anyStreetCopy } from './city-instances.js';
 
 // how deep a doorway's sides are (the wall's thickness: a room behind starts here) and where the door hangs in it
 export const DOOR_DEEP = .3, DOOR_HANG = .12;
@@ -27,6 +28,7 @@ export class Doors {
     for (const [set, mat] of [[this.wood, woodMat], [this.glass, glassMat]]) {
       if (!set.length) continue;
       const m = new InstancedMesh(LEAF(), mat, set.length); m.name = 'city doors'; m.castShadow = m.receiveShadow = true;
+      m.gsVisibleFrom = anyStreetCopy;
       m.instanceMatrix.setUsage(DynamicDrawUsage);
       set.forEach((b, i) => {
         this.state.set(b.id, { k: 0, want: 0, mesh: m, i, b });

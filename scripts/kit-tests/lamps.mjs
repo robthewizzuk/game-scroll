@@ -1,6 +1,24 @@
 // Kit test part "lamps": node scripts/kit-test.mjs lamps   (every part: npm run kit-test)
 import assert from 'node:assert/strict';
 
+// Scene lights and the shadow atlas's marker get IDs from different counters.
+// A different module load order must not move any real light or lose the marker.
+{
+  const { KitLampsNode } = await import('../../src/kit/lamps-gpu.js');
+  const { TEXTS } = await import('../../src/kit/texts.js');
+  const lights = new KitLampsNode(), mark = lights.getBuiltinLights().at(-1);
+  const a = { isNode: true, id: mark.id - 1 }, b = { isNode: true, id: mark.id + 1 };
+  const builder = { getDataFromNode: () => ({}), context: { materialLightings: [b, a] } };
+  assert.deepEqual(lights.setupLightsNode(builder), [a, b, mark]);
+  assert.equal(lights.setupLightsNode(builder)[2], mark, 'the same marker observes atlas resizes');
+  TEXTS.liveLights = false;
+  assert.deepEqual(lights.setupLightsNode(builder), [a, mark, b], 'original mixed ID order');
+  TEXTS.liveLights = true;
+  a.id = mark.id + 1; b.id = mark.id + 2;
+  assert.deepEqual(lights.setupLightsNode(builder), [a, b, mark]);
+  lights.dispose();
+}
+
 // night lights (lamps.js): the lamp pool, light shapes, shadow slots
 {
   const THREE = await import('three'), { LampPool, shapeAt, SHAPES, SLOTS, SLOT_DRAWS } = await import('../../src/kit/lamps.js');

@@ -355,8 +355,9 @@ the burning, the lift and the sources, the swirl, swirls kept alive, how much th
 dozen rounds of pressure, the flow gives way), then once a frame the sun's light through the smoke and
 the fire's glow into two 3D pictures, and a screen pass at half size (`gasStage` in
 `src/kit/hd3d-gpu-fx.js`) that walks each pixel's ray through them and lays the gas over the scene
-behind what is in front of it. Every few frames the gas is copied back, four cells to one, for the
-game's questions. `src/kit/gas.js` runs the same steps line for line in JavaScript for WebGL, in a much
+behind what is in front of it. Every six frames the game can read 32 bytes per 4³ block. Half floats fit
+the block averages and eight 2³ smoke samples for `smokeAt()` and `sees()` into that same budget.
+`src/kit/gas.js` runs the same steps line for line in JavaScript for WebGL, in a much
 coarser grid, drawn as soft puffs (stock `MeshBasicMaterial`, no shader patching). The look-compare
 `gpu-gas` scene gives both the same grid and fails if their cells part.
 

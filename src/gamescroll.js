@@ -183,13 +183,14 @@ import * as phoneSensors from './kit/sensors.js';
 import * as real from './kit/real.js';
 import * as fontlib from './kit/fontlib.js';
 import { StillLoading } from './kit/lazy.js';
+import { PARTS_3D, ALSO_3D } from './gs-3d-parts.js';
 
 // App-only exports games never get: raw storage, the player's settings, the unrounded location,
 // the install's anonymous id, and the hooks the app uses to stop things between rounds.
 export const HIDDEN = {
   sound: ['sound', 'setSound', 'audio', 'setSfxOut', 'stopMusic', 'pauseMusic', 'resumeMusic', 'warm', 'voiceCap', 'kitBus', 'kitPlay', 'scoreStats'],
-  util: ['store', 'deviceId'],
-  device: ['location', 'hapticSettings', 'setHaptics', 'stopSensors', 'hapticHooks'],
+  util: ['store', 'deviceId', 'validDevice'],
+  device: ['location', 'hapticSettings', 'setHaptics', 'stopSensors', 'hapticHooks', 'deviceSession'],
   real: ['guessPlace', 'readOutputs'],
   fonts: ['whenFontArrives', 'pixelFont', 'want'],
   moves: ['stopMoves'],
@@ -204,7 +205,7 @@ export const HIDDEN = {
   doodle: ['loadDoodle'],
   phoneai: ['phoneAIStatus'],
   brains: ['liveBrains', 'brainStats', 'brainSlot'],   // the debug overlay's list of live brains; where the kits' own learners keep what they learn
-  hd: ['FINAL_EFFECTS', 'gpuFits', 'pickEffect', 'chipFits', 'startTier', 'mayClimb', 'capFor', 'frameSizes', 'pickSize', 'stepsRun', 'lvlDown', 'liveBounceKind', 'anyShiny', 'traceWanted', 'labView'],   // (labView: the view the frame lab measures; pickEffect: the effects ladder's choice; chipFits: whether the chip's times fit its frames; startTier, mayClimb, capFor: where a tier starts, when it may climb and how high it may go; frameSizes, pickSize, stepsRun, lvlDown: the sizes a frame is drawn at, which of them a slow chip steps, the steps over made-up windows, and how many of the 3D's steps at once; liveBounceKind: which of three's bounce light passes v.liveBounce asks for; anyShiny: whether a marked thing still wants reflections; for the kit tests)
+  hd: ['FINAL_EFFECTS', 'gpuFits', 'pickEffect', 'chipFits', 'startTier', 'mayClimb', 'capFor', 'frameSizes', 'pickSize', 'stepsRun', 'lvlDown', 'liveBounceKind', 'probeBudget', 'anyShiny', 'traceWanted', 'labView'],   // (labView: the view the frame lab measures; pickEffect: the effects ladder's choice; chipFits: whether the chip's times fit its frames; startTier, mayClimb, capFor: where a tier starts, when it may climb and how high it may go; frameSizes, pickSize, stepsRun, lvlDown: the sizes a frame is drawn at, which of them a slow chip steps, the steps over made-up windows, and how many of the 3D's steps at once; liveBounceKind: which of three's bounce light passes v.liveBounce asks for; anyShiny: whether a marked thing still wants reflections; for the kit tests)
   toon: ['TOON', 'celReady'],   // test switches, and whether three's toon shader still has the lines the cel look changes
   props: ['simplifyReady'],
   city: ['Traffic', 'People'],   // (the city's own: a game reaches them as city.cars and city.people)
@@ -247,13 +248,35 @@ function readOnly(o) {
 // Parts that load on first use, so the app opens without them (three.js alone is most of the app's
 // code). The app loads the parts a streamed game needs before running it, so games don't notice;
 // if a part isn't in yet, reading it throws StillLoading and the app shows "Loading…".
+// A build switch keeps the combined rollback path in one chunk. Vite drops the other
+// set of imports, so a split build need never evaluate a heavier group's module.
+const imports3D = import.meta.env?.VITE_3D_SPLIT === '1' ? {
+  light: () => import('./gs-light.js'),
+  view: () => import('./gs-view.js'),
+  world: () => import('./gs-world.js'),
+} : { '3d': () => import('./gs-3d.js') };
+
+async function load3D(group) {
+  const gpu = await import('./kit/gpu.js');
+  // Start the GPU code alongside each group. Only World needs the mesh simplifier
+  // and the saved model bakes. In the app those reads wait for Play, even when the
+  // player has already played a lighter 3D game on the same device.
+  const [m] = await Promise.all([
+    imports3D[group]().then(async m => {
+      if (m.models) await Promise.all([m.props.simplifyReady, gpu.GPU_AT_PLAY.on ? gpu.onFirstPlay(m.models.ready) : m.models.ready()]);
+      return m;
+    }),
+    gpu.GPU_AT_PLAY.on ? gpu.loadGPUCode() : gpu.prepareGPU(),
+  ]);
+  const parts = {};
+  for (const name in PARTS_3D) if (groupOf[name] === group) {
+    const extra = ALSO_3D[name];
+    parts[name] = name === 'THREE' ? m.THREE : extra ? pick(name, m[name], m[extra]) : pick(name, m[name]);
+  }
+  return parts;
+}
+
 const GROUPS = {
-  '3d': { parts: ['toon', 'hd', 'ar', 'bricks', 'physics3d', 'fx3d', 'camera', 'nav3d', 'characters', 'level3d', 'sky', 'poses', 'destruction', 'props', 'outdoors', 'city', 'models', 'voxels', 'fluid', 'gas', 'tabletop', 'regions', 'dungeon', 'mounts', 'THREE'],
-    // (WebGPU's renderer gets ready alongside, or, in the app, only its code: the device is made, and the saved bakes read, on the first Play: src/kit/gpu.js GPU_AT_PLAY)
-    load: () => import('./kit/gpu.js').then(g => Promise.all([import('./gs-3d.js').then(m => Promise.all([m.props.simplifyReady, g.GPU_AT_PLAY.on ? g.onFirstPlay(m.models.ready) : m.models.ready()]).then(() => m)), g.GPU_AT_PLAY.on ? g.loadGPUCode() : g.prepareGPU()])).then(([m]) => ({ toon: pick('toon', m.toon), hd: pick('hd', m.hd), ar: pick('ar', m.ar), bricks: pick('bricks', m.bricks),
-      physics3d: pick('physics3d', m.physics3d), fx3d: pick('fx3d', m.fx3d), camera: pick('camera', m.camera), nav3d: pick('nav3d', m.nav3d),
-      characters: pick('characters', m.characters, m.reactions), level3d: pick('level3d', m.level3d), sky: pick('sky', m.sky),
-      poses: pick('poses', m.poses), destruction: pick('destruction', m.destruction, m.structure), props: pick('props', m.props), outdoors: pick('outdoors', m.outdoors), city: pick('city', m.city, m.town3d), models: pick('models', m.models), voxels: pick('voxels', m.voxels), fluid: pick('fluid', m.fluid), gas: pick('gas', m.gas), tabletop: pick('tabletop', m.tabletop), regions: pick('regions', m.regions), dungeon: pick('dungeon', m.dungeon), mounts: pick('mounts', m.mounts), THREE: m.THREE })) },
   ai: { parts: ['ai'], load: () => import('./kit/ai.js').then(m => ({ ai: pick('ai', m) })) },
   action: { parts: ['combat', 'tactics', 'climb', 'missions', 'cutscene', 'prompts', 'stealth', 'gadgets', 'campaign', 'arena', 'magic', 'monsters', 'companions'],
     load: () => import('./gs-action.js').then(m => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, pick(k, v)]))) },
@@ -264,10 +287,12 @@ const GROUPS = {
   smart: { parts: ['hear', 'doodle', 'phoneai'],
     load: () => import('./gs-smart.js').then(m => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, pick(k, v)]))) },
 };
-const groupOf = {}; for (const [g, d] of Object.entries(GROUPS)) for (const p of d.parts) groupOf[p] = g;
+const groupOf = {};
+for (const name in PARTS_3D) groupOf[name] = '3d' in imports3D ? '3d' : PARTS_3D[name];
+for (const [g, d] of Object.entries(GROUPS)) for (const p of d.parts) groupOf[p] = g;
 const loaded = {}, loading = {};
 function loadGroup(g) {
-  return loading[g] ||= GROUPS[g].load().then(parts => { Object.assign(loaded, parts); return parts; }, e => { delete loading[g]; throw e; });
+  return loading[g] ||= (GROUPS[g] ? GROUPS[g].load() : load3D(g)).then(parts => { Object.assign(loaded, parts); return parts; }, e => { delete loading[g]; throw e; });
 }
 /** The parts that load later. */
 export const LAZY_PARTS = Object.freeze(Object.keys(groupOf));

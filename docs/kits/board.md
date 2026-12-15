@@ -31,12 +31,26 @@ gets a drawn `x`, `y` that glides to its cell (`board.update(dt)`, `board.busy`)
 
 1 game uses it (`node scripts/examples.mjs gs.board` lists them). The shortest:
 
-`src/games/slide-ten.js` (Slide Ten, Pocket · Merge, 140 lines):
+`src/games/slide-ten.js` (Slide Ten, Pocket · Merge, 162 lines):
 
 ```js
 const { sfx, notes } = gs.sound;
 const { Board } = gs.board;
 // …
-  return {
-    reset() { b = new Board(N, N, { speed: 16 }); score = 0; t = 0; dead = 0; moves = 0; lastTen = 0; streak = 0; rocks = 0; g.release(); feel.clear()
+    const cells = Array.from({ length: N * N }, (_, i) => {
+      const p = b.get(i % N, Math.floor(i / N));
+// …
+    if (!state) return;
+    b = new Board(N, N, { speed: 16 });
+    state.cells.forEach((p, i) => { if (p) b.put(i % N, Math.floor(i / N), p); });
+// …
+  function drop() {
+    const free = []; for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) if (!b.get(c, r)) free.push([c, r]);
+// …
+    const v = k < .35 ? 1 : k < .6 ? 2 : k < .8 ? 3 : k < .93 ? 4 : 5;   // (weights tried against a bot that swipes round and round)
+    b.put(c, r, { v, pop: .25 });
+// …
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      const p = b.get(c, r); if (!p) return false;
+      const rt = b.get(c + 1, r), dn = b.get(c, r + 1);
 ```

@@ -2,6 +2,9 @@
 
 Crowds that chase, flee, flock and hunt; grid paths; state machines, behaviour trees, utility AI; swarms.
 
+[Actor budgets](../maker-kit.md#actor-budgets) limit perception and path requests per tick.
+Keep movement and rules at full rate. A separate display limit controls distant actors.
+
 `gs.ai`: `Crowd` (`add(x, y).chase(t) / flee / wander / follow(route) / flock / hunt(t, nav)`), `NavGrid` (`path`, `sees`), `Brain` (state machine), `Tree` (behaviour trees: mistreevous text, actions by name), `Choose` (utility AI: the highest-scoring want), `YUKA`, `Swarm({ count, w, h, speed })` (thousands of flockers on the graphics chip where the phone can: `pull(x, y, { strength, radius })`, `obstacle`, `near`, `kill`, `x`/`y` arrays; `Swarm.max()`).
 
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
@@ -10,7 +13,12 @@ Crowds that chase, flee, flock and hunt; grid paths; state machines, behaviour t
 
 From `src/gamescroll.d.ts` (`AiPart`), where every option and field is described.
 
-- `Crowd: new (...a: Loose[]) => Loose`
+- `ActorBudget: typeof ActorBudget`
+  - `constructor(o?: { name?: string; paths?: number; perception?: number; distant?: number; every?: number })` Maximum queries per tick (2 paths, 8 perception) and distant displays (16 every 4 ticks per actor).
+  - `update<A extends { id: number | string }>(dt: number, actors: Iterable<A>, jobs: ActorJobs<A>): this` One update per simulation tick.
+  - `detail(distant: number, every?: number): this` Change only how often distant actors are drawn.
+  - `clear(): this` Forget all outstanding requests and start at tick zero.
+- `Crowd: new (o?: { link?: boolean; budget?: ActorBudget; near?: (agent: Loose) => boolean; wantsPerception?: (agent: Loose) => boolean; perceive?: (agent: Loose, dt: nu…`
 - `NavGrid: new (...a: Loose[]) => Loose`
 - `Brain: new (...a: Loose[]) => Loose`
 - `YUKA: Loose`
@@ -96,6 +104,66 @@ update(dt) { crowd.update(dt); }                             // read bat.x, bat.
 - `Brain(start, { state: { enter, update(dt), exit } })`: `go(name)`, `is(name)`, `time` in the state.
 - All of Yuka is there as `gs.ai.YUKA` (fuzzy logic, goals, vision cones, nav meshes).
 
+From [Actor budgets](../maker-kit.md#actor-budgets):
+
+Use `gs.ai.ActorBudget` to spread optional work across ticks. For a village of couriers, let a few
+choose a new route on each tick. Move everyone along their current route every tick. Do the same
+for scoring, collisions, clocks and other rules.
+
+```js
+const { ActorBudget, Crowd } = gs.ai;
+// In reset(), with the player, depot and NavGrid ready
+const budget = new ActorBudget({ name: 'Couriers', paths: 2, perception: 6 });
+const couriers = new Crowd({
+  budget,
+  near: a => Math.hypot(a.x - player.x, a.y - player.y) < 160,
+  perceive(a) {
+    a.tag.waiting = parcels.some(p => Math.hypot(p.x - a.x, p.y - a.y) < 40);
+    return a.tag.waiting ? 'parcel nearby' : 'return to depot';
+  },
+});
+for (const q of starts) couriers.add(q.x, q.y, { tag: {} }).hunt(depot, nav);
+// In update(dt)
+couriers.update(dt);
+```
+
+Each crowd owns one budget. A call to `crowd.update(dt)` still moves every agent. The budget limits
+`hunt` route refreshes and optional `perceive` callbacks. `wantsPerception(agent)` can skip a request.
+Nearby agents have a three-tick head start. Older requests then go first, with ties broken by stable
+agent ID. A queued agent follows the last route until its turn, and a fresh query uses the current
+goal. A missing route keeps the existing direct approach. To wait for a route instead, use the
+standalone form below. Existing crowds without a budget keep their usual update schedule.
+
+```js
+// In reset(), each walker has a unique id and a destination.
+const work = new gs.ai.ActorBudget({ paths: 2, distant: 8, every: 4 });
+const jobs = {
+  near: a => Math.hypot(a.x - player.x, a.y - player.y) < 160,
+  wantsPath: a => a.needsRoute,
+  path(a) {
+    a.route = nav.path(a.x, a.y, a.to.x, a.to.y);
+    a.needsRoute = !a.route;
+    return { route: a.route, decision: a.route ? 'walk' : 'wait', fallback: a.route ? '' : 'wait' };
+  },
+  show: (a, elapsed) => a.sprite.advance(elapsed),
+};
+// In update(dt)
+work.update(dt, walkers, jobs);
+```
+
+Use one `work.update` for that group each simulation tick. Give each actor a unique integer or
+short string `id` that stays with it. On the next tick a missing actor or a withdrawn request leaves
+the queue. The order is perception, paths and finally display. The default limits are eight perception
+calls and two path calls per tick. `show` runs every tick for nearby actors (everyone if `near` is
+omitted). Distant actors get at most 16 display updates in total per tick, each actor at most once
+every four ticks. Their `elapsed` includes skipped time. `work.detail(4, 8)` lowers distant display
+cost without affecting either query queue. `work.clear()` starts a new round.
+
+Keep these callbacks synchronous. A job can return a short decision string, an array of route
+points or `{ decision, route, blocked, fallback }` for Studio. The game keeps the actual outcome.
+Studio measures time and copies at most 12 points per route. Only tick counts and IDs affect the
+queue order. For reproducible runs use a fixed tick and deterministic callbacks.
+
 From [Behaviour trees and wants](../maker-kit.md#behaviour-trees-and-wants):
 
 `gs.ai.Tree` is a behaviour tree (mistreevous): a short text of what to try, in what order, and when
@@ -168,30 +236,13 @@ update(dt) {
 draw(c) { for (let i = 0; i < fish.count; i++) if (fish.alive[i]) drawFish(c, fish.x[i], fish.y[i], fish.angle(i)); }
 ```
 
-Options: `count` (up to 8192), `w`, `h`, `speed`, `sight` (how far each sees its neighbours, 24),
-the flocking urges `separate` (1.6), `align` (1) and `cohere` (.8), `wander` (.3), `edges` (`'wrap'`
-or `'bounce'`), `seed`. Also `obstacle(x, y, r)`, `place(i, x, y)`, `revive(i, x, y)`, `living`, and
-`order()` (0 when they head all over, 1 when they all head one way). `Swarm.max()` is about how many
-the phone moves smoothly: 8192 with the graphics chip, 2000 without. On the GPU the positions you
-read are a frame or two behind, which nobody sees; don't use a swarm for exact, frame-perfect rules.
-For a few clever agents (chase, patrol, paths) use `Crowd` instead.
-
-From [2D cameras, tile levels and movement](../maker-kit.md#2d-cameras-tile-levels-and-movement):
-
-`const { Camera2D } = gs.camera2d, { TileMap } = gs.tiles, { Platformer, TopDown } = gs.movers;`
-Write a level as text: `TileMap.fromText(LEVEL, { size: 16 })`. `#` is a wall, `-` a one-way platform
-(jump up through it, `input.down` drops through), `/` and `\` are slopes, `.` is empty and any other
-letter is a mark you read with `map.find('P')` (each gives `x`, `y` at the tile's centre) and then
-`map.clear('P')`. Your own tile kinds go in `legend`. `map.move(box, dx, dy)` moves a box (centre
-`x`, `y`, size `w`, `h`) and says what it hit; `map.ray` and `map.sees` are lines of sight and
-`map.walkable()` feeds `gs.ai.NavGrid`. `map.draw(c, (c, ch, x, y, size) => ..., cam)` calls your
-drawing for each tile on screen.
+More in docs/maker-kit.md: "Swarms: thousands of flockers", "2D cameras, tile levels and movement", "Towns that live".
 
 ## In real games
 
 3 games use it (`node scripts/examples.mjs gs.ai` lists them). The shortest:
 
-`src/games/critter-quest.js` (Critter Quest, Advance · RPG, 1254 lines):
+`src/games/critter-quest.js` (Critter Quest, Advance · RPG, 1293 lines):
 
 ```js
 const { Stick } = gs.controls;
@@ -200,24 +251,26 @@ const { NavGrid } = gs.ai;
     for (let x = 13; x <= 14; x++) map.set(x, 11, '#');
     nav = new NavGrid(COLS, ROWS, T, (cx, cy) => map.solid(cx, cy));
 // …
+    for (const i of sv.got || []) if (items[i]) items[i].got = true;
+    if (sv.gateOpen) { gateOpen = true; for (let x = 13; x <= 14; x++) { map.set(x, 11, '.'); nav.set(x, 11, false); } }
+// …
     if (gateOpen) return;
     gateOpen = true; for (let x = 13; x <= 14; x++) { map.set(x, 11, '.'); nav.set(x, 11, false); }
 // …
   function walkTo(wx, wy, then = null) {
     const p = nav.path(hero.x, hero.y, wx, wy);
 // …
+    if (!p) { sounds.deny(); return false; }
+    path = { pts: p.slice(1), then, stuck: 0, lx: hero.x, ly: hero.y }; return true;
+// …
       if (Math.hypot(n.x - hero.x, n.y - hero.y) < 26) { interact(n); return; }
       const spots = [[0, 1], [0, -1], [-1, 0], [1, 0]].map(([dx, dy]) => ({ x: (tx + dx) * T + 8, y: (ty + dy) * T + 8 })).filter(p => !nav.blocked(p.
 // …
     }
     if (!nav.blocked(w.x, w.y)) { walkTo(w.x, w.y); feel.click(); marker = { x: tx * T + 8, y: ty * T + 8, l: .6 }; }
-// …
-    if (want >= dist) {
-      n.tx += w.d[0] * w.steps; n.ty += w.d[1] * w.steps; n.x = n.tx * T + 8; n.y = n.ty * T + 8; map.set(n.tx, n.ty, '#'); nav.set(n.tx, n.ty, true);
-      for (let i = 0; i < w.steps; i++) nav.set(n.tx - w.d[0] * (i + 1), n.ty - w.d[1] * (i + 1), false);
 ```
 
-`src/games/door-committee.js` (Door Committee, Next Gen · Puzzle, 1340 lines):
+`src/games/door-committee.js` (Door Committee, Next Gen · Puzzle, 1394 lines):
 
 ```js
 const { Ready } = gs.rounds;
@@ -228,6 +281,9 @@ const { NavGrid } = gs.ai;
 // …
     const px = cxOf(P.x) + .5, pz = cyOf(P.z) + .5;
     const r = nav.path(Math.max(.5, Math.min(COLS - .5, px)), Math.max(.5, Math.min(ROWS - .5, pz)), tx + .5, ty + .5);
+// …
+    if (!r) return;
+    path = r.slice(1).map(p => ({ x: p.x - COLS / 2, z: p.y - ROWS / 2 }));
 // …
   function buildDoor(cx) {    // the Creative Director's room: the door goes where you tapped
     grid[0][cx] = 'E'; nav.set(cx, 0, false);

@@ -68,7 +68,7 @@ import assert from 'node:assert/strict';
   console.log('gs.models: sculpt ok');
   // a finer person (gs.models.human's build): parts smoothed, one group per material covering every triangle, weights summing to 1
   {
-    const { personParts, assemble } = await import('../../src/kit/skin.js'), { LoopSubdivision } = await import('three-subdivide');
+    const { personParts, assemble } = await import('../../src/kit/skin.js'), { LoopSubdivision } = await import('three-subdivide/src/index.js');
     const plain = await import('../../src/kit/poses.js').then(m => m.person()), fine = assemble(personParts({}), { smooth: 1, subdivide: (g, n) => LoopSubdivision.modify(g, n, {}), mats: { body: new T.MeshStandardMaterial(), skin: new T.MeshStandardMaterial(), legs: new T.MeshStandardMaterial(), shoes: new T.MeshStandardMaterial() } });
     const g = fine.mesh.geometry, tris = g.index.count / 3;
     assert.ok(g.attributes.position.count > plain.mesh.geometry.attributes.position.count * 2, 'smoothed person is finer');

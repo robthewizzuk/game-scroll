@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = join(dirname(fileURLToPath(import.meta.url)), 'studio');
 export const TOOLS = {
+  inspect: 'open one game with the maker inspector, time controls and replay export (inspect <id> [--no-open])',
   leads: 'Solis Bay and Long Shadow clothing intersections in five poses, or --sheet for a visual comparison',
   fit: 'people posed in 13 scenes and measured: clothes through clothes, things off the hand, pocket hands, hem ledges (node, ~30 s)',
   people: 'the people torture sheet: a row a person, 13 views incl. seat, back hem, pockets, carried things, hair ends (--flaws: what fit found)',

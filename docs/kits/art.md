@@ -50,14 +50,27 @@ draw(c) { if (scanner.picture) c.drawImage(scanner.picture, 30, 60, 300, 300); /
 
 ## In real games
 
-1 game uses it (`node scripts/examples.mjs gs.art` lists them). The shortest:
+4 games use it (`node scripts/examples.mjs gs.art` lists them). The shortest:
 
-`src/games/liars-lantern.js` (Liar’s Lantern, Board · Deduction, 208 lines):
+`src/games/sevens-cards.js` (Sevens, Casual · Cards, 112 lines):
 
 ```js
-const { haptic } = gs.device;
-const { face } = gs.art;
+const { sfx, notes } = gs.sound;
+const { art } = gs;
 // …
-      if (drop) { g.visible = false; T.tween(.01, null, { delay: i * .09 }).then(() => T.drop(g, { from: 3, time: .4 })); }
-      return { g, body, e, mark, face: face(v.seed), p };
+  return {
+    reset() { round = 0; score = 0; t = 0; msg = ''; ml = 0; ended = false; names = ['You', ...[1, 2, 3].map(i => art.name(i * 977 + (Math.random() *
+```
+
+`src/games/till-rush.js` (Till Rush, Advance · Shop, 112 lines):
+
+```js
+const { sfx, notes } = gs.sound;
+const { art } = gs;
+// …
+    given = []; pmax = patience = Math.max(6, K.patience - served * .35);
+    face = art.face(served * 7919 + 3);
+// …
+      c.fillStyle = '#58689880'; c.fillRect(W / 2 - 26, 40, 52, 70);
+      face.draw(c, W / 2, 62, 40, Math.max(-1, Math.min(1, patience / pmax * 2 - 1)));
 ```

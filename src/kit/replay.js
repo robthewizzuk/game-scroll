@@ -45,26 +45,34 @@ export class Ghost {
    * api.save(). Values are kept to 1/precision (default 0.1 units).
    */
   pack(maxBytes = 1200, precision = 10) {
-    let step = 1, s;
-    do {
+    const last = this.t.length - 1;
+    if (last < 0 || !(maxBytes > 0) || !Number.isFinite(precision) || precision <= 0) return '';
+    for (let step = 1; ; ) {
       const rows = []; let pt = 0, pv = [];
-      for (let i = 0; i < this.t.length; i += step) {
+      for (let i = 0; ; i = Math.min(last, i + step)) {
         const t = Math.round(this.t[i] * 100), v = this.v[i].map(x => Math.round(x * precision));
-        rows.push([t - pt, ...v.map((x, j) => x - (pv[j] ?? 0))].map(x => x.toString(36)).join(','));
+        const delta = [t - pt, ...v.map((x, j) => x - (pv[j] ?? 0))];
+        if (t < pt || !v.length || !delta.every(Number.isSafeInteger)) return '';
+        rows.push(delta.map(x => x.toString(36)).join(','));
+        if (i === last) break;
         pt = t; pv = v;
       }
-      s = `g1;${precision};` + rows.join(';');
-      step++;
-    } while (s.length > maxBytes && step < 64);
-    return s;
+      const s = `g1;${precision};` + rows.join(';');
+      if (s.length <= maxBytes) return s;
+      if (step >= last) return '';  // Even the first and final samples won't fit.
+      step = Math.max(step + 1, Math.ceil(step * s.length / maxBytes));
+    }
   }
   static unpack(s) {
     const g = new Ghost(), parts = String(s || '').split(';');
-    if (parts[0] !== 'g1') return g;
-    const precision = +parts[1] || 10; let pt = 0, pv = [];
+    const precision = Number(parts[1]);
+    if (parts[0] !== 'g1' || !(precision > 0) || !Number.isFinite(precision)) return g;
+    let pt = 0, pv = [];
     for (const row of parts.slice(2)) {
+      if (!/^[a-z0-9]+(?:,-?[a-z0-9]+)+$/i.test(row)) return new Ghost();
       const n = row.split(',').map(x => parseInt(x, 36)); pt += n[0];
       pv = n.slice(1).map((d, j) => d + (pv[j] ?? 0));
+      if (!Number.isSafeInteger(pt) || !pv.every(x => Number.isSafeInteger(x) && Number.isFinite(x / precision))) return new Ghost();
       g.t.push(pt / 100); g.v.push(pv.map(x => x / precision));
     }
     g.time = g.length; return g;
@@ -83,17 +91,39 @@ export class Recorder {
   get time() { return this.frames.reduce((s, f) => s + f[0], 0); }
   /** Plain data (to hand to a Replayer). */
   get data() { return { seed: this.seed, frames: this.frames }; }
+  /** Omit empty frames and repeated fixed durations. Input indices start at zero. */
+  compact() {
+    const ticks = this.frames.length, inputs = [], dt = this.frames[0]?.[0];
+    let rate = Math.round(1 / dt);
+    if (!(rate > 0 && rate <= 240 && dt === 1 / rate)) rate = 0;
+    for (let i = 0; i < ticks; i++) {
+      const [h, events] = this.frames[i];
+      if (h !== dt) rate = 0;
+      for (const event of events) inputs.push([i, ...event]);
+    }
+    return { seed: this.seed, ticks, inputs, rate, ...(!rate && { dts: this.frames.map(f => f[0]) }) };
+  }
 }
 
 /** Plays a Recorder's data back into a game: the same inputs, the same dts, the same random numbers. */
 export class Replayer {
-  constructor(data) { this.data = data; this.rng = rng(data.seed); this.i = 0; }
-  get done() { return this.i >= this.data.frames.length; }
+  constructor(data) { this.data = data; this.rng = rng(data.seed); this.i = this.next = 0; }
+  get done() { return this.i >= (this.data.frames?.length ?? this.data.ticks); }
   /** Feeds one recorded frame: its inputs (game.down, move, up, key), then game.update(dt). Returns dt. */
   step(game) {
-    const f = this.data.frames[this.i++]; if (!f) return 0;
-    for (const [kind, ...args] of f[1]) game[kind]?.(...args);
-    game.update?.(f[0]);
-    return f[0];
+    if (this.done) return 0;
+    const i = this.i++, { frames, inputs, rate, dts } = this.data;
+    if (frames) {
+      // Keep old in-game recordings and their custom callbacks readable.
+      for (const [kind, ...args] of frames[i][1]) game[kind]?.(...args);
+    } else {
+      while (inputs[this.next]?.[0] === i) {
+        const [, kind, ...args] = inputs[this.next++];
+        if (kind === 'down' || kind === 'move' || kind === 'up' || kind === 'key' || kind === 'cancel') game[kind]?.(...args);
+      }
+    }
+    const dt = frames ? frames[i][0] : rate ? 1 / rate : dts[i];
+    game.update?.(dt);
+    return dt;
   }
 }

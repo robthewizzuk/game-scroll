@@ -2,6 +2,8 @@ import gs from '../gamescroll.js';
 const { sfx } = gs.sound;
 const { haptic } = gs.device;
 const { Feel } = gs.effects;
+const { Things, timed = null } = gs.things;
+const clearFlash = timed?.(.35);
 
 // Drag the three offered blocks onto the 8x8 board. Fill a whole row or column to clear it. Ends when nothing fits.
 const H = 640, N = 8, CS = 40, OY = 120, TRAY = 520;
@@ -15,6 +17,10 @@ function make(api) {
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   const K = gs.tweak('Feel', { line: [10, 4, 24, 'points per cleared line (times lines, times combo)'] });
   let grid, tray, drag, score, combo, clears, t, quest;
+  function flash(cell) {
+    if (clearFlash) clears.spawn(clearFlash, cell);
+    else clears.add({ ...cell, life: .35, update(dt, list) { if ((this.life -= dt) <= 0) list.kill(this); } });
+  }
   const fits = (sh, gx, gy) => sh.every(([x, y]) => { const cx = gx + x, cy = gy + y; return cx >= 0 && cy >= 0 && cx < N && cy < N && !grid[cy * N + cx]; });
   const anyFit = sh => { for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (fits(sh, x, y)) return true; return false; };
   const refresh = () => { for (const p of tray) p.ok = anyFit(p.sh); };   // fit is only re-tested when the board changes, not per frame
@@ -26,8 +32,10 @@ function make(api) {
   function cell(c, x, y, s, hue, a = 1) { c.globalAlpha = a; c.fillStyle = `hsl(${hue} 75% 58%)`; c.beginPath(); c.roundRect(x + 1, y + 1, s - 2, s - 2, 6); c.fill(); c.fillStyle = `hsl(${hue} 85% 72%)`; c.fillRect(x + 5, y + 4, s - 10, 4); c.globalAlpha = 1; }
   function target() { if (!drag) return null; const d = dims(drag.p.sh); const gx = Math.round((drag.x - d.w * CS / 2 - OX) / CS), gy = Math.round((drag.y - 70 - d.h * CS / 2 - OY) / CS); return fits(drag.p.sh, gx, gy) ? { gx, gy } : null; }
   return {
-    reset() { grid = Array(N * N).fill(0); score = 0; combo = 0; clears = []; t = 0; drag = null; feel.clear(); deal(); newQuest(); },
-    update(dt) { feel.update(dt); t += dt; for (const k of clears) k.life -= dt; clears = clears.filter(k => k.life > 0); },
+    reset() { grid = Array(N * N).fill(0); score = 0; combo = 0; clears = new Things(); t = 0; drag = null; feel.clear(); deal(); newQuest(); },
+    replayFields: ['flashes', 'cells'],
+    inspect() { return { flashes: clears.count(), cells: grid.filter(Boolean).length }; },
+    update(dt) { feel.update(dt); t += dt; clears.update(dt); },
     resize(w) { const dx = (w - W) / 2; W = w; OX = (W - N * CS) / 2; if (drag) drag.x += dx; },
     fx(dt) { this.update(dt); },
     draw(c) {
@@ -36,7 +44,7 @@ function make(api) {
       c.fillStyle = '#0d1220'; c.beginPath(); c.roundRect(OX - 8, OY - 8, N * CS + 16, N * CS + 16, 12); c.fill();
       for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const v = grid[y * N + x]; if (v) cell(c, OX + x * CS, OY + y * CS, CS, v); else { c.fillStyle = '#ffffff08'; c.fillRect(OX + x * CS + 2, OY + y * CS + 2, CS - 4, CS - 4); } }
       const tg = target(); if (tg) for (const [x, y] of drag.p.sh) cell(c, OX + (tg.gx + x) * CS, OY + (tg.gy + y) * CS, CS, drag.p.hue, .35);
-      for (const k of clears) { c.fillStyle = `rgba(255,255,255,${k.life * 2})`; if (k.row != null) c.fillRect(OX, OY + k.row * CS, N * CS, CS); else c.fillRect(OX + k.col * CS, OY, CS, N * CS); }
+      for (const k of clears.list) { c.fillStyle = `rgba(255,255,255,${k.life * 2})`; if (k.row != null) c.fillRect(OX, OY + k.row * CS, N * CS, CS); else c.fillRect(OX + k.col * CS, OY, CS, N * CS); }
       for (const p of tray) { if (drag && drag.p === p) continue; const d = dims(p.sh), s = 22, { x, y } = slotPos(p.slot); for (const [px, py] of p.sh) cell(c, x - d.w * s / 2 + px * s, y - d.h * s / 2 + py * s, s, p.hue, p.ok ? 1 : .3); }
       if (drag) { const d = dims(drag.p.sh); for (const [px, py] of drag.p.sh) cell(c, drag.x - d.w * CS / 2 + px * CS, drag.y - 70 - d.h * CS / 2 + py * CS, CS, drag.p.hue, .9); }
       feel.end(c, W, H);
@@ -45,6 +53,7 @@ function make(api) {
     },
     down(x, y, id) { if (drag || y < TRAY - 20) return; let best = null, bd = 1e9; for (const p of tray) { const s = slotPos(p.slot), d = Math.hypot(s.x - x, s.y - y); if (d < bd) { bd = d; best = p; } } if (best && bd < 72) { drag = { p: best, x, y, id }; haptic('tick'); } },
     move(x, y, pr, id) { if (drag && pr && (id === undefined || drag.id === undefined || id === drag.id)) { drag.x = x; drag.y = y; } },
+    cancel(id) { if (drag && (id == null || id === drag.id)) drag = null; },
     up(x, y, id) {
       if (!drag) return; if (id !== undefined && drag.id !== undefined && id !== drag.id) return; const tg = target(), p = drag.p; drag = null; if (!tg) return;
       for (const [x, y] of p.sh) grid[(tg.gy + y) * N + tg.gx + x] = p.hue; score += p.sh.length; tray = tray.filter(q => q !== p);
@@ -55,7 +64,7 @@ function make(api) {
       for (const cl of cols) for (let j = 0; j < N; j++) feel.juice.burst(OX + (cl + .5) * CS, OY + (j + .5) * CS, { n: 3, speed: 110, life: .45, size: 4, color: [`hsl(${p.hue} 85% 72%)`, '#ffffff'], shape: 'square', gravity: 260 });
       let clearPts = 0;
       if (n) { combo++; clearPts = n * K.line * n * combo; score += clearPts; feel.juice.shake(2 + n * 2).pop(OX + (tg.gx + 1) * CS, OY + tg.gy * CS, `+${clearPts}`, { color: '#ffd34a', size: 18 + n * 3 });
-        rows.forEach(r => clears.push({ row: r, life: .35 })); cols.forEach(cl => clears.push({ col: cl, life: .35 })); haptic(n > 1 ? 'medium' : 'light'); sfx(520 + n * 120, .15, 'triangle', .05, 200); }
+        rows.forEach(r => flash({ row: r })); cols.forEach(cl => flash({ col: cl })); haptic(n > 1 ? 'medium' : 'light'); sfx(520 + n * 120, .15, 'triangle', .05, 200); }
       else { combo = 0; sfx(300, .05, 'triangle', .03); }
       if (quest) { quest.left--; quest.got += n; if (quest.got >= quest.need) { score += clearPts; feel.juice.pop(W / 2, 84, `QUEST! +${clearPts} DOUBLE`, { color: '#8affd8', size: 16 }); haptic('success'); newQuest(); } else if (quest.left <= 0) newQuest(); }
       api.score(score);

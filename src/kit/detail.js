@@ -21,6 +21,7 @@
 //   const cl = await clustersFor(geometry);                 // the tables, built once for a geometry's content
 //   const m = new DetailMesh(geometry, material, cl);       // draws like a Mesh of that geometry
 import { BatchedMesh, BufferGeometry, BufferAttribute, DataTexture, RGBAFormat, FloatType, RedIntegerFormat, UnsignedIntType, Matrix4, Frustum, Vector3, Vector2, Mesh, SkinnedMesh, Sphere, Box3 } from 'three';
+import { poseOrigin } from './pose-origin.js';
 import { floatsOf } from './slim.js';
 
 /** Tuning (the Next Gen view sets these; tests read stats). */
@@ -455,7 +456,7 @@ export function cutTwin(src, geometry, material, clusters, { px = null } = {}) {
   g.boundingSphere = geometry.boundingSphere; g.boundingBox = geometry.boundingBox;
   g.userData.gsSource = geometry.userData.gsSource || geometry; g.name = (geometry.name || 'mesh') + ':cut';
   const t = src.isSkinnedMesh ? new SkinnedMesh(g, material) : new Mesh(g, material);
-  if (src.isSkinnedMesh) { t.bindMode = src.bindMode; t.bind(src.skeleton, src.bindMatrix); }
+  if (src.isSkinnedMesh) { t.bindMode = src.bindMode; t.bind(src.skeleton, src.bindMatrix); poseOrigin(t); }
   if (src.morphTargetInfluences) { t.morphTargetInfluences = src.morphTargetInfluences; t.morphTargetDictionary = src.morphTargetDictionary; }
   t.isCutMesh = true; t.frustumCulled = src.frustumCulled; t.userData.gsPoseOf = src; t.userData.noLod = true;   // (its triangles are the cut's: never a simpler copy of its own)
   t.cut = { src, cl: clusters, px, key: new Float64Array(5).fill(NaN), last: new Uint32Array(0), ln: -1, tris: 0, clusters: 0, frame: -1, full: clusters.fullTris };

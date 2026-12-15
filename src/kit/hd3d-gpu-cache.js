@@ -305,8 +305,15 @@ export class LightCache {
   }
   fail(e) { this.failed = true; console.warn('[gs] light cache stopped: ' + (e?.message || e)); }
   dispose(keep = false) {
+    if (Q.material === this.rayMat) Q.material = null;
     this.rayMat?.dispose(); this.store?.dispose?.(); this.settle?.dispose?.(); this.rayMat = this.store = this.settle = null; this.list = null;
-    if (!keep) { this.failed = true; this.rays.dispose(); }
+    // The storage attributes own two buffers, separate from the target.
+    // Shader rebuilds keep the table. Card removal and device changes do not.
+    if (!keep && !this.dead) {
+      this.dead = this.failed = true;
+      this.ent.dispose(); this.acc.dispose(); this.rays.dispose();
+      this.envTex = this.envs = this.L = null;
+    }
   }
 }
 

@@ -51,4 +51,21 @@ The native code is in `plugins/game-services` (a local Capacitor plugin, picked 
 4. Create each achievement and leaderboard listed by `npm run game-services` (`-- --csv` gives a spreadsheet), then paste the generated ids (they look like `CgkI...`) into `ANDROID` in `src/kit/platform-ids.js`.
 5. Add test accounts under Play Games Services > Testers, and publish the Play Games configuration when ready.
 
+#### Check the packaged app
+
+The Android build summary reports the Play Games project and counts mapped achievements and
+leaderboards. A project ID of `0` disables the bridge, including Play Games sign-in and cloud saves.
+A missing mapping disables that achievement or leaderboard. Local progress still works.
+
+Run `node scripts/release-status.mjs game-scroll.aab` or pass the APK instead. The check uses
+[AAPT2](https://developer.android.com/tools/aapt2) from Android SDK build-tools, plus `zip` and
+`unzip`. Set `AAPT2` to the executable path if the SDK is outside `ANDROID_HOME`. It reads the
+compiled project ID and manifest reference from the package, then checks the mappings in this
+checkout. Use the checkout that built the app. Append `--require-play-games` to fail if setup
+is incomplete or unverifiable. By default missing Play Games setup produces a warning.
+
+Play Games setup is independent of the AAB upload key, Google Play publisher credentials and
+[catalogue signing](catalogue-signing.md). Confirm sign-in, a saved game and a score with a
+test account on a device before claiming the services work.
+
 If the Play Games SDK version in `plugins/game-services/android/build.gradle` is out of date, bump `playGamesVersion` there.

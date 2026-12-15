@@ -88,6 +88,7 @@ export function skinPool(r) {
 // what a mesh in the pool keeps: its geometry's rest points, its two halves, the frame it was last posed, which half is this frame's
 class Entry { constructor(o, rest, fr) { this.o = o; this.rest = rest; this.out = -1; this.n = rest.n; this.half = 0; this.seen = -2; this.used = fr; } }
 
+function sceneOf(mesh) { for (let o = mesh; o; o = o.parent) if (o.isScene) return o; }
 const F = new Frustum(), PM = new Matrix4(), S = new Sphere(), V = new Vector3();
 
 class SkinPool {
@@ -144,7 +145,7 @@ class SkinPool {
       let at = this.restSpans.take(n);
       while (at < 0) { if (!this.growRest(Math.max(this.restSpans.n * 2, this.restSpans.n + n))) return null; at = this.restSpans.take(n); }   // (no room: the mesh stays out)
       R = { at, n, users: 0, v: -1 }; this.rests.set(g, R);
-      const gone = () => { g.removeEventListener('dispose', gone); this.dropRest(g); };
+      const gone = R.gone = () => this.dropRest(g);
       g.addEventListener('dispose', gone);
     }
     this.pack(g, R);
@@ -170,12 +171,38 @@ class SkinPool {
     R.v = A.position.version;
     this.R.addUpdateRange(o0, n * 8); this.R.needsUpdate = true;
   }
-  dropRest(g) { const R = this.rests.get(g); if (!R) return; this.rests.delete(g); this.restSpans.give(R.at, R.n); this.roomAgain(); for (const e of [...this.meshes.values()]) if (e.rest === R) this.drop(e.o); }
+  dropRest(g) { const R = this.rests.get(g); if (!R) return; g.removeEventListener('dispose', R.gone); this.rests.delete(g); this.restSpans.give(R.at, R.n); this.roomAgain(); for (const e of [...this.meshes.values()]) if (e.rest === R) this.drop(e.o); }
+  // Even one skeleton keeps the entire character and scene through its
+  // bones. The normal timeout advances only while a 3D view is drawing.
+  releaseScene(scene) {
+    const used = new Set();
+    for (const [o, e] of this.meshes) {
+      // A despawn can detach a model just before teardown. A board that
+      // moved into AR, on the other hand, belongs to its new scene.
+      if ((sceneOf(o) || e.scene) === scene) this.drop(o);
+      else used.add(e.rest);
+    }
+    for (const [g, rest] of this.rests) if (!used.has(rest)) this.dropRest(g);
+    if (this.shown) this.shown = this.shown.filter(o => this.meshes.has(o));
+    this.skels?.clear();
+    if (this.todo) this.todo.length = 0;
+    if (this.meshes.size || this.R.array.byteLength + this.O.array.byteLength <= 16 * 1048576) return;
+    // A crowd can raise the capacity by 100 MB. The next game may be 2D
+    // so neither the unseen-mesh timeout nor another dispatch is assured.
+    // Reuse the same TSL nodes, just as when growing the arrays.
+    this.kernel?.dispose();
+    this.restSpans = new Spans(0); this.outSpans = new Spans(0);
+    this.R = this.O = this.restF = null;
+    this.growRest(1 << 16); this.growOut(1 << 17);
+    Object.assign(this.info, { meshes: 0, posed: 0, points: 0, bones: 0, kinds: 0,
+      poolMB: (this.R.array.byteLength + this.O.array.byteLength) / 1048576 });
+  }
   // a mesh comes into the pool, or null where there is no room left for it (it is posed in its own vertex shader)
   join(o) {
     if (this.full.has(o)) return null;
     const rest = this.restOf(o.geometry), e = rest && new Entry(o, rest, this.frame);
     if (!e || !this.place(e)) { this.full.add(o); this.fullN++; this.info.left = this.fullN; return null; }
+    e.scene = sceneOf(o);
     this.meshes.set(o, e); SKIN_POOLED.add(o); return e;
   }
   // room came back (a mesh left, a geometry was freed): the ones left out may ask again
@@ -255,7 +282,10 @@ class SkinPool {
       if (!e) {
         if (!skinFits(o)) continue;
         this.join(o);
-      } else if (e.rest.v !== o.geometry.attributes.position.version) this.pack(o.geometry, e.rest);
+      } else {
+        e.scene = scene;
+        if (e.rest.v !== o.geometry.attributes.position.version) this.pack(o.geometry, e.rest);
+      }
     }
   }
   /**

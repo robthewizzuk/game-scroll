@@ -1,6 +1,6 @@
 // Bridge to Apple Game Center (iOS) and Google Play Games Services (Android) through the
 // local GameServices Capacitor plugin in plugins/game-services. On the web, or before the
-// store accounts are set up, every call quietly does nothing and progress stays local.
+// store accounts are set up, progress stays local.
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { progress } from './progress.js';
 import { TROPHIES, BOARDS, gameBoardId } from './trophies.js';
@@ -11,72 +11,75 @@ const native = Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('Game
 const GS = native ? registerPlugin('GameServices') : null;
 /** The native plugin (null on the web); src/hearts.js uses its integrity() call. */
 export const nativePlugin = GS;
-const SAVE_NAME = 'progress';
 
-let signedIn = false, player = null, saveTimer = 0, started = false;
+let cloud, starting, pushed = false, games = [];
+let initial = { state: native ? 'signed-out' : 'unavailable', pending: false, bytes: 0, acknowledgedBytes: 0, acknowledgedAt: 0, error: null };
 const subs = new Set();
-const tell = () => subs.forEach(f => f(services));
-const quiet = p => p.catch(e => { console.warn('[game-services]', e?.message || e); return null; });
+const tell = () => subs.forEach(f => { try { f(services); } catch (e) { console.warn('[game-services] listener', e); } });
+const quiet = p => p.catch(e => {
+  if (e?.code === 'ACCOUNT_CHANGED' && cloud?.connected) cloud.accountChanged();
+  console.warn('[game-services]', e?.message || e);
+  return null;
+});
 
 async function unlockRemote(trophyId) {
-  const id = signedIn && platformId(platform, 'achievement', trophyId);
-  if (id) await quiet(GS.unlockAchievement({ id }));
+  const id = cloud?.connected && platformId(platform, 'achievement', trophyId);
+  if (id) await quiet(GS.unlockAchievement({ id, account: cloud.account }));
 }
 async function submitRemote(boardId, score) {
-  const id = signedIn && platformId(platform, 'leaderboard', boardId);
-  if (id && score > 0) await quiet(GS.submitScore({ leaderboardId: id, score: Math.floor(score) }));
+  const id = cloud?.connected && platformId(platform, 'leaderboard', boardId);
+  if (id && score > 0) await quiet(GS.submitScore({ leaderboardId: id, score: Math.floor(score), account: cloud.account }));
 }
 
-/** Pushes everything we know (trophies, board values, the save) after signing in. */
-async function fullSync(games) {
-  const remote = await quiet(GS.loadGame({ name: SAVE_NAME }));
-  // When two devices saved at once the platform hands back every copy; merging them all is safe.
-  for (const text of remote?.all?.length ? remote.all : remote?.data ? [remote.data] : []) {
-    try { progress.merge(JSON.parse(text)); } catch { /* corrupt copy: skip it */ }
-  }
+/** Push boards after the first complete merge. A slow leaderboard must never delay a save. */
+async function pushBoards() {
+  if (pushed) return;
+  pushed = true;
   for (const t of TROPHIES) if (progress.hasTrophy(t.id)) await unlockRemote(t.id);
   for (const b of BOARDS) await submitRemote(b.id, b.value());
   for (const g of games) if (g.board) await submitRemote(gameBoardId(g.id), progress.best(g.id));
-  await saveNow();
 }
 
-async function saveNow() {
-  clearTimeout(saveTimer); saveTimer = 0;
-  if (!signedIn) return;
-  await quiet(GS.saveGame({
-    name: SAVE_NAME, data: progress.serialize(),
-    description: `${progress.credits} credits · ${progress.gamesWon()} games won`,
-  }));
+async function start(interactive = false) {
+  if (!native) return;
+  if (!cloud) {
+    if (!starting) {
+      const mark = progress.mark();   // protect edits even while the native-only module is loading
+      starting = import('./cloud-sync.js').then(({ createCloudSync }) => {
+        cloud = createCloudSync(GS, tell, () => quiet(pushBoards()), mark);
+        if (platform === 'ios') quiet(GS.addListener('signInChange', () => { pushed = false; cloud.accountChanged(); }));
+      }).catch(() => {
+        starting = null;
+        initial = { ...initial, state: 'failed', pending: true, error: 'bridge' };
+        tell();
+      });
+    }
+    await starting;
+  }
+  return cloud?.retry(interactive);
 }
 
 export const services = {
   platform,
   get available() { return native; },
-  get signedIn() { return signedIn; },
-  get player() { return player; },
+  get signedIn() { return cloud?.signedIn || false; },
+  get player() { return cloud?.player || null; },
+  get sync() { return cloud?.status || initial; },
+  retry: () => start(),
   /** Display name of the store's game service, for buttons. */
   get name() { return platform === 'ios' ? 'Game Center' : platform === 'android' ? 'Play Games' : 'Game services'; },
   on(f) { subs.add(f); return () => subs.delete(f); },
 
   /** Signs in (silently where the platform allows) and syncs. Safe to call more than once. */
-  async init(games) {
-    if (!native || started) return;
-    started = true;
-    const r = await quiet(GS.signIn());
-    signedIn = !!r?.signedIn; player = r?.playerName || null; tell();
-    if (signedIn) await fullSync(games);
-    // Save to the cloud a few seconds after progress settles, so a run of changes is one write.
-    progress.on(() => { if (signedIn && !saveTimer) saveTimer = setTimeout(saveNow, 4000); });
-    document.addEventListener('visibilitychange', () => { if (document.hidden && saveTimer) saveNow(); });
-  },
+  init(list) { games = list; if (!starting) return start(); },
   unlock: unlockRemote,
   /** Reports a finished run: feed-wide boards always, the game's own board if it has one. */
   async reportRun(def) {
-    if (!signedIn) return;
+    if (!cloud?.connected) return;
     for (const b of BOARDS) await submitRemote(b.id, b.value());
     if (def.board) await submitRemote(gameBoardId(def.id), progress.best(def.id));
   },
-  showAchievements() { return signedIn ? quiet(GS.showAchievements()) : null; },
-  showLeaderboards() { return signedIn ? quiet(GS.showLeaderboards()) : null; },
-  async signIn(games) { if (!native) return; const r = await quiet(GS.signIn({ interactive: true })); signedIn = !!r?.signedIn; player = r?.playerName || null; tell(); if (signedIn) await fullSync(games); },
+  showAchievements() { return cloud?.signedIn ? quiet(GS.showAchievements()) : null; },
+  showLeaderboards() { return cloud?.signedIn ? quiet(GS.showLeaderboards()) : null; },
+  signIn(list) { games = list; return start(true); },
 };

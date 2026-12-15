@@ -25,7 +25,7 @@ function make(api) {
     catchR: [.2, .1, .4, 'how close (metres) a bubble must drift to a bud to bloom it'],
   });
   let v, bubbleGeo, bubbleMat, pool, buds, sparks, _f;
-  let bubbles, score, time, t, soap, wind, windT, holding, mic, asked, ended, puffT, micGen = 0;
+  let bubbles, score, time, t, soap, wind, windT, holding, mic, asked, denied, ended, puffT, micGen = 0;
   const BTN = () => ({ x: W - 136, y: H - 84, w: 124, h: 50 });
   const inBtn = (x, y) => { const b = BTN(); return x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h; };
   const g = new Gestures({ drag: (x, y, dx, dy) => { if (holding == null) v?.drag(-dx, -dy); } });
@@ -82,7 +82,7 @@ function make(api) {
   return {
     reset() {
       if (!v) setup();
-      v.off(); v.recenter(); stopMic(); mic = null; asked = false; micGen++;
+      v.off(); v.recenter(); stopMic(); mic = null; asked = denied = false; micGen++;
       for (const b of bubbles || []) b.m.visible = false;
       bubbles = []; score = 0; time = K.roundTime; t = 0; soap = 1; wind = 0; windT = 4; holding = null; ready.reset(); ended = false; puffT = 0;
       if (!v.sensor) v.pitch = -.38;
@@ -121,7 +121,7 @@ function make(api) {
       }
       if (time <= 0 && !ended) { ended = true; v.off(); stopMic(); micGen++; if (score >= 15) sounds.win?.(); else sounds.lose?.(); api.over(); }
     },
-    pause() { stopMic(); mic = null; asked = false; micGen++; },
+    pause() { stopMic(); mic = null; asked = denied; micGen++; },
     draw(c) {
       v.draw(c, W, H);
       pointers.length = 0;
@@ -136,7 +136,7 @@ function make(api) {
       if (ready.playing) { const ar = wind > .03 ? '→' : wind < -.03 ? '←' : '·', n = Math.max(1, Math.round(Math.abs(wind) / .25 * 3)); c.textAlign = 'center'; c.font = '700 13px Rubik, sans-serif'; c.fillStyle = '#ffffffd0'; c.fillText('BREEZE ' + ar.repeat(n), W / 2, 70); c.textAlign = 'left'; }
       // the blow button
       const b = BTN(); c.fillStyle = holding != null ? '#9fe0ffd0' : '#ffffffb0'; c.beginPath(); c.roundRect(b.x, b.y, b.w, b.h, 25); c.fill();
-      c.fillStyle = '#163050'; c.textAlign = 'center'; c.font = '800 15px Rubik, sans-serif'; c.fillText(ready.playing ? 'HOLD TO BLOW' : 'TAP FOR MIC', b.x + b.w / 2, b.y + 30);
+      c.fillStyle = '#163050'; c.textAlign = 'center'; c.font = '800 15px Rubik, sans-serif'; c.fillText(asked ? 'HOLD TO BLOW' : 'TAP FOR MIC', b.x + b.w / 2, b.y + 30);
       if (!ready.playing || t < 3) {
         c.fillStyle = '#0d2945d9'; c.beginPath(); c.roundRect(10, b.y - 51, W - 20, 26, 13); c.fill();
         c.fillStyle = '#fff'; c.font = '600 12px Rubik, sans-serif'; c.fillText(mic ? 'Blow on the mic or hold the button' : 'Point at a bud and blow bubbles onto it', W / 2, b.y - 34, W - 36);
@@ -146,8 +146,17 @@ function make(api) {
     down(x, y, id) {
       if (!v || v.input?.('down', x, y, id)) return;   // the AR kit's floor panels get touches first
       if (inBtn(x, y)) {
-        if (ready.go()) { if (!asked) { asked = true; const gen = micGen; startMic().then(m => { if (gen !== micGen || !asked) { stopMic(); return; } mic = m; }).catch(() => {}); } return; }
-        holding = id; return;
+        const first = ready.go();
+        // A pause closes the mic. Reconnect only on an explicit tap, and leave a refusal alone.
+        if (!asked) {
+          asked = true;
+          const gen = micGen;
+          startMic().catch(() => null).then(m => {
+            if (gen === micGen) { mic = m; denied = !m; }
+          });
+        }
+        if (!first) holding = id;
+        return;
       }
       g.down(x, y, id);
     },

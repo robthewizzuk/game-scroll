@@ -39,12 +39,15 @@
 //     difference (the fingerprint missed something the text depends on) throws every kept text away and turns
 //     the store off on this phone until the next app update. So does a shader the graphics chip refuses.
 //   - scripts/texts-check.cjs: every kept text against a freshly written one, game by game (TEXTS.verify).
+//   - scripts/light-texts.cjs: the same pixels across browser restarts, sun and grid changes.
 // Kit use only: games never see this. pipes.js says which game's card is on screen.
 import { hitchNote } from './hitchnotes.js';
+import { gzipText, readGzipText } from '../compression.js';
 
 const DB = 'gs-texts', STORE = 'games', V = 1, OFF = '!off';
 /**
- * on: false builds as three does. proved: three's revision this works with. verify: every kept text is written
+ * on: false builds as three does. liveLights: stable atlas marker and runtime light fields.
+ * poolTexts: reuse a colour shader across merged prop pool capacities. proved: three's revision this works with. verify: every kept text is written
  * again and compared, none is used (the check). audit: one kept text in this many is checked that way in the app
  * (0: none). log(builder, its notes, the kept record used or null, the record made of it or null): called as each
  * build ends (tests). trace(what, thing): called through a fingerprint, to find what two starts read differently
@@ -53,7 +56,7 @@ const DB = 'gs-texts', STORE = 'games', V = 1, OFF = '!off';
  * of its game is dropped. also(): the kit's own settings that a shader may be written from (hd3d.js). quiet(): a
  * promise for the feed's next still moment, or null (the app: what is new is written down then, pipes.js PIPES.quiet).
  */
-export const TEXTS = { on: true, proved: '187', verify: false, log: null, trace: null, audit: 20, spoil: 0, KEEP: 30, MOST: 900, MISS: 4, also: () => '', quiet: () => null, code: typeof __GS_CODE__ === 'string' ? __GS_CODE__ : '' };
+export const TEXTS = { on: true, liveLights: true, poolTexts: true, proved: '187', verify: false, log: null, trace: null, audit: 20, spoil: 0, KEEP: 30, MOST: 900, MISS: 4, also: () => '', quiet: () => null, code: typeof __GS_CODE__ === 'string' ? __GS_CODE__ : '' };
 /** Counts (tests, the phone tour): builds seen, kept texts used, new ones kept, builds that fit no stop, kept texts written again to compare and the ones that differed (with why), the main thread's ms in three's builds (ms) and, parts of it, in fingerprints (printMs; read: the nodes they read), in noting what a build leaves on its nodes (keepMs) and in putting kept texts back (backMs), kept texts that did not fit and were built by three after all (again), why some builds fit no stop (unfits), and why the store is off. */
 export const TEXT_STATS = { builds: 0, hits: 0, early: 0, misses: 0, kept: 0, unfit: 0, audits: 0, wrong: 0, ms: 0, printMs: 0, keepMs: 0, backMs: 0, read: 0, saves: 0, again: 0, off: '', why: [], unfits: [] };
 
@@ -164,8 +167,23 @@ function val(v, d, live) {
 // a node's own fields. Nodes of one class nearly always have the same fields in the same order: the names (with the
 // node's type and its class's name: the kit's own node classes share three's type names) are hashed once for each
 // such list, and found again by comparing the names themselves.
-const GRID = new Set(['_lights', 'clusteredLights', '_lightSortOrder', 'gsAny']);   // (a clustered lights node's lamps, their order this frame, and whether any is the kit's)
-const shapes = new Map();   // class -> [{ ks, h, how }]: how[i] 0 read, 1 left out, 2 filled in each frame
+// Three r187's cluster grid dimensions are a uniform. Its current pixel size
+// and the separate compute dispatch which populates it never enter a material
+// shader. The index storage and lookup nodes are still fingerprinted below.
+const GRID = new Set(['_lights', 'clusteredLights', '_lightSortOrder']);
+// Keep the complete key list for layout and deletion checks. Never copy or
+// compare values of bookkeeping fields that both the hash and replay ignore.
+const fields = ks => ks.filter(k => !SKIP.has(k));
+const shapes = new Map();   // class -> [{ ks, read, h, how }]
+// Most of the ~200k nodes read for a large game begin with the same nine fields.
+// Check their names once per shape and their values on each node. Mix exactly
+// the original words, but keep one shared copy of these values for left().
+const HEAD = ['nodeType', 'updateType', 'updateBeforeType', 'updateAfterType', 'name', 'global', 'parents', 'assignable', 'isNode'];
+const EMPTY_HASH = strHash(''), NONE_HASH = strHash('none');
+function ordinary(n) {
+  return n.nodeType === null && n.updateType === 'none' && n.updateBeforeType === 'none' && n.updateAfterType === 'none' &&
+    n.name === '' && n.global === false && n.parents === false && typeof n.assignable === 'boolean' && n.isNode === true;
+}
 function shape(n, ks) {
   const C = n.constructor; let all = shapes.get(C);
   if (all !== undefined) for (let j = 0; j < all.length; j++) { const sh = all[j], q = sh.ks; if (q.length !== ks.length) continue; let i = 0; while (i < q.length && q[i] === ks[i]) i++; if (i === q.length) return sh; }
@@ -174,22 +192,50 @@ function shape(n, ks) {
   // (a clustered lights node: the lamps in its grid are a picture the shader reads, not text; three keys its shaders by
   // the other lights alone (LightsNode.customCacheKey: materialLights), so a lamp more or less is the same text)
   const cl = n.isClusteredLightsNode === true;
-  const how = Uint8Array.from(ks, k => SKIP.has(k) || k === 'name' && n.isInspectorNode === true || cl && GRID.has(k) ? 1 : LIVE.has(k) ? 2 : 0);
-  const sh = { ks, h: strHash((typeof n.type === 'string' ? n.type : '') + '\n' + (C?.name || '') + '\n' + ks.filter((k, i) => how[i] !== 1).join('\n')), how, was: new Array(ks.length).fill(null), wasH: new Float64Array(ks.length) };
+  const read = fields(ks), how = Uint8Array.from(read, k => {
+    if (k === 'name' && n.isInspectorNode === true || cl && GRID.has(k)) return 1;
+    if (LIVE.has(k)) return 2;
+    if (k === 'color') return 3;
+    if (k === '_bufferSize' || k === '_compute') return 4;
+    if (k === 'bufferCount') return 5;
+    return 0;
+  });
+  const sh = { ks, read, h: strHash((typeof n.type === 'string' ? n.type : '') + '\n' + (C?.name || '') + '\n' + read.filter((k, i) => how[i] !== 1).join('\n')), how, was: new Array(read.length).fill(null), wasH: new Float64Array(read.length) };
+  if (HEAD.every((k, i) => k === read[i] && how[i] === 0)) {
+    const tail = read.slice(HEAD.length);
+    sh.short = [false, true].map(assignable => ({
+      ks, read: tail, full: sh, assignable, prefix: [null, 'none', 'none', 'none', '', false, false, assignable, true],
+    }));
+  }
   if (all === undefined) shapes.set(C, all = []);
   if (all.length < 12) all.push(sh);
   return sh;
 }
 let noted = null;   // (while a fingerprint is taken of a build that is likely to be written by three: each node's fields as they stand, for left())
-function node(n) {
-  const ks = Object.keys(n), sh = shape(n, ks), how = sh.how;
+function node(n, pool = false) {
+  const sh = shape(n, Object.keys(n)), ks = sh.read, how = sh.how;
   mix(40); mixN(sh.h); if (typeof n.type === 'string' && n.type !== n.constructor?.type) mixS(n.type);
   const live = n.isInputNode === true && n.isConstNode !== true || n.isBufferAttributeNode === true;
-  const vs = noted === null ? null : new Array(ks.length), was = sh.was, wasH = sh.wasH;
-  for (let i = 0; i < ks.length; i++) {
-    const w = how[i], v = n[ks[i]]; if (vs !== null) vs[i] = v;
-    if (w === 1) continue;
-    if (w === 2 && live) { val(v, 0, true); continue; }
+  const first = sh.short && ordinary(n) ? HEAD.length : 0;
+  const vs = noted === null ? null : new Array(ks.length - first), was = sh.was, wasH = sh.wasH;
+  if (first) {
+    mix(3); mixN(NONE_HASH); mixN(NONE_HASH); mixN(NONE_HASH); mixN(EMPTY_HASH);
+    mix(8); mix(8); mix(n.assignable ? 7 : 8); mix(7);
+  }
+  for (let i = first; i < ks.length; i++) {
+    const w = how[i], v = n[ks[i]]; if (vs !== null) vs[i - first] = v;
+    if (w) {
+      if (w === 1) continue;
+      if (w === 2 && live) { val(v, 0, true); continue; }
+      // r187 AnalyticLightNode.update fills this colour every frame. A directional
+      // shader reads colorNode, a uniform or the light's own graph. Keep that
+      // graph including any constants. The scratch colour is never code.
+      if (w === 3 && TEXTS.liveLights && n.isAnalyticLightNode && n.type === 'DirectionalLightNode' &&
+          n.updateType === 'frame' && n.light?.isDirectionalLight && v?.isColor) { val(v, 0, true); continue; }
+      if (w === 4 && TEXTS.liveLights && n.isClusteredLightsNode && n._gridDimensions?.isUniformNode &&
+          n._isWebGLBackend === false && (ks[i] === '_bufferSize' ? v?.isVector2 : v?.isComputeNode && !list.has(v))) { mix(42); continue; }
+      if (w === 5 && pool && n.isStorageBufferNode === true && n.access === 'readOnly' && v > 0) { num(1); continue; }
+    }
     // (the plain values here, without a call: most of a node's fields are these, and a field's text is most often the one the last node of this kind had)
     if (v === null) mix(3);
     else if (v === true) mix(7);
@@ -198,17 +244,18 @@ function node(n) {
     else val(v, 0, false);
   }
   if (n.isClusteredLightsNode === true) { mix(41); mix(n._lights?.length > 0 ? 1 : 0); mix(n.clusteredLights?.length > 0 ? 1 : 0); }
-  if (vs !== null) noted.push(ks, vs);
+  if (vs !== null) noted.push(first ? sh.short[+n.assignable] : sh, vs);
 }
 // the material being built: its switches as three's own key reads them (a number is on or off: its amount is a uniform)
 const ENUMS = new Set(['side', 'blending', 'combine', 'normalMapType', 'shadowSide', 'depthFunc', 'alphaHash', 'precision']);
 const MAT_SKIP = /^(is[A-Z])|^(visible|version|uuid|id|name|opacity|userData|iridescenceThicknessRange|gsGpuKey|_listeners)$/;
-function mat(m) {
+function mat(m, pool) {
   mix(50); if (!m) return;
   mixS(m.type || '');
   for (const k in m) {
     if (MAT_SKIP.test(k)) continue;
-    const v = m[k], ty = typeof v; mixS(k);
+    // A pool's colour pass reads emissive intensity as a uniform. Its shadow uses a separate material.
+    const v = pool && k === 'shadowSide' ? null : pool && k === 'emissiveIntensity' ? 1 : m[k], ty = typeof v; mixS(k);
     if (ty === 'number') { if (ENUMS.has(k)) num(v); else mix(v !== 0 ? 1 : 0); }
     else if (v !== null && ty === 'object' && v.isNode !== true && v.isTexture !== true && !Array.isArray(v)) mix(22);   // (a colour, a vector: a uniform)
     else val(v, 0, false);
@@ -271,16 +318,23 @@ function print(b, note = false) {
   const tr = TEXTS.trace; if (tr) tr('build', b);
   mixS(b.renderer?.gsTexts || base); mixS(String(TEXTS.also() || '')); if (tr) tr('base and kit settings');
   let i = 0; for (const n of b.nodes) list.set(n, i++);
-  mat(b.material); if (tr) tr('material'); drawn(b); if (tr) tr('drawn');
+  // props-merge.js needs a distinct builder and bindings per pool. Only its
+  // shader text can be replayed across pools. In r187 WGSLNodeBuilder emits
+  // runtime-sized arrays for storage buffers, so positive capacities of the
+  // read-only lists produce identical code. Zero changes how three keys nodes.
+  const pool = TEXTS.poolTexts && b.object?.userData?.gsMerged === true && b.material?.type === 'MeshStandardMaterial' &&
+    b.material.positionNode?.isNode && typeof b.material.setupPosition === 'function' &&
+    b.material !== b.scene?.overrideMaterial && /\|gsMerged\d+(?:\|gsair)?$/.test(b.material.customProgramCacheKey?.());
+  mat(b.material, pool); if (tr) tr('material'); drawn(b); if (tr) tr('drawn');
   mix(70); val(b.context, 0, false); if (tr) tr('context');
   mix(71); val(b.lightsNode, 0, false); val(b.environmentNode, 0, false); val(b.fogNode, 0, false); if (tr) tr('lights, sky, fog');
   mix(72); const fl = b.flowNodes; if (fl) { val(fl.vertex, 0, false); val(fl.fragment, 0, false); }
   mix(73); mix(list.size);
   const upd = [], before = [], after = [];
   block = [];
-  for (const n of b.nodes) { node(n); if (tr) tr('node', n); if (n.updateType !== 'none') upd.push(n); if (n.isUniformNode === true && inBlock(n)) block.push(n); }
+  for (const n of b.nodes) { node(n, pool); if (tr) tr('node', n); if (n.updateType !== 'none') upd.push(n); if (n.isUniformNode === true && inBlock(n)) block.push(n); }
   noted = null;
-  for (let k = 0; k < pending.length; k++) { const n = pending[k]; node(n); if (tr) tr('node', n); if (n.isUniformNode === true && inBlock(n)) block.push(n); }
+  for (let k = 0; k < pending.length; k++) { const n = pending[k]; node(n, pool); if (tr) tr('node', n); if (n.isUniformNode === true && inBlock(n)) block.push(n); }
   mix(74); mix(pending.length); blockOrder(); if (tr) tr('order in shared blocks');
   for (const n of b.sequentialNodes) { if (n.updateBeforeType !== 'none') before.push(n); if (n.updateAfterType !== 'none') after.push(n); }
   mix(b.objectSpecific ? 1 : 0); mix(b.hardwareClipping ? 1 : 0);
@@ -305,7 +359,7 @@ function printMore(b, T) {
   block = [];
   let i = 0; for (const n of b.nodes) { list.set(n, i++); if (n.updateType !== 'none') upd.push(n); if (n.isUniformNode === true && inBlock(n)) block.push(n); }
   let late = false;   // (a node made since the first stop that takes a slot, or a slot one has taken already: a replay from the first stop is out)
-  i = 0; for (const n of b.nodes) if (i++ >= T.n1) { node(n); if (n.isInputNode === true && n.isConstNode !== true || n.isBufferAttributeNode === true) late = true; }
+  i = 0; if (list.size > T.n1) for (const n of b.nodes) if (i++ >= T.n1) { node(n); if (n.isInputNode === true && n.isConstNode !== true || n.isBufferAttributeNode === true) late = true; }
   for (let k = 0; k < pending.length; k++) { const n = pending[k]; node(n); if (n.isUniformNode === true && inBlock(n)) block.push(n); }
   mix(76); mix(pending.length); blockOrder();
   for (const g of T.regs) { const at = g[1] ? list.get(g[1]) ?? -1 : -2; if (at >= T.n1 || at === -1) late = true; mixS(g[0]); mix(at); mixS(String(g[2])); mixS(String(g[3])); mixS(String(g[4])); mixS(String(g[5])); }
@@ -354,22 +408,38 @@ const PASSING = new Set(['_currentNode']);   // (StackNode: the node being built
 const ofScene = v => v.isObject3D === true || v.isMaterial === true || v.isBufferGeometry === true || v.isSkeleton === true;
 function shot(b) {
   const t0 = performance.now(), out = [];
-  for (const n of b.nodes) { const ks = Object.keys(n), vs = new Array(ks.length); for (let i = 0; i < ks.length; i++) vs[i] = n[ks[i]]; out.push(ks, vs); }
+  for (const n of b.nodes) { const ks = Object.keys(n), read = fields(ks), vs = new Array(read.length); for (let i = 0; i < read.length; i++) vs[i] = n[read[i]]; out.push({ ks, read }, vs); }
   TEXT_STATS.keepMs += performance.now() - t0;
   return out;
 }
 const NONE = {};
+// In r187 AnalyticLightNode.setup picks one of two prebuilt graphs and
+// DirectionalLightNode.setupDirect captures that choice. A second material's
+// setup may switch the shared pointer during a yield. Both graphs and this
+// material's choice stay in the fingerprint. Never replay the other choice.
+function switchedSun(nd, sh, before, old, value) {
+  if (!TEXTS.liveLights || !nd.isAnalyticLightNode || nd.type !== 'DirectionalLightNode' ||
+      nd.updateType !== 'frame' || !nd.light?.isDirectionalLight || !nd.light.castShadow) return false;
+  const base = nd.baseColorNode, shade = nd.shadowColorNode;
+  return base?.isNode && shade?.isNode && before[sh.read.indexOf('baseColorNode')] === base &&
+    before[sh.read.indexOf('shadowColorNode')] === shade &&
+    (old === base && value === shade || old === shade && value === base);
+}
 function left(b, snap, n) {
   const out = []; let i = 0;
   for (const nd of b.nodes) {
     if (i >= n) break;
-    const ks0 = snap[2 * i], vs0 = snap[2 * i + 1], ks = Object.keys(nd);
+    let sh = snap[2 * i], vs0 = snap[2 * i + 1];
+    const all = Object.keys(nd), fixed = same(sh.ks, all);
+    // If any part of the prefix or key list changed, compare the full snapshot.
+    if (sh.full && (!fixed || !ordinary(nd) || nd.assignable !== sh.assignable)) { vs0 = sh.prefix.concat(vs0); sh = sh.full; }
+    const ks = fixed ? sh.read : fields(all);
+    if (!fixed && sh.ks.some(k => !all.includes(k))) return (unfitWhy = (nd.type || 'node') + ' lost a field', null);
     const live = nd.isInputNode === true && nd.isConstNode !== true || nd.isBufferAttributeNode === true;
-    let seen = 0;
     for (let j = 0; j < ks.length; j++) {
-      const k = ks[j], v = nd[k]; let old = NONE;
-      if (j < ks0.length && ks0[j] === k) { old = vs0[j]; seen++; } else { const q = ks0.indexOf(k); if (q >= 0) { old = vs0[q]; seen++; } }
-      if (v === old || SKIP.has(k) || PASSING.has(k) || live && LIVE.has(k)) continue;
+      const k = ks[j], v = nd[k], q = fixed ? j : sh.read.indexOf(k), old = q < 0 ? NONE : vs0[q];
+      if (v === old || PASSING.has(k) || live && LIVE.has(k)) continue;
+      if (k === 'colorNode' && switchedSun(nd, sh, vs0, old, v)) continue;
       const t = typeof v;
       if (v === null || t === 'boolean' || t === 'string' || t === 'number' && Number.isFinite(v)) { out.push([i, k, v]); continue; }
       if (t === 'number' && old !== old && v !== v) continue;   // (not a number, as before)
@@ -379,7 +449,6 @@ function left(b, snap, n) {
       }
       return (unfitWhy = (nd.type || nd.constructor?.name || 'node') + '.' + k + ' was given ' + (v?.isNode ? 'a node' : t === 'object' ? v?.constructor?.name || 'an object' : t), null);
     }
-    if (seen !== ks0.length) return (unfitWhy = (nd.type || 'node') + ' lost a field', null);
     i++;
   }
   return out;
@@ -447,6 +516,14 @@ function finish(b, T, c) {
   if (TEXTS.log) TEXTS.log(b, T, rec);
   return b;
 }
+// Name the first differing field without logging its value. A frame between
+// stages can mutate a shared node, even when both programs are identical.
+function changedField(b, old, next) {
+  let i = 0;
+  while (i < old.length && i < next.length && same(old[i], next[i])) i++;
+  const field = old.length > next.length ? old[i] : next[i];
+  return field ? ' (' + ([...b.nodes][field[0]]?.type || 'node') + '.' + field[1] + ')' : '';
+}
 // a build three wrote itself has ended: kept, if a replay of it would give three the same
 function end(b, T) {
   T.done = true;
@@ -476,10 +553,13 @@ function end(b, T) {
   if (old) {
     // a kept text written again: it must be the same text, registered the same way
     TEXT_STATS.audits++;
-    const why = !rec ? 'no longer fits a replay' : old.v !== b.vertexShader ? 'the vertex text differs' : old.f !== b.fragmentShader ? 'the fragment text differs' : old.at !== rec.at || old.n !== rec.n || old.g !== rec.g || JSON.stringify(old.reg) !== JSON.stringify(rec.reg) ? 'what it registers differs' : JSON.stringify(old.set) !== JSON.stringify(rec.set) ? 'what it leaves on its nodes differs' : '';
-    if (why) {
-      TEXT_STATS.wrong++; if (TEXT_STATS.why.length < 40) TEXT_STATS.why.push(`${b.material?.name || b.material?.type || '?'} on ${b.object?.name || b.object?.type || '?'}: ${why}`);
-      if (!TEXTS.verify) poison('a kept text was not what three writes now (' + why + ')');
+    const problem = !rec ? 'no longer fits a replay (' + why + ')' :
+      old.v !== b.vertexShader ? 'the vertex text differs' : old.f !== b.fragmentShader ? 'the fragment text differs' :
+      old.at !== rec.at || old.n !== rec.n || old.g !== rec.g || JSON.stringify(old.reg) !== JSON.stringify(rec.reg) ? 'what it registers differs' :
+      JSON.stringify(old.set) !== JSON.stringify(rec.set) ? 'what it leaves on its nodes differs' + changedField(b, old.set, rec.set) : '';
+    if (problem) {
+      TEXT_STATS.wrong++; if (TEXT_STATS.why.length < 40) TEXT_STATS.why.push(`${b.material?.name || b.material?.type || '?'} on ${b.object?.name || b.object?.type || '?'}: ${problem}`);
+      if (!TEXTS.verify) poison('a kept text was not what three writes now (' + problem + ')');
     }
     return;
   }
@@ -564,11 +644,6 @@ const open = () => dbp ||= new Promise(res => {
   catch (e) { res(null); }
 });
 const tx = (db, mode, fn) => new Promise(res => { try { const t = db.transaction(STORE, mode), s = t.objectStore(STORE), r = fn(s); t.oncomplete = () => res(r?.result); t.onerror = t.onabort = () => res(null); } catch (e) { res(null); } });
-async function squeeze(text) {
-  if (typeof CompressionStream === 'undefined') return text;
-  try { return await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob(); } catch (e) { return text; }
-}
-async function unsqueeze(v) { return typeof v === 'string' ? v : await new Response(v.stream().pipeThrough(new DecompressionStream('gzip'))).text(); }
 // off on this phone until the next update, and every kept text gone
 function poison(why) {
   if (TEXT_STATS.off) return;
@@ -582,7 +657,7 @@ function load(G) {
   return G.loading ||= (async () => {
     // (the row is read and unpacked while the graphics device is still being made: a small game's first shaders are
     // built within a frame or two of it, and a row read only after that was too late for them)
-    const read = (async () => { if (!TEXTS.on || typeof indexedDB === 'undefined') return null; const db = await open(), e = db && await tx(db, 'readonly', s => s.get(G.id)); if (!e || e.v !== V) return null; const text = await unsqueeze(e.data), noted = hitchNote('shader texts read (' + G.id + ')'), got = JSON.parse(text); noted(); return [e.base, got]; })().catch(() => null);
+    const read = (async () => { if (!TEXTS.on || typeof indexedDB === 'undefined') return null; const db = await open(), e = db && await tx(db, 'readonly', s => s.get(G.id)); if (!e || e.v !== V) return null; const text = await readGzipText(e.data), noted = hitchNote('shader texts read (' + G.id + ')'), got = JSON.parse(text); noted(); return [e.base, got]; })().catch(() => null);
     await Promise.all([ready, wasOff()]);
     const e = await read;
     G.loaded = true;
@@ -614,7 +689,7 @@ function save(G, now = false) {
     const texts = [], at = new Map(), ix = s => { let i = at.get(s); if (i === undefined) { at.set(s, i = texts.length); texts.push(s); } return i; };
     const recs = all.map(([fp, e]) => [fp, { at: e.rec.at, p2: e.rec.p2, n: e.rec.n, reg: e.rec.reg, set: e.rec.set, g: e.rec.g, v: ix(e.rec.v), f: ix(e.rec.f), k: e.rec.k, miss: e.miss }]);
     const noted = hitchNote('shader texts written (' + G.id + ')'), text = JSON.stringify({ texts, recs }); noted();
-    const data = await squeeze(text);
+    const data = await gzipText(text);
     const db = await open(); if (!db) return;
     await tx(db, 'readwrite', s => recs.length ? s.put({ v: V, base, t: Date.now(), n: recs.length, data }, G.id) : s.delete(G.id));
     TEXT_STATS.saves++;

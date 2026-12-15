@@ -18,6 +18,9 @@ const G = GPU ? await prepareGPU() : null;
 if (GPU && !G) { window.result = { error: 'WebGPU did not start in this browser' }; throw new Error(window.result.error); }
 const T = gs.THREE, HD = window.__hd, W = +(Q.get('w') || 240), H = +(Q.get('h') || 320);
 HD.force = +(Q.get('tier') ?? 2); HD.upscale = false; HD.grain = 0; HD.still = false; HD.hold = false; HD.spread = false; HD.traced = true;
+// Preserve the original comparator for this fixture. ?current uses the new phone gather.
+HD.ssgiReference = !Q.has('current');
+if (Q.has('phone')) HD.lightCache = false;
 const frame = () => new Promise(r => requestAnimationFrame(r));
 const checks = [], info = {}, out = {};
 const check = (name, ok, note) => checks.push({ name, ok: !!ok, note: String(note ?? '') });
@@ -31,26 +34,8 @@ if (G) {
     const o = nf(ro, ...a); if (o?.then) o.then(note, () => {}); else note(); return o;
   };
 }
-function room(kind) {
-  const v = new gs.hd.HDView({ bg: '#a8c0d8', fog: 0, env: .05, amb: .03 }), c = document.createElement('canvas'); c.width = W; c.height = H;
-  const x = c.getContext('2d', { willReadFrequently: true }); scene = v.scene;
-  v.cam.fov = 60; v.cam.position.set(0, 1.5, 4.5); v.cam.lookAt(0, 1.2, 0); v.cam.updateProjectionMatrix(); v.cam.updateMatrixWorld();
-  const sun = gs.hd.sun('#fff2d8', 5, 6, [.3, 1, .5]); v.scene.add(sun, sun.target); v.sun = sun; sun.follow(0, 0, 0);
-  const box = (w, h, d, col, px, py, pz, name) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), gs.hd.pbr(col, { rough: .9 })); m.material.name = name; m.position.set(px, py, pz); m.castShadow = m.receiveShadow = true; v.scene.add(m); return m; };
-  box(4, .1, 4, '#e8e4dc', 0, -.05, 0, 'floor'); box(.1, 3, 4, '#c0392b', -2, 1.5, 0, 'red wall'); box(.1, 3, 4, '#2e9e4f', 2, 1.5, 0, 'green wall'); box(4, 3, .1, '#e8e4dc', 0, 1.5, -2, 'back wall');
-  box(4, .1, 2.6, '#e8e4dc', 0, 3, -.7, 'roof');   // (a gap at the front lets the sun in)
-  box(.8, .8, .8, '#e8e4dc', .5, .4, -.6, 'crate');
-  if (kind === 'traced') v.liveBounce = { kind: 'traced', strength: 1.5, box: new T.Box3(new T.Vector3(-2, 0, -2), new T.Vector3(2, 3, 2)), spacing: .5, rays: +(Q.get('rays') || 64), batch: +(Q.get('batch') || 96) };
-  else if (kind === 'follow') v.liveBounce = { kind: 'traced', strength: 1.5, spacing: .5, res: [12, 8, 20] };
-  else if (kind) v.liveBounce = { kind, strength: 1.5 };
-  return { v, c, x, sun };
-}
-const draw = S => { S.v.t = 0; S.v.render(S.x, W, H); return S.x.getImageData(0, 0, W, H).data; };
-const at = (S, p) => { const q = new T.Vector3(...p).project(S.v.cam); return [Math.round((q.x * .5 + .5) * W), Math.round((.5 - q.y * .5) * H)]; };
-const px = (d, [x, y], r = 3) => { let a = [0, 0, 0], n = 0; for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) { const X = x + i, Y = y + j; if (X < 0 || Y < 0 || X >= W || Y >= H) continue; const o = (Y * W + X) * 4; a[0] += d[o]; a[1] += d[o + 1]; a[2] += d[o + 2]; n++; } return a.map(v => Math.round(v / Math.max(1, n))); };
-const lum = p => .2126 * p[0] + .7152 * p[1] + .0722 * p[2];
-// the places looked at: the shaded ceiling (the roof's underside), the white back wall beside each coloured wall, the shaded floor
-const SPOTS = { ceiling: [0, 2.94, -.9], backLeft: [-1.75, 1.6, -1.94], backRight: [1.75, 1.6, -1.94], floorBack: [0, .01, -1.6] };
+import { bounceRoom } from './bounce-room.js';
+const { room, draw, at, px, lum, SPOTS } = bounceRoom(gs, W, H, Q, value => { scene = value; });
 const look = d => Object.fromEntries(Object.entries(SPOTS).map(([k, p]) => [k, px(d, at(S0, p))]));
 const settle = async (S, n) => { let d; for (let i = 0; i < n; i++) { d = draw(S); await frame(); } return d; };
 let S0 = null;
@@ -71,6 +56,16 @@ try {
   check('the room is lit by traced bounce light', b?.on && b.frames > 0, b ? `${b.probes} probes (${b.grid.join(' x ')}), ${b.rays} rays a frame, all of them every ${b.round} frames; ${b.frames} frames after ${k}` : 'none: ' + JSON.stringify(HD.info.trace));
   const shadersAt = written.length;
   d = await settle(S, 6); const tr = look(d); out.traced = S.c.toDataURL(); info.traced = tr;
+  if (Q.has('curve')) {
+    const samples = [];
+    for (let i = 0; i < 100; i++) {
+      const r = look(draw(S));
+      samples.push([+lum(r.ceiling).toFixed(1), +(r.backLeft[0] / r.backLeft[1] - r.backRight[0] / r.backRight[1]).toFixed(3)]);
+      await frame();
+      if (i === 99) out.converged = S.c.toDataURL();
+    }
+    info.curve = samples;
+  }
   // how much the bounce light flickers with the camera still (each frame's rays are a few dozen a probe): the ceiling's brightness frame to frame
   info.flicker = await flicker(S);
   check('it holds still while nothing moves (the ceiling\'s brightness wobbles under 1% of white from frame to frame, more than the room with none)', info.flicker.sd < info.noneFlicker.sd + 2.55, `${JSON.stringify(info.flicker)}, with none ${JSON.stringify(info.noneFlicker)}`);

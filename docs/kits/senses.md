@@ -54,7 +54,7 @@ found and raise the alarm unless you hide them, `Floors` make gravel loud and ca
 
 1 game uses it (`node scripts/examples.mjs gs.senses` lists them). The shortest:
 
-`src/games/long-shadow.js` (Long Shadow, village, 4148 lines):
+`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
 
 ```js
 const { Brain, Wave, Imagine, Nemesis } = gs.brains;
@@ -72,7 +72,7 @@ const { Senses, Noises } = gs.senses;
         // with a clear line, he can make Wren out (sooner just after Wren fires, through the lens glint)
         const sn = s.senses ||= new Senses({ range: mid === 'm2' ? 95 : 135, fov: 110, near: 12, hearing: mid === 'm2' ? .75 : 1, spotTime: 2.4, memor
 // …
-    bodies.update(dt, men.filter(s => !s.ko && !s.fixed));
+    if (bodies.list.length) bodies.update(dt, men.filter(s => !s.ko && !s.fixed));
     noises.update(dt);
 // …
     mission.nests = def.nests;

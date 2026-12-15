@@ -76,7 +76,7 @@ flood on the graphics chip. `gs.sand` has lava too, for 2D.
 
 1 game uses it (`node scripts/examples.mjs gs.sand` lists them). The shortest:
 
-`src/games/canal-dig.js` (Canal Dig, Advance · Physics, 135 lines):
+`src/games/canal-dig.js` (Canal Dig, Advance · Physics, 139 lines):
 
 ```js
 const { Feel } = gs.effects;

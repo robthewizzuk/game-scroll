@@ -15,7 +15,7 @@
 //     the game (who is hurt, what scores): those stay the game's
 // Not for games: they get this through the kits on gs.
 
-import { currentOwner, onRelease, ownedBy } from './cleanup.js';
+import { currentOwner, ownedBy, passLifetime } from './cleanup.js';
 
 const sets = new WeakMap();   // a card, or a view made outside one -> its Links
 const NONE = Object.freeze([]);
@@ -23,9 +23,21 @@ const MANY = new Set(['water', 'gas', 'fluid', 'structure', 'reactions', 'explos
 const refOf = typeof WeakRef === 'function' ? x => new WeakRef(x) : x => ({ deref: () => x });
 
 export class Links {
-  constructor() { this.single = Object.create(null); this.many = Object.create(null); this.live = Object.create(null); this.told = false; }
+  constructor() {
+    this.scope = passLifetime();
+    this.clear();
+    this.scope?.onRelease(() => this.clear());
+  }
+  clear() { this.single = Object.create(null); this.many = Object.create(null); this.live = Object.create(null); this.told = false; }
   /** Adds a thing others can find: the newest of a kind is the one found (kinds in MANY keep them all, held weakly). */
   join(kind, thing) {
+    // Per-piece entries in a longer-lived view disappear as soon as the piece goes. Keep only
+    // a weak reference here so a disposed entry can still be collected earlier.
+    const scope = passLifetime();
+    if (scope && scope !== this.scope) {
+      const ref = refOf(thing);
+      scope.onRelease(() => { const x = ref.deref(); if (x) this.leave(x); });
+    }
     if (!MANY.has(kind)) { this.single[kind] = thing; return this; }
     const l = this.many[kind] ||= [];
     if (!l.some(r => r.deref() === thing)) { l.push(refOf(thing)); this.live[kind] = null; }
@@ -42,9 +54,9 @@ export class Links {
   /** Every live thing of a kind there can be several of (a list to read, not to keep). */
   all(kind) {
     const l = this.many[kind]; if (!l) return NONE;
-    let out = this.live[kind];
+    let out = this.live[kind]?.deref();
     if (out) { for (const r of l) if (!r.deref()) { out = null; break; } }
-    if (!out) { out = []; for (let i = l.length - 1; i >= 0; i--) { const x = l[i].deref(); if (x) out.unshift(x); else l.splice(i, 1); } this.live[kind] = out; }
+    if (!out) { out = []; for (let i = l.length - 1; i >= 0; i--) { const x = l[i].deref(); if (x) out.unshift(x); else l.splice(i, 1); } this.live[kind] = refOf(out); }
     return out;
   }
 }
@@ -58,12 +70,12 @@ export function linksFor(view = null, on = true) {
   const owner = currentOwner();
   if (owner) {
     let s = sets.get(owner);
-    if (!s) { sets.set(owner, s = new Links()); onRelease(() => sets.delete(owner)); }   // (a card's set goes with the card, and with a pass of making that was dropped)
+    if (!s) { sets.set(owner, s = new Links()); passLifetime()?.onRelease(() => sets.delete(owner)); }
     if (view && typeof view === 'object') sets.set(view, s);
     return s;
   }
   if (!view || typeof view !== 'object') return null;
-  let s = sets.get(view); if (!s) sets.set(view, s = new Links());
+  let s = sets.get(view); if (!s || (s.scope && !s.scope.alive)) sets.set(view, s = new Links());
   return s;
 }
 

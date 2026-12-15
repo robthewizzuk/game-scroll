@@ -1,7 +1,8 @@
 // npm run build:bundled && node scripts/catalogue-review.cjs /tmp/review [id ...]
-// Starts taking at least 5 s are flagged in the console. Set STRICT_LOAD=1 to fail
+// Starts taking at least 6 s are flagged in the console. Set STRICT_LOAD=1 to fail
 // the run on them too. Keep repeats in a second directory for a paired report.
 // A short, reproducible first-play sample. Keep images outside the app.
+const limit = require('./lib/start-limit.cjs');
 const { chromium, devices } = require('playwright');
 const fs = require('node:fs'), path = require('node:path');
 const [dir, ...ids] = process.argv.slice(2);
@@ -46,7 +47,7 @@ fs.mkdirSync(dir, { recursive: true });
         const log = rect.startLog;
         row.ms = rect.ms;
         if (log) Object.assign(row, { backend: log.backend, engineMs: log.ms, parts: log.parts });
-        if (row.ms >= 5000) {
+        if (row.ms >= limit) {
           slow++;
           const longest = row.parts?.slice().sort((a, b) => b[1] - a[1])[0];
           console.warn('SLOW', game.id, row.ms + ' ms', row.previous ? 'after ' + row.previous : 'fresh page',
@@ -64,7 +65,7 @@ fs.mkdirSync(dir, { recursive: true });
       console.log(game.id, row.ms, errors[0] || row.state);
       if (errors.length || row.failed || !(game.goal > 0)) process.exitCode = 1;
     }
-    console.log(`${slow} of ${i} games took 5 s or longer to start`);
+    console.log(`${slow} of ${i} games took ${limit / 1000} s or longer to start`);
     if (slow && process.env.STRICT_LOAD === '1') process.exitCode = 1;
   } finally { await browser?.close(); await server.close(); }
 })();

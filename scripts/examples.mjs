@@ -14,6 +14,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inspectGame } from './lib/game-source.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), GAMES = join(ROOT, 'src', 'games');
 
@@ -33,30 +34,7 @@ const styleOf = src => {
 
 /** One game's uses of gs: [{ part: 'gs.physics.Physics.rope', line }], plus what it is. */
 export function uses(id, text) {
-  const code = blank(text), lines = code.split('\n'), named = new Map(), out = [];
-  // what each name stands for: const { A, B: C } = gs.kit  /  const k = gs.kit
-  for (const m of code.matchAll(/(?:const|let|var)\s*\{([^}]+)\}\s*=\s*(gs(?:\.\w+)+)/g))
-    for (const part of m[1].split(',')) {
-      const [from, to] = part.split(':').map(s => s.trim().replace(/\s*=.*$/, ''));
-      if (/^\w+$/.test(from)) named.set(to && /^\w+$/.test(to) ? to : from, `${m[2]}.${from}`);
-    }
-  for (const m of code.matchAll(/(?:const|let|var)\s+(\w+)\s*=\s*(gs(?:\.\w+)+)\s*[;,\n]/g)) named.set(m[1], m[2]);
-  // things made from those: x = new Physics(...), x = await Physics.make(...), x = human(...)
-  const made = new Map();
-  for (const m of code.matchAll(/(?:(?:const|let|var)\s+|[,(]\s*|^\s*)(\w+)\s*=\s*(?:await\s+)?(new\s+)?((?:gs\.)?[\w.]+?)\s*\(/gm)) {
-    const head = m[3].split('.')[0], full = m[3].startsWith('gs.') ? m[3] : named.has(head) ? named.get(head) + m[3].slice(head.length) : null;
-    if (full) made.set(m[1], full + (m[2] ? '' : '()'));
-  }
-  lines.forEach((l, i) => {
-    const seen = new Set(), add = part => { if (!seen.has(part)) { seen.add(part); out.push({ part, line: i + 1 }); } };
-    for (const m of l.matchAll(/\b(gs(?:\.\w+)+)/g)) add(m[1]);
-    for (const m of l.matchAll(/(?<![.\w$])(\w+)\s*\.\s*(\w+)\s*\(/g)) {
-      if (made.has(m[1])) add(`${made.get(m[1])}.${m[2]}`);
-      else if (named.has(m[1])) add(`${named.get(m[1])}.${m[2]}`);
-    }
-    for (const m of l.matchAll(/(?<![.\w$])(?:new\s+)?(\w+)\s*\(/g)) if (named.has(m[1])) add(named.get(m[1]));
-  });
-  return out;
+  return inspectGame(text, 'src/games/' + id + '.js').examples;
 }
 
 export function index() {

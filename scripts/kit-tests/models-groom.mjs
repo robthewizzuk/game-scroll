@@ -1,6 +1,21 @@
 // Kit test part "models-groom": node scripts/kit-test.mjs models-groom   (every part: npm run kit-test)
 import assert from 'node:assert/strict';
 
+// The two corners of each ribbon must keep the same colours and bones
+// as when shaded separately, including a grey hair and facial hair.
+{
+  const { strandsOn } = await import('../../src/kit/models/human-strands.js');
+  const person = { off: 0, hair: [.3, .2, .1], beard: [.5, .4, .3], grey: .1,
+    SI: [2, 4, 6, 8, 3, 5, 7, 9], SW: [.4, .3, .2, .1, .7, .3, 0, 0] };
+  const st = { at: [1, 1, 0, 0, 0], pig: [54, 54, 5, 5, 222], dim: [180, 180, 200, 200, 120],
+    face: [0, 0, 0, 0, 1], U: [0, .7, 0, .7, 0, .4, 0, .4, 0, 1] };
+  const joined = strandsOn(st, person);
+  for (let i = 0; i < st.at.length; i++) {
+    const one = strandsOn(Object.fromEntries(Object.entries(st).map(([k, a]) => [k, k === 'U' ? a.slice(i * 2, i * 2 + 2) : [a[i]]])), person);
+    for (const [k, a] of Object.entries(one)) assert.deepEqual(joined[k].slice(i * a.length, (i + 1) * a.length), a);
+  }
+}
+
 // a real face's grown hair (human-groom.js): guide hairs from roots in the scalp inside the hairline, each walked the way its style is
 // combed, falling as hair falls and resting on the head and the shoulders; the hair's body is their locks melted together
 {

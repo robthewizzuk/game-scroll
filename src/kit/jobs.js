@@ -13,59 +13,155 @@
 // Kit use only (slices.js decides when a builder may wait for a worker).
 const MOST = () => Math.max(1, Math.min(3, (typeof navigator !== 'undefined' && navigator.hardwareConcurrency || 4) - 1));
 
-// kinds nobody waits for behind a loading screen
-const LOW = new Set(['sound']);
-// a pool of up to most() workers, each made by start(), let go `after` ms with nothing to do (exported for the kit test:
-// scripts/kit-tests/loading.mjs)
-export function pool(start, most, after = 4000) {
-  const idle = [], waiting = new Map(), queue = [], slow = [], stats = { started: 0, done: 0, failed: 0, workers: 0 };
-  let workers = 0, off = typeof Worker !== 'function', seq = 0, rest = 0, lows = 0, keepUntil = 0, keepMost = 0;
-  const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
-  // idle workers let go a few seconds after the last job; kept a while longer when asked (hold): a thing asked for in play
-  // every few seconds then finds workers with their code loaded and warm, not new ones to start (a quarter of a second)
-  const letGo = () => {
-    const keep = clock() < keepUntil ? Math.min(keepMost, idle.length) : 0;
-    for (const w of idle.splice(keep)) { w.terminate(); workers--; }
-    stats.workers = workers;
-    if (keep) rest = setTimeout(letGo, keepUntil - clock() + 10);
+// Options are inherited only by synchronous launches. Async producers capture the signal and
+// pass it explicitly when starting another job. Shared caches can choose their own lifetime.
+let options = {};
+export const currentJobOptions = () => options;
+export function withJobOptions(overrides, fn) {
+  const previous = options;
+  options = { ...options, ...overrides };
+  try { return fn(); } finally { options = previous; }
+}
+
+// Pools have different worker programs but compete for the same CPU and memory. Budget active
+// jobs across all of them. Count transferable inputs and explicit estimates, allowing one large
+// job to run alone. This is a scheduling estimate, not an estimate of the device's free memory.
+export function jobBudget(limit = MOST() + 1, bytes = 32 * 1024 * 1024) {
+  const required = new Set(), optional = new Set();
+  let waking = false;
+  return {
+    active: 0, bytes: 0,
+    take(q, retry) {
+      required.delete(retry); optional.delete(retry);
+      const cap = q.low ? Math.max(1, limit - 1) : limit;
+      // A pool refills its own worker immediately. Reserve the freed
+      // capacity for visible jobs in other pools until they get a turn.
+      if ((q.low && required.size) || this.active >= cap || (this.active && this.bytes + q.bytes > bytes)) {
+        (q.low ? optional : required).add(retry); return false;
+      }
+      this.active++; this.bytes += q.bytes;
+      return true;
+    },
+    give(q) {
+      this.active--; this.bytes -= q.bytes;
+      if ((required.size || optional.size) && !waking) {
+        waking = true;
+        Promise.resolve().then(() => {
+          waking = false;
+          const ready = [...required, ...optional]; required.clear(); optional.clear();
+          for (const f of ready) f();
+        });
+      }
+    },
   };
-  const over = q => { if (q.low) lows--; };
+}
+const shared = jobBudget();
+const now = () => typeof performance !== 'undefined' ? performance.now() : Date.now();
+const cancelled = () => Object.assign(Error('Job cancelled'), { name: 'AbortError' });
+
+// A pool of up to most() workers. A running job has a dedicated worker until it settles. Its
+// caller owns cancellation, so keyed builders can keep the worker until the last subscriber goes.
+export function pool(start, most, after = 4000, budget = shared) {
+  const idle = [], waiting = new Map(), queue = [], slow = [];
+  const stats = { started: 0, done: 0, failed: 0, cancelled: 0, workers: 0, waitMs: 0, runMs: 0, bytes: 0 };
+  let off = typeof Worker !== 'function', seq = 0, rest = 0, lows = 0, keepUntil = 0, keepMost = 0;
+  function stop(w) {
+    w.onmessage = w.onerror = w.onmessageerror = null;
+    w.terminate?.();
+    stats.workers--;
+  }
+  function letGo() {
+    const keep = now() < keepUntil ? Math.min(keepMost, idle.length) : 0;
+    for (const w of idle.splice(keep)) stop(w);
+    if (keep) rest = setTimeout(letGo, keepUntil - now() + 10);
+  }
+  function finish(q, error, result) {
+    q.signal?.removeEventListener('abort', q.cancel);
+    if (q.w) {
+      waiting.delete(q.id);
+      if (q.low) lows--;
+      budget.give(q);
+      stats.runMs += now() - q.start;
+    }
+    if (error) {
+      if (error.name === 'AbortError') stats.cancelled++; else stats.failed++;
+      q.reject(error);
+    } else { stats.done++; q.resolve(result); }
+  }
+  function worker() {
+    const w = start(); stats.workers++;
+    w.onmessage = e => {
+      if (e.data?.id == null && e.data?.error) return w.onmessageerror?.();   // the worker couldn't read the request
+      const q = waiting.get(e.data?.id);
+      if (!q || q.w !== w) return;   // a queued message from a terminated worker
+      idle.push(w);
+      finish(q, e.data.error === undefined ? null : new Error(e.data.error), e.data.r);
+      pump();
+    };
+    // A transfer can fail at either end. A messageerror has no usable job
+    // id, but a worker has at most one outstanding request.
+    w.onmessageerror = w.onerror = () => {
+      if (!w.onerror) return;
+      off = true;
+      const i = idle.indexOf(w); if (i >= 0) idle.splice(i, 1);
+      stop(w);
+      for (const q of waiting.values()) if (q.w === w) finish(q, new Error('worker'));
+      pump();
+    };
+    return w;
+  }
   function pump() {
     clearTimeout(rest);
     while ((queue.length || slow.length) && !off) {
-      // (sounds: every worker but one, so what a card waits for never stands behind a render)
-      const first = queue.length > 0;
-      if (!first && lows >= Math.max(1, most() - 1)) break;
-      let w = idle.pop();
-      if (!w && workers < most()) {
-        try {
-          w = start(); workers++; stats.workers = workers;
-          w.onmessage = e => {
-            const q = waiting.get(e.data.id); waiting.delete(e.data.id); idle.push(w);
-            if (q) { over(q); if (e.data.error === undefined) { stats.done++; q.res(e.data.r); } else { stats.failed++; q.rej(new Error(e.data.error)); } }
-            pump();
-          };
-          // a worker that won't start (or dies): its job, and everything after, is done on the main thread instead
-          w.onerror = () => { off = true; workers--; stats.workers = workers; for (const [id, q] of waiting) if (q.w === w) { waiting.delete(id); over(q); stats.failed++; q.rej(new Error('worker')); } pump(); };
-        } catch (e) { off = true; break; }
-      }
-      if (!w) break;
-      const q = first ? queue.shift() : slow.shift(), id = ++seq; q.w = w; waiting.set(id, q); if (q.low) lows++;
-      try { w.postMessage({ id, kind: q.kind, data: q.data }, q.transfer); }
-      catch (e) { waiting.delete(id); over(q); idle.push(w); stats.failed++; q.rej(e); }   // (something in the job that can't be sent: the caller does it here)
+      const list = queue.length ? queue : slow, q = list[0];
+      if (q.signal?.aborted) { list.shift(); finish(q, cancelled()); continue; }
+      if (q.low && lows >= Math.max(1, most() - 1)) break;
+      if (!idle.length && stats.workers >= most()) break;
+      if (!budget.take(q, pump)) break;
+      let w;
+      try { w = idle.pop() || worker(); }
+      catch { budget.give(q); off = true; break; }
+      list.shift();
+      q.w = w; q.id = ++seq; waiting.set(q.id, q);
+      if (q.low) lows++;
+      q.start = now(); stats.waitMs += q.start - q.queued; stats.bytes += q.bytes;
+      try { w.postMessage({ id: q.id, kind: q.kind, data: q.data }, q.transfer); }
+      catch (e) { idle.push(w); finish(q, e); }
     }
-    if (off) for (const q of [...queue.splice(0), ...slow.splice(0)]) { stats.failed++; q.rej(new Error('worker')); }
-    if (!queue.length && !slow.length && !waiting.size) rest = setTimeout(letGo, after);
+    if (off) for (const q of [...queue.splice(0), ...slow.splice(0)]) finish(q, new Error('worker'));
+    if (idle.length && !queue.length && !slow.length && !waiting.size) rest = setTimeout(letGo, after);
   }
   return {
     stats, canRun: () => !off,
-    /** Keeps up to most idle workers for ms more (from now), not the usual few seconds. */
-    hold(ms, most = Infinity) { keepUntil = Math.max(keepUntil, clock() + ms); keepMost = most; },
-    run(kind, data, transfer = []) {
+    // Studio gets counts and short timings only. No job arguments, buffers or callbacks.
+    inspect: import.meta.env && import.meta.env.MODE === 'bundled' ? () => {
+      const t = now();
+      const task = q => ({ kind: q.kind, optional: q.low, bytes: q.bytes, ms: Math.round(t - (q.start ?? q.queued)) });
+      return { workers: stats.workers, running: [...waiting.values()].map(task),
+        queued: queue.length + slow.length, next: queue.slice(0, 6).concat(slow.slice(0, 6)).slice(0, 6).map(task) };
+    } : undefined,
+    /** Keeps up to most idle workers for ms more (from now), for repeated work during play. */
+    hold(ms, most = Infinity) { keepUntil = Math.max(keepUntil, now() + ms); keepMost = most; },
+    run(kind, data, transfer = [], { signal, priority, bytes = 0 } = options) {
+      if (signal?.aborted) return Promise.reject(cancelled());
       if (off) return Promise.reject(new Error('worker'));
       stats.started++;
-      const low = LOW.has(kind);
-      return new Promise((res, rej) => { (low ? slow : queue).push({ kind, data, transfer, res, rej, low }); pump(); });
+      const low = kind === 'sound' || priority === 'optional';
+      bytes = Math.max(bytes, transfer.reduce((n, buffer) => n + (buffer.byteLength || 0), 0));
+      return new Promise((resolve, reject) => {
+        const q = { kind, data, transfer, resolve, reject, low, queued: now(), signal, bytes };
+        const list = low ? slow : queue;
+        if (signal) {
+          q.cancel = () => {
+            if (q.w) stop(q.w);
+            else { const i = list.indexOf(q); if (i < 0) return; list.splice(i, 1); }
+            finish(q, cancelled());
+            pump();
+          };
+          signal.addEventListener('abort', q.cancel, { once: true });
+        }
+        list.push(q); pump();
+      });
     },
   };
 }
@@ -82,6 +178,8 @@ const traces = pool(() => new Worker(new URL('./trace-worker.js', import.meta.ur
 
 // tests and the loading measurements read this (nothing else does)
 export const stats = work.stats, navStats = maps.stats;
+export const jobSnapshots = () => Object.fromEntries(Object.entries({ work, maps, codes, beasts, traces })
+  .map(([key, pool]) => [key, pool.inspect?.()]).filter(([, row]) => row && (row.workers || row.queued)));
 /** Can work be handed to a worker here? (No: do it on the spot.) */
 export const canRun = work.canRun, canRunNav = maps.canRun;
 /**

@@ -28,28 +28,14 @@ From `src/gamescroll.d.ts` (`ToonPart`), where every option and field is describ
 
 19 games use it (`node scripts/examples.mjs gs.toon` lists them). The shortest:
 
-`src/games/fuse-pass.js` (Fuse Pass, Console · Party, 115 lines):
+`src/games/blueprint-stack.js` (Blueprint Stack, Bricks · Puzzle, 132 lines):
 
 ```js
-const { Juice } = gs.juice;
-const { View, G, part, grp, blob } = gs.toon;
-// …
-  if (!v3) {
-    v3 = new View({ bg: '#302048', sun: [-.4, 1, .6] });
-    v3.def('table', () => part(G.cyl, '#8a5a30', { y: -.5 }));
-    for (let i = 0; i < 5; i++) v3.def('kid' + i, () => grp(part(G.pill, SHIRT[i], { sx: 9, sy: 9, sz: 9, y: 6 }), part(G.ball, SKIN[i], { s: 8, y: 14
-    v3.def('cake', () => grp(part(G.cyl, '#f0e0f0', { sx: 9, sy: 5, sz: 9, y: 2.5 }), part(G.cyl, '#f080b0', { sx: 9.5, sy: 1.5, sz: 9.5, y: 5 }), par
-    v3.def('spark', () => part(G.ball, '#ffe060', { s: 3, glow: 1 }));
-// …
-  }
-  v3.board(W, H, .7);
-```
-
-`src/games/blueprint-stack.js` (Blueprint Stack, Bricks · Puzzle, 124 lines):
-
-```js
-const { brick, brick3d, BRICK_KEYS } = gs.bricks;
+const { Feel } = gs.effects;
 const { View, G, part, grp, flat } = gs.toon;
+// …
+    const C = cell(); if (!v3 || C === kindC) return; kindC = C;
+    for (const w of [1, 2, 3, 4]) for (const col of BRICK_KEYS) v3.def('b' + w + col, () => brick3d(col, w * C, C, C * .9, C / 2));
 // …
     if (!v3) {
       v3 = new View({ bg: '#1c3c68', sun: [-.5, .9, .8], sunI: 2.4, amb: 1, sky: '#c0d8ff', ground: '#203050' });
@@ -58,5 +44,22 @@ const { View, G, part, grp, flat } = gs.toon;
       v3.def('ghost', () => part(G.box, flat('#a8d0ff', .18)));
       v3.def('bad', () => part(G.box, flat('#f84040', .35)));
       v3.def('aim', () => part(G.box, flat('#ffffff', .15)));
-      v3.def('base', () => part(G.box, '#8c9098'));
+```
+
+`src/games/boss-brickfall.js` (Boss Brickfall, Bricks · Boss, 132 lines):
+
+```js
+const { brick3d, BRICK_KEYS } = gs.bricks;
+const { View, G, part, grp, blob, toon, THREE } = gs.toon;
+// …
+const { Group } = THREE;
+const coreA = toon('#f8e040', { glow: 1 }), coreB = toon('#f8a020', { glow: 1 }), coreOff = toon('#404048');
+// …
+  function robot(col) {
+    const g = new Group(), rail = part(G.box, '#383840', { sx: 4, sy: 1, sz: 4, y: .5 }); const rg = new Group(); rg.add(rail); rg.position.y = 0; g.a
+    const body = brick3d(col, 48, 14, 20, 8); body.position.y = -14; g.add(body);
+    const jaw = brick3d('grey', 36, 8, 16, 6); jaw.position.y = -22; g.add(jaw);
+    const core = part(G.ball, '#404048', { s: 5, y: -7, z: 10 }); g.add(core);
+    for (const sx of [-1, 1]) g.add(part(G.box, '#ff5050', { sx: 5, sy: 3, sz: 1, x: sx * 14, y: -5.5, z: 10.2, glow: 1, line: false }));
+    const legs = [-1, 1].map(sx => { const l = new Group(); l.position.set(sx * 19, -22, 0); l.add(part(G.box, '#585c64', { sx: 6, sy: 8, sz: 6, y: -4
 ```

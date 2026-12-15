@@ -20,6 +20,7 @@ import { Health } from './combat.js';
 import { arm, weaponSound } from './arsenal.js';
 import { weapon } from './models/weapons.js';
 import { vehicle } from './models/vehicles.js';
+import { PATROL } from './city-cars.js';
 import { Hover, Boat } from './craft.js';
 import { Swimmer } from './swim.js';
 import { linksFor } from './links.js';
@@ -50,8 +51,8 @@ export class Force {
     // what they bring is made now, under the loading screen, so its shaders are built with the rest
     const scene = this.view.scene, warm = o => { o.visible = false; scene?.add(o); return o; };
     this.guns = full && armed ? { pistol: warm(weapon('pistol')), shotgun: warm(weapon('shotgun')), smg: warm(weapon('smg')) } : null;
-    this.heliModel = full && air ? warm(vehicle('helicopter', { style: 'police', lit: true })) : null;
-    this.boatModels = full && water ? [warm(vehicle('boat', { style: 'police', lit: true })), warm(vehicle('boat', { style: 'police', lit: true, seed: 1 }))] : null;
+    this.heliModel = full && air ? warm(vehicle(...PATROL.helicopter)) : null;
+    this.boatModels = full && water ? PATROL.boats.map(recipe => warm(vehicle(...recipe))) : null;
     // the searchlight: a beam to see in the night air and a lamp for the city's lamp pool (it never comes or goes: a light that did would rebuild shaders)
     this.beam = null; this.lamp = { x: 0, y: 0, z: 0, dir: [0, -1, 0], angle: .2, soft: .55, reach: 80, col: '#f2f0ff', i: 0, shadow: false };
     if (this.heliModel) {

@@ -165,6 +165,9 @@ async function music(b) {
   console.log('\nOne-line soundtrack');
   const now = p => p.evaluate(() => __gs.soundtrack.now);
   let p = await open(b);
+  // Stack has a soundtrack. Exercise an omitted music field in this
+  // isolated page even when the catalogue changes its choice of tune.
+  await p.evaluate(id => { delete __gs.GAMES.find(g => g.id === id).music; }, CASUAL);
   await p.game(CASUAL); await p.evaluate(() => __gs.start()); await p.waitForTimeout(300);
   check(await now(p) === null, 'a game with no music in its definition gets none');
   await p.done();
@@ -209,23 +212,26 @@ async function music(b) {
 /* ---------- the bigger save that stays on the phone ---------- */
 async function saves(b) {
   console.log('\nPhone-only save');
-  // the game asks for its phone save in make(), as a real one would, and notes what it got
-  const patch = () => p => p.evaluate(id => {
-    const d = __gs.GAMES.find(g => g.id === id), make = d.make; window.__ll = { makes: 0, got: [], told: null };
-    d.maxH = 900;   // a game that fills tall screens: it is told its size through resize(w, h)
-    d.make = api => { __ll.makes++; __ll.got.push(api.loadLocal('nothing yet')); const g = make(api), rs = g.resize; g.resize = (w, h) => { g._told = [w, h]; rs && rs.call(g, w, h); }; return g; };
-  }, CASUAL);
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 });
   const page = async () => {
     const p = await ctx.newPage(); p.errs = []; p.on('pageerror', e => p.errs.push(e.message));
-    await p.goto('http://localhost:4184/'); await p.waitForFunction(() => window.__gs, null, { timeout: 60000 }); await p.waitForTimeout(300);
-    await patch()(p);
-    await p.evaluate(id => __gs.only(id), CASUAL);
+    // Creating a card prefetches its save. Start on a different game so a
+    // randomly chosen neighbour cannot finish the test game's read first.
+    await p.goto('http://localhost:4184/?only=' + PIXEL);
+    await p.waitForFunction(id => window.__gs?.active?.def.id === id, PIXEL, { timeout: 60000 });
+    await p.evaluate(id => {
+      const d = __gs.GAMES.find(g => g.id === id), make = d.make; window.__ll = { makes: 0, got: [] };
+      d.maxH = 900;   // a game that fills tall screens: it is told its size through resize(w, h)
+      d.make = api => { __ll.makes++; __ll.got.push(api.loadLocal('nothing yet')); const g = make(api), rs = g.resize; g.resize = (w, h) => { g._told = [w, h]; rs && rs.call(g, w, h); }; return g; };
+      __gs.only(id);
+      // Capture the cold state in this task, before IndexedDB can answer.
+      __ll.first = { loading: !!__gs.active.loading, makes: __ll.makes, got: __ll.got.length };
+    }, CASUAL);
     return p;
   };
   const settled = p => p.waitForFunction(() => __gs.active && !__gs.active.loading && __ll.got.length, null, { timeout: 30000 });
   let p = await page();
-  const first = await p.evaluate(() => ({ loading: !!__gs.active.loading, makes: __ll.makes, got: __ll.got.length }));
+  const first = await p.evaluate(() => __ll.first);
   await settled(p);
   let s = await p.evaluate(() => ({ ...__ll, loading: !!__gs.active.loading }));
   // (the feed may hold more than one card of the game, so count makes per card: each is made, waits, and is made again)
@@ -609,7 +615,7 @@ async function tour(b) {
   // the parts on their own
   const k = await p.evaluate(async () => {
     const k = await __gs.tourKit(), out = {};
-    out.sum = k.summarise([10, 10, 10, 100], [1, 1, 1, 5], 16.7); out.none = k.summarise([]);
+    out.sum = k.summarise([10, 10, 10, 100], [1, 1, 1, 5], 16.7); out.emptyFrames = k.summarise([]);
     const base = { loaded: true, errors: [], frames: 600, fps: 60, target: 60, freezes: 0, early: 0, slow: 0 };
     out.verdicts = [k.verdict(base), k.verdict({ ...base, fps: 50 }), k.verdict({ ...base, freezes: 5, early: 1 }), k.verdict({ ...base, freezes: 5, early: 4 }), k.verdict({ ...base, slow: .06 }),
       k.verdict({ ...base, errors: ['x'] }), k.verdict({ ...base, loaded: false }), k.verdict({ ...base, frames: 0, fps: 0 })];
@@ -636,16 +642,20 @@ async function tour(b) {
     }
     out.bot = { same: JSON.stringify(a.ev) === JSON.stringify(a2.ev), other: JSON.stringify(a.ev) !== JSON.stringify(c.ev), n: a.ev.length, off, lone, bad, left: down.size, count: a.count };
     // the native plugins: a stand-in app where one answers, one never does, one throws and the rest aren't there
-    const cap = { isNativePlatform: () => true, isPluginAvailable: n => ['PowerState', 'ScreenRate', 'NPU', 'Motion'].includes(n),
+    const cap = { isNativePlatform: () => true, isPluginAvailable: n => ['PowerState', 'ScreenRate', 'NPU'].includes(n),
       Plugins: { PowerState: { get: async () => ({ thermal: 0, saver: false }) }, ScreenRate: { get: () => new Promise(() => {}) }, NPU: { available: async () => { throw new Error('boom'); } } } };
-    out.plugins = await k.checkPlugins(cap, 150); out.web = await k.checkPlugins();
+    out.plugins = await k.checkPlugins(cap, 150, { DeviceMotionEvent: class {} }); out.web = await k.checkPlugins();
+    out.prompts = 0;
+    const motion = async events => (await k.checkPlugins({ ...cap, isPluginAvailable: () => false }, 150, events)).find(x => x.name === 'Motion');
+    out.gated = await motion({ DeviceOrientationEvent: { requestPermission() { out.prompts++; } } });
+    out.noMotion = await motion({});
     // a plugin only one kind of phone has: asked there, and not listed as missing on the other
     const health = { ...cap, isPluginAvailable: n => n === 'AppHealth', Plugins: { AppHealth: { get: async () => ({ robot: '', known: true, exits: [{ at: 1, reason: 10 }] }) } } };
     out.android = (await k.checkPlugins({ ...health, getPlatform: () => 'android' }, 150)).find(x => x.name === 'AppHealth.get');
     out.ios = (await k.checkPlugins({ ...health, getPlatform: () => 'ios' }, 150)).some(x => x.name === 'AppHealth.get');
     return out;
   });
-  check(k.sum.frames === 4 && k.sum.worst === 100 && k.sum.freezes === 1 && Math.abs(k.sum.fps - 4000 / 130) < .01 && Math.abs(k.sum.low - 10) < .01 && k.sum.slow === .25 && k.sum.work === 2 && k.none.frames === 0,
+  check(k.sum.frames === 4 && k.sum.worst === 100 && k.sum.freezes === 1 && Math.abs(k.sum.fps - 4000 / 130) < .01 && Math.abs(k.sum.low - 10) < .01 && k.sum.slow === .25 && k.sum.work === 2 && k.emptyFrames.frames === 0,
     'frames are summed up right (rate, the worst 1%, the longest, slow ones, freezes, the game\'s own time)', JSON.stringify(k.sum));
   check(k.verdicts.join() === 'ok,SLOW,STUTTER,ok,STUTTER,ERROR,NO LOAD,NO FRAMES', 'a game is ok, SLOW, STUTTER, ERROR, NO LOAD or NO FRAMES (freezes as a round starts are let off)', k.verdicts.join());
   check(k.long.join('|') === 'about 20 min|about 1 h 46 min|about 1 min', 'the time a tour will take is told beforehand', k.long.join('|'));
@@ -661,6 +671,9 @@ async function tour(b) {
     && by['Motion'].state === 'ok' && by['RichHaptics.supported'].state === 'MISSING' && k.plugins.length >= 18,
     'each native plugin is asked once: an answer, no answer in time, an error and "not in this build" are told apart', JSON.stringify(k.plugins.filter(x => /Power|Screen|NPU|Motion|Rich/.test(x.name))));
   check(k.web === null, 'the web version has no plugins to ask');
+  check(/DeviceMotionEvent/.test(by.Motion.note) && !/permission gate/.test(by.Motion.note) && k.gated.state === 'ok'
+    && /DeviceOrientationEvent.*permission gate/.test(k.gated.note) && !k.prompts && k.noMotion.state === 'MISSING',
+    'the tour reports motion event support and gesture gates without triggering permission prompts or assuming a sensor reading');
   check(k.android?.state === 'ok' && /"exits":1/.test(k.android.note) && k.ios === false, 'a plugin only Android has is asked there and left out on an iPhone', JSON.stringify({ android: k.android, ios: k.ios }));
 
   // a tour of two games, one of them changed to do everything a guest must not leave behind
@@ -677,7 +690,7 @@ async function tour(b) {
       game.down = (x, y, f) => { seen.down++; if (x < 0 || y < 0 || x > 360 || y > 640) seen.off++; return down && down.call(game, x, y, f); };
       return game;
     };
-    const res = await __gs.tour({ ids: [id, 'arrow-maze'], seconds: 3 });
+    const res = await __gs.tour({ ids: [id, 'arrow-maze'], seconds: 3, onPlay({ played }) { seen.firstPlay ??= played; } });
     g.make = make;
     const text = kit.reportText(res);
     __gs.only(id); await new Promise(r => setTimeout(r, 300));
@@ -689,6 +702,7 @@ async function tour(b) {
     return { res, text, seen, before, after, real, label: label() };
   }, CASUAL);
   const g0 = r.res.games[0], g1 = r.res.games[1];
+  check(r.seen.firstPlay === 0, 'the tour starts timing at the first playing frame, excluding startup', JSON.stringify(r.seen));
   check(r.res.games.length === 2 && g0.id === CASUAL && g0.loaded && g0.frames > 20 && g0.fps > 5 && g0.rounds >= 2 && g0.score === 99999 && g0.played >= 2.9 && g1.loaded && g1.frames > 20 && r.res.took >= 6,
     'the tour plays each game for its seconds through the real feed, round after round, and times the frames', JSON.stringify(r.res.games.map(g => ({ id: g.id, loaded: g.loaded, frames: g.frames, fps: g.fps && Math.round(g.fps), rounds: g.rounds, score: g.score, played: g.played, verdict: g.verdict, errors: g.errors }))));
   check(r.seen.down > 3 && !r.seen.off && r.seen.wrote >= 2, 'the bot\'s touches reach the game as touches, inside its screen', JSON.stringify(r.seen));

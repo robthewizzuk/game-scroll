@@ -16,10 +16,12 @@
 //
 // Kit use only: hd3d-gpu.js gpuMaterials.skyDome builds a SkyGpu for a Sky's dome, and hd3d.js drawGPU calls its
 // frame() before the scene is drawn. WebGL, the lower tiers and a game with HD.clouds = false keep today's sky.
-import { QuadMesh, NodeMaterial, RendererUtils, RenderTarget, HalfFloatType, RGBAFormat, LinearFilter, RepeatWrapping, ClampToEdgeWrapping, Data3DTexture, DataTexture, Vector3, Vector4, Matrix4, Color } from 'three/webgpu';
-import { Fn, uniform, renderGroup, uv, vec2, vec3, vec4, float, texture, texture3D, Loop, If, Break, max, min, clamp, exp, sqrt, abs, mix, select, smoothstep, dot, normalize, length, pow, acos, sign, fract, screenCoordinate, interleavedGradientNoise, getViewPosition, getScreenPosition } from 'three/tsl';
+import { QuadMesh, NodeMaterial, RendererUtils, RenderTarget, HalfFloatType, RGBAFormat, RedFormat, LinearFilter, NearestFilter, RepeatWrapping, ClampToEdgeWrapping, Data3DTexture, DataTexture, Vector3, Vector4, Matrix4, Color } from 'three/webgpu';
+import { Fn, uniform, renderGroup, uv, vec2, vec3, vec4, float, texture, texture3D, Loop, If, Break, max, min, clamp, ceil, floor, log2, exp, exp2, sqrt, abs, mix, select, smoothstep, dot, normalize, length, pow, acos, sign, fract, screenCoordinate, interleavedGradientNoise, getViewPosition, getScreenPosition } from 'three/tsl';
 import { RG, RT, TW, TH, MSN, SKY_K, airOf, luts, lutTextures, skyLight, transmittance } from './atmosphere.js';
 import { ORIGIN } from './origin.js';
+import { formula } from './light-formula.js';
+import { weatherMaxima, SUN_DEPTH, REUSE_DEPTH } from './cloud-bounds.js';
 
 const PI = Math.PI, H = Math.sqrt(RT * RT - RG * RG), SVW = 192, SVH = 108;
 // the cloud layer (metres above y = 0) and how thick a cloud is: extinction a metre at density 1
@@ -161,17 +163,38 @@ function cloudNoise() {
 }
 
 /* ---------- the clouds ---------- */
+// Only noiseTex's periodic, linearly sampled red channel has this bound.
+// Share the CPU bytes while that source exists. Each sky owns its GPU copy.
+const maxima = new WeakMap();
+function weatherMap(noise) {
+  if (!noise?.isDataTexture || noise.image?.width !== 256 || noise.image.height !== 256 || noise.format !== RGBAFormat ||
+      noise.wrapS !== RepeatWrapping || noise.wrapT !== RepeatWrapping || noise.flipY || noise.colorSpace) return null;
+  let entry = maxima.get(noise);
+  if (!entry || entry.version !== noise.version) {
+    const data = weatherMaxima(noise.image.data);
+    if (!data) return null;
+    maxima.set(noise, entry = { data, version: noise.version });
+  }
+  const map = new DataTexture(entry.data, 256, 128, RedFormat);
+  map.minFilter = map.magFilter = NearestFilter;
+  map.generateMipmaps = false; map.needsUpdate = true;
+  return map;
+}
 const remap = (v, lo, hi, a, b) => a.add(v.sub(lo).div(max(hi.sub(lo), 1e-4)).mul(b.sub(a)));
 const hg = (c, g) => { const g2 = g * g; return float((1 - g2) / (4 * PI)).div(pow(c.mul(-2 * g).add(1 + g2), 1.5)); };
 
 class Clouds {
-  constructor(sky, noise2) {
+  constructor(sky, noise2, flags) {
     this.u = {
       cam: uniform(new Vector3()), y0: uniform(0), invProj: uniform(new Matrix4()), camRot: uniform(new Matrix4()), prevV: uniform(new Matrix4()), prevP: uniform(new Matrix4()),
       sun: uniform(new Vector3(0, 1, 0)), sunL: uniform(new Color()), ambHi: uniform(new Color()), ambLo: uniform(new Color()),
       cover: uniform(.5), gap: uniform(0), wind: uniform(new Vector3()), turn: uniform(0), steps: uniform(16), A: uniform(1), shade: uniform(new Vector4(0, 0, 1 / SHADOW_SIZE, 0)),
     };
     this.N3 = texture3D(cloudNoise()); this.W = texture(noise2 || BLACK);
+    this.ceiling = flags.cloudBounds === false ? null : weatherMap(noise2);
+    this.weatherVersion = noise2?.version;
+    this.reuse = flags.cloudSunReuse === true;
+    if (this.ceiling) { this.maxWeather = texture(this.ceiling); this.safe = uniform(1); }
     this.cur = target(2, 2, 'clouds'); this.hA = target(2, 2, 'clouds'); this.hB = target(2, 2, 'clouds'); this.flip = false;
     this.shadowRT = target(SHADOW_N, SHADOW_N, 'cloud shadow');
     this.histN = texture(this.hA.texture); this.curN = texture(this.cur.texture); this.out = this.hB;
@@ -191,12 +214,37 @@ class Clouds {
     const base = clamp(remap(n.r, n.g.sub(1).mul(.5), float(1), float(0), float(1)).sub(.47).div(.26), 0, 1).mul(shape);
     const d = clamp(remap(base, cov.oneMinus(), float(1), float(0), float(1)), 0, 1).mul(cov).toVar();
     if (full) {
+      const first = this.reuse ? d.add(0).toVar() : null;
       If(d.greaterThan(0), () => {
         const m = this.N3.sample(p.add(U.wind.mul(1.6)).div(1100)).level(0), det = mix(m.g, m.a, h01);
         d.assign(clamp(remap(d, det.mul(.22), float(1), float(0), float(1)), 0, 1));
       });
+      return { d, first };
     }
     return d;
+  }
+  // A sample needs shape > 1 - coverage even at the densest possible billow.
+  // Bound coverage over the ray's last half using one cell and its neighbours:
+  // choose a cell at least the half-segment's radius plus a bilinear footprint.
+  // The first half always keeps every sample, as does the unbounded path.
+  stepLimit(d, sp) {
+    const U = this.u;
+    if (!this.ceiling) return U.steps;
+    const radius = max(abs(d.x), abs(d.z)).mul(sp.e.sub(sp.s)).mul(64 / 26000).add(.51);
+    const n = exp2(float(8).sub(clamp(ceil(log2(radius)), 1, 8))).toConst();
+    const mid = U.cam.xz.add(U.wind.xz).add(d.xz.mul(mix(sp.s, sp.e, .75))).div(26000);
+    const cell = floor(fract(mid).mul(n)).add(vec2(float(256).sub(n.mul(2)), 0));
+    const w = this.maxWeather.sample(cell.add(.5).div(vec2(256, 128))).level(0).r;
+    const c = clamp(U.cover.add(w.sub(.5).mul(.9)).add(.0002), 0, 1).toConst();
+    // smoothstep(x) = x²(3-2x), so its inverse at c is at most sqrt(c).
+    // Substituting that bound into the denominator tightens it once.
+    const u = sqrt(c.div(float(3).sub(sqrt(c).mul(2))));
+    const roof = mix(.5, 1, c).mul(mix(.6, 1, u)).add(.001);
+    // Height curves down, staying above the chord from BASE to the end.
+    // Shorten only the loop. Spacing, jitter and every surviving tap stay put.
+    const end = U.y0.add(d.y.mul(sp.e)).sub(sp.e.mul(sp.e).mul(d.y.mul(d.y).oneMinus()).div(2 * RG * 1000));
+    const fraction = clamp(roof.mul(TOP - BASE).div(max(end.sub(BASE), 1)), .5, 1);
+    return U.steps.mul(select(this.safe.greaterThan(0), fraction, float(1))).toConst();
   }
   // the camera's ray through the layer (heights hb..ht along a ray that bends away from a planet 6360 km across): [start, end]
   span(dy, y0) {
@@ -227,17 +275,18 @@ class Clouds {
         const ph = [hg(ct, .8).mul(.7).add(hg(ct, -.3).mul(.3)), hg(ct, .4).mul(.7).add(hg(ct, -.15).mul(.3)), hg(ct, .2).mul(.7).add(hg(ct, -.07).mul(.3))];
         // (the gap: thinner cover in the low sky round the sun, so a sunset shows; as the painted clouds)
         const gap = U.gap.mul(pow(max(dot(normalize(d.xz.add(1e-4)), normalize(U.sun.xz.add(1e-4))), 0), 3)).mul(smoothstep(.02, .22, d.y).oneMinus()).oneMinus();
+        const limit = this.stepLimit(d, sp);
         Loop({ start: 0, end: 96 }, ({ i }) => {
-          If(float(i).greaterThanEqual(U.steps).or(Tr.lessThan(.02)), () => { Break(); });
+          If(float(i).greaterThanEqual(limit).or(Tr.lessThan(.02)), () => { Break(); });
           const p = U.cam.add(d.mul(t)), h = U.y0.add(d.y.mul(t)).sub(t.mul(t).mul(d.y.mul(d.y).oneMinus()).div(2 * RG * 1000));
-          const den = this.density(p, h, true).mul(gap);
+          const sample = this.density(p, h, true), den = sample.d.mul(gap);
           If(den.greaterThan(.003), () => {
             If(hit.lessThan(0), () => { hit.assign(t); });
-            // light from the sun through the cloud above this point: five reads further and further out
+            // Light from the sun through the cloud above this point.
             const od = float(0).toVar();
-            for (const [a, b] of [[0, 40], [40, 110], [110, 240], [240, 500], [500, 1000]]) {
-              const pl = p.add(U.sun.mul((a + b) / 2)), hl = h.add(U.sun.y.mul((a + b) / 2));
-              od.addAssign(this.density(pl, hl, false).mul(b - a));
+            for (const [x, weight] of this.reuse ? REUSE_DEPTH : SUN_DEPTH) {
+              const density = x ? this.density(p.add(U.sun.mul(x)), h.add(U.sun.y.mul(x)), false) : sample.first;
+              od.addAssign(density.mul(weight));
             }
             const o = od.mul(SIGMA * .5), h01 = clamp(h.sub(BASE).div(TOP - BASE), 0, 1);
             // (and the light scattered so many times it comes out every way alike: what makes the sunlit side of a thick cloud
@@ -305,7 +354,7 @@ class Clouds {
       quad(r, this.shadowRT, this.shadowM);
     }
   }
-  dispose() { for (const t of [this.cur, this.hA, this.hB, this.shadowRT]) t.dispose(); for (const m of [this.marchM, this.resolveM, this.shadowM]) m.dispose(); }
+  dispose() { this.ceiling?.dispose(); for (const t of [this.cur, this.hA, this.hB, this.shadowRT]) t.dispose(); for (const m of [this.marchM, this.resolveM, this.shadowM]) m.dispose(); }
 }
 
 /* ---------- what the rest of the kit reads ---------- */
@@ -324,14 +373,17 @@ for (const u of Object.values(SKY)) if (u.isUniformNode && !u.isTextureNode) u.s
 export function knee(c) { const l = max(c.r, max(c.g, c.b)), e = max(l.sub(1), 0); return c.mul(select(l.greaterThan(1), e.div(e.div(1.5).add(1)).add(1).div(max(l, 1e-4)), float(1))); }
 /** The clouds' soft knee: their light rolls off from .45 towards .76 (under where the bloom starts to take light: bloom.js, .75). */
 export function cloudKnee(c) { const l = dot(c, vec3(.2126, .7152, .0722)), e = max(l.sub(.45), 0); return c.mul(select(l.greaterThan(.45), e.div(e.div(.31).add(1)).add(.45).div(max(l, 1e-4)), float(1))); }
-/** The air's colour looking along a world direction d with the sun along s, in the dome's units (SKY.k), for the haze. */
-export function skyAt(d, s) {
-  const zha = SKY.hz.z, beta = SKY.hz.y, ang = acos(clamp(d.y, -1, 1));
+const skyUv = formula('gsSkyUV', 'vec2', { dir: 'vec3', sun: 'vec3', hz: 'vec4' }, ([d, s, hz]) => {
+  const zha = hz.z, beta = hz.y, ang = acos(clamp(d.y, -1, 1));
   const a = clamp(ang.div(zha), 0, 1), b = clamp(ang.sub(zha).div(max(beta, 1e-4)), 0, 1);
   const v = select(ang.lessThan(zha), sqrt(a.oneMinus()).oneMinus().mul(.5), sqrt(b).mul(.5).add(.5));
   const dh = d.xz, sh = s.xz, l = length(dh).mul(length(sh)), lvc = select(l.greaterThan(1e-6), dot(dh, sh).div(max(l, 1e-6)), float(1));
   const u = sqrt(clamp(lvc.mul(-.5).add(.5), 0, 1));
-  return SKY.view.sample(vec2(u.mul(1 - 1 / SVW).add(.5 / SVW), v.mul(1 - 1 / SVH).add(.5 / SVH))).level(0).rgb.mul(SKY.k);
+  return vec2(u.mul(1 - 1 / SVW).add(.5 / SVW), v.mul(1 - 1 / SVH).add(.5 / SVH));
+});
+/** The air's colour looking along a world direction d with the sun along s, in the dome's units (SKY.k), for the haze. */
+export function skyAt(d, s) {
+  return SKY.view.sample(skyUv(d, s, SKY.hz)).level(0).rgb.mul(SKY.k);
 }
 /** How much sun gets past the clouds to world point wp (with the origin's offset added): 1 with no clouds. */
 export function cloudShadeAt(wp, sun) {
@@ -378,10 +430,13 @@ export class SkyGpu {
     this.volOn.value = vol ? 1 : 0; SKY.shadeOn.value = vol && air ? 1 : 0; SKY.shadeK.value = air?.cloudShade ?? .45;
     this.info = (phys ? 'air' : '') + (vol ? (phys ? ' + ' : '') + 'clouds' : '');
     if (!vol) return;
-    const C = this.clouds ||= new Clouds(S, this.noise2), U = C.u;
+    const C = this.clouds ||= new Clouds(S, this.noise2, HDf), U = C.u;
     U.cam.value.copy(cam.position).add(ORIGIN); U.y0.value = camY;
     U.sun.value.copy(S.lightDir || S.sunDir); U.cover.value = coverOf(S.clouds); U.gap.value = S.gap || 0;
     const t = o.t ?? 0, wd = S.cloudWind || [9, 3.5]; U.wind.value.set(wd[0] * t, 0, wd[1] * t);
+    // Beyond this range float position error can eat into the texel margin.
+    if (C.safe) C.safe.value = +(C.weatherVersion === this.noise2.version &&
+      Math.max(Math.abs(U.cam.value.x), Math.abs(U.cam.value.z), Math.abs(U.wind.value.x), Math.abs(U.wind.value.z)) < 524288);
     // the sun's light on the clouds, and the sky's from above and below, in the dome's units
     const k = SKY_K * (S.phys?.bright ?? .55);
     if (phys) {
@@ -398,6 +453,10 @@ export class SkyGpu {
     C.frame(r, cam, o.w, o.h, !!o.cut, !!o.bake, steps);
     this.cloudTex.value = C.out.texture; SKY.shade.value = C.shadowRT.texture; SKY.shadeAt.value.copy(U.shade.value);
   }
-  dispose() { this.air.dispose(); this.clouds?.dispose(); }
+  dispose() {
+    this.air.dispose(); this.air.key = '';
+    this.clouds?.dispose(); this.clouds = null;
+    this.cloudTex.value = BLACK;
+  }
 }
 const UP = { x: 0, y: 1, z: 0 };

@@ -127,7 +127,7 @@ export function fxFrame(ch, w, h, k) {
   for (const s of ch.fxSlots) s.set?.(s.pass, w, h);
 }
 export function fxDispose(ch) {
-  for (const t of ch.fxR || []) t.renderTarget?.dispose();
+  for (const t of ch.fxR || []) t.dispose();
   for (const n of ch.fxN || []) n.dispose?.();
   ch.fxR = []; ch.fxN = [];
 }
@@ -213,7 +213,7 @@ export function reflFrame(ch, w, h, scale) {
   U.envI.value = ch.scene.environmentIntensity ?? 1;
   if (e) for (const x of ch.ssrEnvs || []) if (x.value !== e) x.value = e;
 }
-export function reflDispose(ch) { ch.ssrN?.dispose(); ch.ssrT?.renderTarget?.dispose(); ch.ssrN = ch.ssrT = ch.ssrU = ch.ssrEnvs = null; }
+export function reflDispose(ch) { ch.ssrN?.dispose(); ch.ssrT?.dispose(); ch.ssrN = ch.ssrT = ch.ssrU = ch.ssrEnvs = null; }
 
 /* ---------- light probes (v.bakeLight()) ---------- */
 /** The surroundings of a point as a cube picture on this renderer (three's LightProbeGenerator reads the light from it). */

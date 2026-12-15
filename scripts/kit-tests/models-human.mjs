@@ -1,6 +1,78 @@
 // Kit test part "models-human": node scripts/kit-test.mjs models-human   (every part: npm run kit-test)
 import assert from 'node:assert/strict';
 
+// Collars move hair only on contact. A second person with the same
+// sculpt and a different outfit must still see the original positions.
+{
+  const { wearPush } = await import('../../src/kit/models/human.js');
+  const fit = wearPush([{ n: 1, P: [0, 1.53, -.115], N: [0, 0, -32767] }]);
+  const base = Float32Array.of(0, 1.7, -.08, 0, 1.53, -.075, -.001, 1.53, -.081, 0, 1.53, -.18);
+  const untouched = base.slice(), expected = base.slice();
+  for (let i = 0; i < expected.length; i += 3) fit(expected, i);
+  assert.equal(fit(base, 0, base), undefined);
+  assert.equal(fit(base, 9, base), undefined);
+  const moved = fit(base, 3, base);
+  assert.notEqual(moved.buffer, base.buffer);
+  assert.equal(fit(moved, 6, base), moved);
+  assert.ok(moved[5] < -.115 && moved[8] < -.115);
+  assert.deepEqual(moved, expected);
+  assert.deepEqual(base, untouched);
+  const boundary = moved.slice();
+  boundary[5] += 1e-7;
+  assert.equal(fit(boundary, 3, boundary)[5], moved[5], 'just inside the widest direction still touches');
+  boundary[5] = moved[5] - 1e-7;
+  assert.equal(fit(boundary, 3, boundary), undefined);
+}
+
+// Cell coordinates wrap at 25.6 cm. Even with several points in
+// one bucket, a hairline uses the closest actual point of its kind.
+{
+  const { hairGrid } = await import('../../src/kit/models/human.js');
+  const points = [[.001, 1.626, .002], [.258, 1.627, .002], [-.253, 1.628, -.254], [.075, 1.628, .005]];
+  const slots = [{ a: 'hair' }, { a: 'skin' }], slot = [0, 0, 0, 1];
+  const p = { n: points.length, slot, P: points.flat() };
+  for (const kind of ['hair', 'skin', 'absent']) {
+    const near = hairGrid(p, slots, kind);
+    for (const [a, y, z] of points) for (const offset of [0, -.01399, .006, .01399, .256, -10, 0]) {
+      const x = a + offset;
+      const expected = Math.min(.014, ...points.map(([u, v, w], i) =>
+        slots[slot[i]].a === kind ? Math.hypot(x - u, y - v, z - w) : Infinity));
+      assert.ok(Math.abs(Math.min(.014, near(x, y, z)) - expected) < 1e-12);
+    }
+  }
+}
+
+// The assembly loop remaps packed sculpt weights, then binds the hair.
+// Compare both steps with a direct four-weight remap and stable sort.
+{
+  const { unpackJoints, hairBinder } = await import('../../src/kit/models/human.js');
+  const { HC, ss } = await import('../../src/kit/models/human-shapes.js');
+  const bones = ['head', 'hairB', 'jaw', 'hairR2', 'hairL', 'neck', 'hairR', 'hairB2', 'hairL2'];
+  const p = { n: 3, SI: Uint8Array.of(0, 2, 3, 1, 2, 0, 1, 3, 1, 0, 2, 3), SW: Uint8Array.of(100, 91, 32, 32, 0, 0, 0, 0, 7, 7, 7, 7) };
+  const map = [0, 5, 2, 4], I = new Uint16Array(16), W = new Float32Array(16);
+  unpackJoints(p, map, 1, I, W);
+  assert.deepEqual(I, Uint16Array.of(0, 0, 0, 0, 0, 2, 4, 5, 2, 0, 5, 4, 5, 0, 2, 4));
+  assert.deepEqual(W, Float32Array.of(0, 0, 0, 0, 100 / 255, 91 / 255, 32 / 255, 32 / 255, 0, 0, 0, 0, .25, .25, .25, .25));
+  for (const amount of [.5, 1]) {
+    const bind = hairBinder(bones, amount);
+    for (const x of [-.05, .05]) for (const y of [0, -.064, -.092, -.15]) for (const z of [0, -.04, -.08]) {
+      const i = I.slice(), w = W.slice(), side = x < 0 ? 'hairR' : 'hairL', k = amount * ss(.01, -.1, y);
+      bind(i, w, 1, x, HC[1] + y, HC[2] + z);
+      if (!k) { assert.deepEqual(i, I); assert.deepEqual(w, W); continue; }
+      const back = ss(-.01, .05, -.02 - z), low = ss(-.075, -.175, y);
+      const base = [4, 5, 7], scale = (1 - k) / (W[4] + W[5] + W[7]);
+      const pairs = base.map(j => [I[j], W[j] * scale]);
+      for (const [name, share] of [[side, 1 - back], ['hairB', back], [side + '2', 1 - back], ['hairB2', back]]) {
+        const v = k * share * (name.endsWith('2') ? low : 1 - low);
+        if (v > 0) pairs.push([bones.indexOf(name), v]);
+      }
+      const best = pairs.sort((a, b) => b[1] - a[1]).slice(0, 4), total = best.reduce((sum, b) => sum + b[1], 0);
+      assert.deepEqual(i.slice(4, 8), Uint16Array.from(best, b => b[0]));
+      assert.deepEqual(w.slice(4, 8), Float32Array.from(best, b => b[1] / total));
+    }
+  }
+}
+
 // steps that are really taken (stride.js): a person the game moves keeps each foot where it was put down. Two people are driven
 // alike, one with its steps off, and what is measured is the point each foot stands on (its heel or its ball) while the foot is down.
 {

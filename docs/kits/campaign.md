@@ -24,7 +24,7 @@ scores, collectibles and extras that unlock at a star count, saved compactly wit
 
 1 game uses it (`node scripts/examples.mjs gs.campaign` lists them). The shortest:
 
-`src/games/long-shadow.js` (Long Shadow, village, 4148 lines):
+`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
 
 ```js
 const { Zipline } = gs.gadgets;
@@ -32,20 +32,18 @@ const { Campaign } = gs.campaign;
 // …
   const fx = new Juice();
   const camp = new Campaign(CHAPTERS).attach(api);
+  const chapterFor = saved => saved?.retry && camp.open(saved.retry) ? saved.retry : (camp.next() || camp.missions[0]).id;
 // …
-    def.setup();
-    for (const [i, l] of WD.letters.entries()) { const p = WD.letterSpots[id][i]; l.position.set(p.x, p.y, p.z); l.rotation.set(p.tilt, p.ry, 0); l.vi
+    haptic('success'); sounds.click?.();
+    camp.collect(mid, index); score += 85; api.score(score);
+// …
+      const p = WD.letterSpots[id]?.[i];
+      l.visible = !!p && !camp.picked(id, i);
 // …
       if (letterT[i] > .8) {
-        l.visible = false; camp.collect(mid, i); score += 150; api.score(score);
+        letterT[i] = 0; l.visible = false; camp.collect(mid, i); score += 150; api.score(score);
         found = { n: camp.collected(mid), t: 0 }; haptic('success');
 // …
-      keys = {}; hits = []; tagT = 0; spotting = false;
-      sel = (camp.next() || camp.missions[0]).id;
-// …
-      const st = missions[mid].stars();
-      camp.finish(mid, { stars: st });
-// …
-    if (briefT < .3) return;
-    for (const r of briefRows) if (y >= r.y && y <= r.y + r.h && x >= r.x && x <= r.x + r.w) { if (r.id && r.id !== sel && camp.open(r.id)) { sel = r.
+      score += 500 + st.filter(Boolean).length * 250; api.score(score);
+      camp.finish(mid, { stars: st, score });
 ```

@@ -210,8 +210,12 @@ export class LightBake {
     this.settleFrom = 0; this.lastPrint = 0; this.lastScan = 0; this.sunAt = null; this.sunQ = ''; this.combineAt = -1e9; this.combineKey = '';
     if (!(pics != null && !(pics > 16))) for (const mesh of [o.maps || []].flat()) this.addMap(mesh);
     this.addGrid(this.grid, 1);
-    BAKES.add(this);
+    this.attach();
   }
+  // A reusable view keeps the results. Only a live view can hold Play
+  // open while the first bake finishes.
+  attach() { BAKES.add(this); }
+  detach() { BAKES.delete(this); }
   addMap(mesh) {
     const m = mesh?.material; if (!mesh?.isMesh || Array.isArray(m) || !m?.isMeshStandardMaterial && !m?.isMeshLambertMaterial && !m?.isMeshPhongMaterial) return;
     if (!mesh.geometry.attributes.uv) return;
@@ -260,7 +264,7 @@ export class LightBake {
     if (this.state === 'new' && drawn) { this.state = 'settle'; this.settleFrom = now; CREW.warm(); this.knownP = CREW.read([this.level]).then(m => { for (const x of m.get(this.level)?.list || []) this.known.add(x); }, () => {}); }
     // the grid, in the scene while it is drawn; not where a live traced bounce grid runs (v.liveBounce = 'traced': it wins
     // where it is, and each grid is one more picture every lit material reads)
-    const live = !!(v._tb?.run && !v._tb.run.failed);
+    const live = !!(v._tb?.fixed?.done || (v._tb?.run && !v._tb.run.failed));
     for (const G of this.grids) { const o = this.gridObj(G, gpu, kind); if (live) o.removeFromParent(); else if (o.parent !== S) S.add(o); for (const [k, x] of Object.entries(G.objs)) if (k !== kind) x.removeFromParent(); }
     // this frame's colours: the hemisphere light's (sky, ground) and the sun's
     const hemi = v.hemi;
@@ -511,7 +515,7 @@ export class LightBake {
   rebake() { for (const G of this.grids) for (const t of G.tiles) t.geoOk = t.sunOk = false; for (const M of this.maps) M.hashes = {}; this.lastSig = null; this.lastScan = 0; return this; }
   /** Takes it all away: the grids, the light maps, the kept results stay on the phone. */
   remove() {
-    BAKES.delete(this);
+    this.detach();
     for (const G of this.grids) { for (const o of Object.values(G.objs)) { o.removeFromParent(); o.texture = null; o.dispose?.(); } G.tex.dispose(); }
     this.dropMaps();
     this.grids = []; this.failed = true;

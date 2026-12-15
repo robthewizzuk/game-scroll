@@ -32,6 +32,15 @@ const path = require('path'), fs = require('fs'), os = require('os');
       viewport: { width: 390, height: 664 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true,
     });
     const p = ctx.pages()[0] || await ctx.newPage(), errs = [];
+    // Compare the same graphics settings on each launch. A slow verification
+    // run can save a different tier for the next round, which correctly needs
+    // different shaders. Reset only the adaptive settings in this test profile.
+    // The shader and pipeline stores, and all replay assertions, stay live.
+    await p.addInitScript(() => {
+      if (location.protocol !== 'http:') return;
+      localStorage.removeItem('gs_speed');
+      localStorage.removeItem('gs_speed_hh');
+    });
     p.on('pageerror', e => errs.push(e.message));
     p.on('console', m => { if (m.type() === 'error' || /Kept shader text|WGSL|validation/i.test(m.text())) errs.push(m.text()); });
     try {

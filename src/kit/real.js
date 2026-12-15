@@ -13,7 +13,7 @@
 // clockwise from north like gs.device.heading() and gs.geo.bearing(), `height` is up from the horizon.
 // These are for flavour and for play that is as fair at night as by day: never the only way to win.
 import { getPosition, getTimes, getMoonPosition, getMoonIllumination } from 'suncalc';
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { phonePlugin } from './phone-plugins.js';
 import { power } from './power.js';
 
 const clamp01 = v => Math.max(0, Math.min(1, v));
@@ -80,8 +80,7 @@ export function battery() {
 }
 
 /* ---------- headphones ---------- */
-const native = Capacitor.isNativePlatform();
-const plugin = native && Capacitor.isPluginAvailable('PhoneSensors') ? registerPlugin('PhoneSensors') : null;
+const plugin = phonePlugin('PhoneSensors');
 const out = { on: null, kind: null, at: -1e9, asking: false, watching: false };
 const EARS = /head(phone|set)|ear(bud|phone|pod)|airpod|buds|hands-?free|bluetooth/i;
 

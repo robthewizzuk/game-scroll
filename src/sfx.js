@@ -1,19 +1,27 @@
 import { store } from './util.js';
+import { isolatedClock } from './kit/tick.js';
 
 let actx = null, master = null, limiter = null, last = null;
 // The player's sound settings (the Sound & haptics sheet): everything on/off, volume 0..1, and music
 // on/off. Games don't get this object; the kit functions below and in kit/sound.js read it.
+const musicListeners = new Set();
 export const sound = {
   muted: store.get('gs_muted', false),
   volume: Math.max(0, Math.min(1, +store.get('gs_volume', 1) || 0)),
   music: store.get('gs_music', true),
+  // Shared by the mixer and the score player for this page's lifetime.
+  onMusicChange(fn) { musicListeners.add(fn); },
 };
 /** Change and save sound settings, e.g. setSound({ volume: .5 }). */
 export function setSound(patch) {
+  const { muted, music } = sound;
   Object.assign(sound, patch);
   sound.volume = Math.max(0, Math.min(1, +sound.volume || 0));
   store.set('gs_muted', !!sound.muted); store.set('gs_volume', sound.volume); store.set('gs_music', !!sound.music);
   if (master) master.gain.value = sound.muted ? 0 : sound.volume;
+  if (muted !== sound.muted || music !== sound.music) {
+    for (const changed of musicListeners) changed(!sound.muted && sound.music);
+  }
 }
 
 // The last thing every sound passes through: a limiter. Many sounds at once (an explosion over the music
@@ -33,6 +41,7 @@ function softClip(ctx) {
 }
 /** The app's one shared AudioContext and its master volume (null if audio is unavailable). Kit use only. */
 export function audio() {
+  if (isolatedClock()) return null;
   try {
     if (!actx) {
       actx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
@@ -54,7 +63,7 @@ export function audio() {
  * (gs.rhythm.Beat) allows for it by itself; use it to line a picture up with a sound.
  */
 export function delay() {
-  const a = actx; if (!a) return 0;
+  const a = actx; if (!a || isolatedClock()) return 0;
   const v = (+a.outputLatency || 0) + (+a.baseLatency || 0) + (limiter ? LOOK : 0);
   return v > 0 && v < 1 ? v : limiter ? LOOK : 0;
 }

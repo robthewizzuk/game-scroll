@@ -1,0 +1,234 @@
+<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><title>Game Scroll · Screen bounce</title>
+<script type="module">
+// node scripts/detail-test.cjs --page ssgi --webgpu --shots /tmp/light
+// CHANNEL=chrome for hardware. ?w=390&h=760 ?reverse ?bench ?late
+import gs, { loadParts } from '../../src/gamescroll.js';
+import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
+import { bounceRoom } from './bounce-room.js';
+
+const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
+const W = Number(Q.get('w') || 240), H = Number(Q.get('h') || 320);
+setGpuPick(GPU ? 'webgpu' : 'webgl');
+await loadParts();
+const G = GPU ? await prepareGPU() : null;
+if (GPU && !G) { window.result = { error: 'WebGPU did not start' }; throw Error(window.result.error); }
+const HD = window.__hd, { room, draw, at, px, lum, SPOTS } = bounceRoom(gs, W, H, Q);
+HD.force = 2; HD.upscale = false; HD.grain = 0; HD.still = false; HD.hold = false;
+HD.traced = false;
+HD.ssgiPack = Q.has('packed');
+const frame = () => new Promise(r => requestAnimationFrame(r));
+const checks = [], info = {}, out = {};
+const check = (name, ok, note) => checks.push({ name, ok: !!ok, note: JSON.stringify(note) });
+const look = (S, d) => Object.fromEntries(Object.entries(SPOTS).map(([k, p]) => [k, px(d, at(S, p))]));
+const med = a => a.length ? +a.slice().sort((x, y) => x - y)[a.length >> 1].toFixed(3) : null;
+const diff = (a, b) => {
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 4) for (let k = 0; k < 3; k++) sum += Math.abs(a[i + k] - b[i + k]);
+  return +(sum * 4 / (3 * a.length)).toFixed(3);
+};
+const brightness = (S, d) => Math.round(lum(px(d, at(S, SPOTS.ceiling))));
+// Look for isolated bright or dark dots across a white, smoothly lit
+// ceiling, without counting the natural gradient along it as noise.
+function roughness(S, d) {
+  const [left, bottom] = at(S, [-1.1, 2.94, -1.75]), [right, top] = at(S, [1.1, 2.94, .46]);
+  const step = Math.max(3, Math.round(W / 56));
+  let sum = 0, n = 0, peak = 0;
+  for (let y = top; y < bottom; y++) for (let x = left + step; x < right - step; x++) {
+    const offset = (y * W + x) * 4 + 1;
+    const delta = d[offset] - (d[offset - step * 4] + d[offset + step * 4]) * .5;
+    peak = Math.max(peak, Math.abs(delta)); sum += delta * delta; n++;
+  }
+  return { rms: +Math.sqrt(sum / n).toFixed(2), peak };
+}
+// A neat repeating pattern can pass a horizontal noise check. On the
+// clear section of the back wall measure both axes against the settled
+// image, including bands, rather than assuming the wall should be flat.
+function openingWall(S, first, held) {
+  const [left, top] = at(S, [-1.52, 2.76, -1.94]), [right, bottom] = at(S, [1.52, 1.32, -1.94]);
+  const step = Math.max(3, Math.round(W / 60));
+  const err = (x, y) => {
+    const i = (y * W + x) * 4 + 1;
+    return first[i] - held[i];
+  };
+  let n = 0, sum = 0, across = 0, along = 0;
+  for (let y = top; y + step < bottom; y++) for (let x = left; x + step < right; x++) {
+    const e = err(x, y);
+    sum += e * e;
+    across += (e - err(x + step, y)) ** 2;
+    along += (e - err(x, y + step)) ** 2;
+    n++;
+  }
+  const rms = v => +Math.sqrt(v / n).toFixed(2);
+  return { error: rms(sum), across: rms(across), along: rms(along) };
+}
+async function settle(S, n) {
+  let d;
+  for (let i = 0; i < n; i++) { d = draw(S); await frame(); }
+  return d;
+}
+// Record each distinct reading once. Frame Lab averages over the draws that
+// were pending when a GPU read completed. Do not count reused readings.
+async function timing(S, n = 20) {
+  const samples = [], all = [], cpu = [];
+  let last = HD.info.gpuParts;
+  for (let i = 0; i < n; i++) {
+    draw(S); await frame();
+    cpu.push(HD.info.cpu);
+    const p = HD.info.gpuParts;
+    if (p && p !== last) {
+      last = p; all.push(HD.info.gpuMs);
+      if (p['bounce light'] != null) samples.push(p['bounce light']);
+    }
+  }
+  const result = { bounceMs: med(samples), frameMs: med(all), cpuMs: med(cpu), readings: samples.length };
+  if (Q.has('bench')) {
+    // A full frame includes the surface attachment, the resolve and the
+    // final pass. Batch and fence at both ends without reading pixels.
+    const queue = G.r.backend.device.queue, wall = [];
+    for (let j = 0; j < 11; j++) {
+      await frame(); await queue.onSubmittedWorkDone();
+      const start = performance.now();
+      for (let i = 0; i < 8; i++) { S.v.t = 0; S.v.render(S.x, W, H); }
+      await queue.onSubmittedWorkDone();
+      wall.push((performance.now() - start) / 8);
+    }
+    result.wallMs = med(wall);
+    result.batches = wall.map(n => +n.toFixed(3));
+  }
+  return result;
+}
+try {
+  const S = room(null);
+  const initialSun = S.sun.intensity;
+  // Keep the coloured walls in the picture for the colour transfer test.
+  // An unadjusted 60 degree vertical field of view on a tall phone crops
+  // both of them out. Test that case separately for stale history.
+  if (W / H < .75) {
+    S.v.cam.fov = 360 / Math.PI * Math.atan(Math.tan(Math.PI / 6) * .75 * H / W);
+    S.v.cam.updateProjectionMatrix();
+  }
+  const control = await settle(S, 12);
+  const base = info.none = look(S, control);
+  if (GPU) info.direct = await timing(S, Q.has('bench') ? 60 : 16);
+  info.adapter = G?.r.backend?.device?.adapterInfo?.architecture || HD.info.backend;
+  out.none = S.c.toDataURL();
+  S.v.liveBounce = { kind: 'screen', strength: 1.5 };
+  if (!GPU) {
+    const gl = await settle(S, 12);
+    out.screen = S.c.toDataURL();
+    check('WebGL keeps direct and baked lighting without a screen pass', !HD.info.ssgi && diff(gl, control) < .05, diff(gl, control));
+  } else {
+    const modes = ['reference', 'mobile', 'single'];
+    if (Q.has('reverse')) modes.reverse();
+    if (!G.r.hasFeature('rg11b10ufloat-renderable')) modes.splice(modes.indexOf('reference'), 1);
+    for (const mode of modes) {
+      HD.ssgiReference = mode === 'reference'; HD.spread = mode === 'single' ? false : 'bounce';
+      const first = draw(S), opening = HD.info.ssgi; await frame();
+      if (mode === 'mobile') out.opening = S.c.toDataURL();
+      const data = await settle(S, HD.spread ? 55 : 11);
+      const lookAt = look(S, data);
+      const config = HD.info.ssgi;
+      const metrics = info[mode] = { ...lookAt, config, ...await timing(S, Q.has('bench') ? 60 : 16) };
+      metrics.first = { ceiling: brightness(S, first), spread: roughness(S, first), change:diff(first, data), wall:openingWall(S, first, data) };
+      out[mode] = S.c.toDataURL();
+      if (mode === 'reference') continue;
+      check(mode + ' uses only the bounded screen gather', !!config && !HD.info.trace?.on && !HD.info.bounce?.on &&
+            config.w <= 256 && config.h <= 256 && config.taps === (HD.spread ? 5 : 32) &&
+            config.samples === config.w * config.h * config.taps, config);
+      if (HD.spread) check('only the first frame pays for ten patches after a cut',
+        opening?.taps === 10 && opening.samples === opening.w * opening.h * 10, opening);
+      check(mode + ' bounces light from the floor to the ceiling', lum(lookAt.ceiling) > lum(base.ceiling) + 28 && Math.max(...lookAt.ceiling) < 232, lookAt.ceiling);
+      const ratio = rgb => rgb[0] / Math.max(1, rgb[1]);
+      const left = ratio(lookAt.backLeft) - ratio(base.backLeft), right = ratio(lookAt.backRight) - ratio(base.backRight);
+      if (!Q.has('late')) {
+        check(mode + ' differentiates red and green walls', left > .035 && left - right > .05, { left, right });
+      } else {
+        // The low amber sun directly reddens the right side of the room.
+        // Isolate wall transfer by changing only the two walls, at the same
+        // exposure and sun position. Both probes sit on the white back wall.
+        const paint = ['red wall', 'green wall'].map(name => S.v.scene.children.find(m => m.material?.name === name).material.color);
+        const [red, green] = paint.map(c => c.clone());
+        paint[0].copy(green); paint[1].copy(red); S.v.cut();
+        const swapped = look(S, await settle(S, 55));
+        const l = ratio(lookAt.backLeft) - ratio(swapped.backLeft);
+        const r = ratio(lookAt.backRight) - ratio(swapped.backRight);
+        check(mode + ' follows exchanged wall colours in the low sun', l > .03 && r < -.03 && l-r > .12, { l, r });
+        paint[0].copy(red); paint[1].copy(green); S.v.cut();
+        await settle(S, 55);
+      }
+      check(mode + ' leaves the sky alone', JSON.stringify(px(data, [W / 2 | 0, 5])) === JSON.stringify(px(control, [W / 2 | 0, 5])), px(data, [W / 2 | 0, 5]));
+      const still = metrics.still = diff(data, draw(S));
+      check(mode + ' settles without shimmer on a stationary camera', still < .1, still);
+      if (mode === 'mobile') {
+        const { wall, spread, change: initialChange } = metrics.first;
+        check('a camera cut needs no warmup to avoid stripes and flecks',
+          wall.across < 10 && wall.along < 10 && wall.error < 15 && spread.rms < 8 && initialChange < 5, metrics.first);
+        const detail = metrics.speckle = roughness(S, data);
+        check('no isolated bright or dark flecks across the settled ceiling', detail.rms < 5 && detail.peak < 25, detail);
+        const floor = S.v.scene.children.find(m => m.material?.name === 'floor').material;
+        const white = floor.color.clone();
+        floor.color.set(0x000000);
+        const off = await settle(S, 12);
+        floor.color.copy(white);
+        const on = await settle(S, 12);
+        const relit = [data, off, on].map(d => brightness(S, d));
+        check('material changes still update a settled view', relit[0] > relit[1] + 22 && relit[2] > relit[1] + 22, relit);
+        const costs = [], programs = G.r.info.memory.programs;
+        for (const step of [1, 2, 0]) {
+          HD.fxStep('bounce light', step);
+          const scaled = await settle(S, 10);
+          costs.push({ samples: HD.info.ssgi.samples, difference: diff(scaled, data), ceiling: brightness(S, scaled) });
+          if (step === 2) out.reduced = S.c.toDataURL();
+        }
+        info.ladder = costs;
+        check('pressure decreases work in both steps without losing the bounce', costs[1].samples < costs[0].samples &&
+          costs[0].samples < costs[2].samples && costs.every(c => c.difference < 7 && c.ceiling > 48), costs);
+        check('the ladder changes no shader', G.r.info.memory.programs === programs, [programs, G.r.info.memory.programs]);
+        const values = [], noise = [];
+        for (let i = 0; i < 32; i++) {
+          S.v.cam.position.x = .08 * Math.sin(i * Math.PI / 16);
+          const moving = draw(S); values.push(brightness(S, moving)); noise.push(roughness(S, moving).rms); await frame();
+        }
+        const change = Math.max(...values.slice(1).map((v, i) => Math.abs(v - values[i])));
+        metrics.pan = { noise: med(noise), peak: Math.max(...noise), change };
+        check('a slow pan has no flash in the indirect light', change < 22 && Math.min(...values) > 55, [Math.min(...values), Math.max(...values), change]);
+        S.v.cam.position.x = 0;
+        S.v.liveBounce.radius = .25;
+        const close = await settle(S, 6);
+        check('a small gather radius cannot reach the floor', brightness(S, close) < lum(base.ceiling) + 12, brightness(S, close));
+        S.v.liveBounce.radius = 6;
+        await settle(S, 12);
+        // Now neither wall is visible. Recolour the red wall out of sight.
+        // Compare the first frame following a cut from both colours.
+        const wide = S.v.cam.fov, narrow = 360 / Math.PI * Math.atan(.22 * H / W);
+        const cut = fov => { S.v.cam.fov = fov; S.v.cam.updateProjectionMatrix(); S.v.cut(); return draw(S); };
+        const red = S.v.scene.children.find(m => m.material?.name === 'red wall').material.color;
+        const original = red.clone();
+        const a = cut(narrow);
+        check('an explicit cut refreshes the extra samples', HD.info.ssgi?.taps === 10, HD.info.ssgi);
+        out.cropped = S.c.toDataURL();
+        red.set(0x25ffff); cut(wide); await settle(S, 10);
+        const b = cut(narrow);
+        check('a cut keeps no tint from an off-screen wall', diff(a, b) < .3, diff(a, b));
+        red.copy(original); cut(wide); await settle(S, 12);
+        S.sun.intensity = 0;
+        const dark = await settle(S, 6);
+        out.unlit = S.c.toDataURL();
+        if (!Q.has('late')) check('the light switches off without stale bright history', brightness(S, dark) < lum(lookAt.ceiling) * .65, brightness(S, dark));
+        else {
+          S.v.cut();
+          const held = await settle(S, 55);
+          check('switching off the low sun matches a fresh ambient-only image',
+            diff(dark, held) < 1 && brightness(S, dark) + 20 < brightness(S, data), { error: diff(dark, held), value: brightness(S, dark) });
+        }
+        S.sun.intensity = initialSun;
+      }
+    }
+    S.v.liveBounce = null;
+    const plain = await settle(S, 10);
+    check('turning off returns to the original picture', !HD.info.ssgi && diff(plain, control) < .5, diff(plain, control));
+  }
+  S.v.free();
+} catch (e) { window.result = { error: e.stack || String(e) }; }
+window.result ||= { checks, info, out };
+</script>

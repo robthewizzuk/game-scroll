@@ -27,6 +27,7 @@ import { waitsOn } from './getready.js';
 import { built } from './prof.js';
 import { openTexts, saveTexts } from './texts.js';
 import { hitchNote } from './hitchnotes.js';
+import { gzipText, readGzipText } from '../compression.js';
 
 const DB = 'gs-pipes', STORE = 'games', V = 1;
 // free(): the app says whether making them may go on now. The card on screen's pipelines are made a few at a
@@ -228,11 +229,6 @@ const open = () => dbp ||= new Promise(res => {
   catch (e) { res(null); }
 });
 const tx = (db, mode, fn) => new Promise(res => { try { const t = db.transaction(STORE, mode), s = t.objectStore(STORE), r = fn(s); t.oncomplete = () => res(r?.result); t.onerror = t.onabort = () => res(null); } catch (e) { res(null); } });
-async function squeeze(text) {
-  if (typeof CompressionStream === 'undefined') return text;
-  try { return await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob(); } catch (e) { return text; }
-}
-async function unsqueeze(v) { return typeof v === 'string' ? v : await new Response(v.stream().pipeThrough(new DecompressionStream('gzip'))).text(); }
 // the notes for a game: the ones in memory, else read back (merged into any noted this session before the read)
 async function load(id) {
   const R = record(id);
@@ -242,7 +238,7 @@ async function load(id) {
     R.loaded = true;
     try {
       if (e && e.rev === rev && e.v === V) {
-        const text = await unsqueeze(e.data), noted = hitchNote('shader notes read (' + id + ')'), got = JSON.parse(text); noted(); const old = (got.pipes || []).filter(p => !R.has.has(p.key));
+        const text = await readGzipText(e.data), noted = hitchNote('shader notes read (' + id + ')'), got = JSON.parse(text); noted(); const old = (got.pipes || []).filter(p => !R.has.has(p.key));
         R.pipes = [...old, ...R.pipes]; R.has = new Set(R.pipes.map(p => p.key));
         R.mods = { ...got.mods, ...R.mods };
       }
@@ -261,7 +257,7 @@ function save(id, now = false) {
     const mods = {}; for (const h of used) if (R.mods[h]) mods[h] = R.mods[h];
     R.mods = mods;
     const text = JSON.stringify({ pipes: R.pipes.map(({ key, kind, d, miss }) => ({ key, kind, d, miss })), mods }); noted();
-    const data = await squeeze(text);
+    const data = await gzipText(text);
     const db = await open(); if (!db) return;
     await tx(db, 'readwrite', s => R.pipes.length ? s.put({ v: V, rev, t: Date.now(), n: R.pipes.length, data }, id) : s.delete(id));
     stats.saves++;

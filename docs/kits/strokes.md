@@ -58,42 +58,33 @@ five. The model is about 440 KB and is only fetched by a game that uses it. For 
 
 ## In real games
 
-2 games use it (`node scripts/examples.mjs gs.strokes` lists them). The shortest:
+4 games use it (`node scripts/examples.mjs gs.strokes` lists them). The shortest:
 
-`src/games/ink-ward.js` (Ink Ward, spike, 171 lines):
+`src/games/mirror-draw.js` (Mirror Draw, Color · Brain, 125 lines):
 
 ```js
-const { Physics } = gs.physics;
+const { sfx, notes } = gs.sound;
+const { Stroke } = gs.strokes;
+// …
+    pts.push([x0 + sh[sh.length - 1][0] * s, y0 + sh[sh.length - 1][1] * s]);
+    hit = new Array(pts.length).fill(false); stroke = new Stroke({ smooth: 0, gap: 1 }); off = 0; pen = null; last = null; next = 0; finger = null;
+// …
+      c.fillStyle = C16[2]; const [sx, sy] = pts[0]; c.fillRect(Math.round(sx) - 2, Math.round(sy) - 2, 5, 5);
+      stroke.draw(c, { width: 1, color: C16[8] });
+// …
+      if (Math.hypot(p0[0] - pts[0][0], p0[1] - pts[0][1]) > K.hitRadius * 2) { haptic('tick'); return; }   // must start on red
+      finger = id ?? 0; pen = p0; last = pen; stroke.add(pen[0], pen[1]); advance(pen[0], pen[1]);
+// …
+      if (on && Math.random() < .3) sfx(800 + next * 3, .02, 'square', .015);
+      stroke.add(pen[0], pen[1]);
+```
+
+`src/games/lasso-loop.js` (Lasso Loop, Advance · Ranch, 126 lines):
+
+```js
+const { clamp, rnd } = gs.util;
 const { Stroke } = gs.strokes;
 // …
     },
-    down(x, y) { x -= OFF(); ready.go(); if (ended) return; erasing = lineNear(x, y); stroke = new Stroke().add(x, y); },
-```
-
-`src/games/spell-school.js` (Spell School, Advance · Magic, 420 lines):
-
-```js
-const { text } = gs.pixel;
-const { resample, simplify, pathLength, bounds, Shapes } = gs.strokes;
-// …
-const IDEAL = { '-': [[0, .5], [1, .5]], '|': [[.5, 0], [.5, 1]], V: [[0, 0], [.5, 1], [1, 0]], '^': [[0, 1], [.5, 0], [1, 1]], O: ring(24) };
-const CLOSED = new Shapes(['circle', 'heart', 'star', 'triangle', 'square']);
-// …
-  if (pts.length < 3) return null;
-  const raw = pts.map(p => [p.x, p.y]), len = pathLength(raw);
-// …
-  if (len < 12) return null;
-  const p = resample(raw, 48), b = bounds(p), size = Math.max(b.w, b.h);
-// …
-    let e = 0; for (const q of p) { let m = Infinity; for (let i = 1; i < T.length; i++) m = Math.min(m, segDist(q, T[i - 1], T[i])); e += m; }
-    const ts = resample(T, 24); let f = 0; for (const q of ts) { let m = Infinity; for (const s of p) m = Math.min(m, Math.hypot(q[0] - s[0], q[1] - s
-// …
-  const runsAt = tol => {
-    const q = simplify(p, Math.max(1.5, size * tol)), segs = [];
-// …
-  // STAR: five points drawn in one line goes twice round its middle, with hard corners
-  if (closed && sweep > 1.5 && sweep < 2.6 && sharp >= 4) { const m = CLOSED.rank(p); if (m[0].name === 'star') return out('S', 1); }
-// …
-  if (closed && sweep > .72 && sweep < 1.6 && Math.min(b.w, b.h) > size * .4) {
-    const m = CLOSED.rank(p), top = m[0];
+    down(x, y) { held = true; stroke = new Stroke().add(x, y); spinT0 = t; spin = 0; },
 ```

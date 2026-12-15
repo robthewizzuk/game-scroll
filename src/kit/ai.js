@@ -27,9 +27,11 @@
 import { timed } from './prof.js';
 import * as YUKA from 'yuka';
 import { linksFor } from './links.js';
+import { INSPECT_ACTORS, actorNow, watchActors, watchSteering } from './actor-inspect.js';
 export { YUKA };
 export { Swarm } from './swarm.js';
 export { Tree, Choose } from './bt.js';
+export { ActorBudget } from './actor-budget.js';
 const { Vehicle, EntityManager, Vector3, SeekBehavior, FleeBehavior, ArriveBehavior, PursuitBehavior, EvadeBehavior, WanderBehavior,
   FollowPathBehavior, SeparationBehavior, AlignmentBehavior, CohesionBehavior, Path, Graph, NavNode, NavEdge, AStar } = YUKA;
 
@@ -39,7 +41,7 @@ const STEER = ['seek', 'arrive', 'flee', 'pursue', 'evade', 'wander', 'follow', 
 /** One moving creature. x, y, vx, vy, angle (radians, 0 = facing right), speed. tag is yours. */
 class Agent {
   constructor(crowd, x, y, { speed = 100, force, radius = 10, mass = 1, agility = 6, tag } = {}) {
-    this.crowd = crowd; this.tag = tag; this.r = radius; this.dead = false;
+    this.crowd = crowd; this.id = crowd.nextId++; this.tag = tag; this.r = radius; this.dead = false;
     const v = this.v = new Vehicle();
     v.position.set(x, 0, y); v.maxSpeed = speed; v.maxForce = force ?? speed * 4; v.mass = mass / agility;   // Yuka's steering reacts in about mass seconds v.boundingRadius = radius;
     v.updateOrientation = false; v.neighborhoodRadius = radius * 6; v.updateNeighborhood = false;
@@ -108,31 +110,67 @@ class Agent {
       t.vec.set(x, 0, y);
     }
     const h = this.hunting;
-    if (h && (h.t -= dt) <= 0) {
-      h.t = h.every;
-      const route = h.nav.path(this.x, this.y, h.target.x, h.target.y);
-      if (route && route.length > 1) { const keep = this.hunting; this.follow(route.slice(1)); this.hunting = keep; }
-      else { const keep = this.hunting; this.arrive(h.target); this.hunting = keep; }
-    }
+    if (h && (h.t -= dt) <= 0 && !this.crowd.budget) this.replan();
   }
+  replan() {
+    const h = this.hunting;
+    if (!h || this.dead) return;
+    h.t = h.every;
+    const route = h.nav.path(this.x, this.y, h.target.x, h.target.y);
+    if (route && route.length > 1) this.follow(route.slice(1));
+    else this.arrive(h.target);
+    this.hunting = h;
+    if (!INSPECT_ACTORS || !this.crowd.trace && !this.crowd.budget?.trace) return;
+    const grid = h.nav instanceof NavGrid;
+    this.blocked = route?.length > 1 ? '' : grid && h.nav.blocked(this.x, this.y) ? 'start blocked'
+      : grid && h.nav.blocked(h.target.x, h.target.y) ? 'goal blocked' : 'no route';
+    return { route, decision: this.blocked ? 'arrive' : 'follow', blocked: this.blocked, fallback: this.blocked ? 'direct' : '' };
+  }
+}
+
+// Existing crowds stay on their original schedule. Studio can still read their active steering.
+function crowdRows(crowd) {
+  return crowd.agents.slice(0, 48).map(a => {
+    const blocked = a.hunting && a.b.arrive && a.blocked || '';
+    const route = a.b.follow?.path?._waypoints.slice(0, 12).map(p => ({ x: p.x, y: p.z })) || [];
+    return { id: a.id, decision: Object.keys(a.b).join(' + '), route, blocked, fallback: blocked ? 'direct' : '' };
+  });
+}
+function crowdSnapshot(crowd) {
+  const agents = crowdRows(crowd).map(a => ({ ...a, near: true, ms: 0, pending: [] }));
+  return { name: 'Crowd', tick: crowd.frame, ms: crowd.ms, counts: { near: crowd.agents.length, far: 0, paths: crowd.paths, pathQueue: 0, perception: 0, perceptionQueue: 0, distant: 0, distantQueue: 0 }, agents };
 }
 
 /** A group of agents that move together and know about each other. */
 export class Crowd {
-  constructor({ link = true } = {}) { this.em = new EntityManager(); this.agents = []; this.links = linksFor(null, link); }
+  constructor({ link = true, budget, near, perceive, wantsPerception } = {}) {
+    this.em = new EntityManager(); this.agents = []; this.links = linksFor(null, link);
+    this.nextId = 1; this.budget = budget;
+    if (budget) this.jobs = { near, perceive, wantsPerception, wantsPath: a => !a.dead && a.hunting?.t <= 0, path: a => a.replan() };
+    this.frame = this.ms = this.paths = 0;
+    this.trace = INSPECT_ACTORS && !budget && watchActors(this, crowdSnapshot);
+    if (INSPECT_ACTORS && budget?.trace) watchSteering(budget, this, crowdRows);
+  }
   /** Adds an agent at (x, y). Options: speed, agility (how quickly it turns and brakes, default 6), force (the most it can steer), radius, mass, tag. */
   add(x, y, o = {}) { const a = new Agent(this, x, y, o); this.agents.push(a); this.em.add(a.v); return a; }
   remove(a) { if (a.dead) return; a.dead = true; this.em.remove(a.v); this.agents = this.agents.filter(x => x !== a); }
-  clear() { for (const a of [...this.agents]) this.remove(a); }
+  clear() { for (const a of [...this.agents]) this.remove(a); this.budget?.clear(); this.nextId = 1; this.frame = this.ms = this.paths = 0; }
   update(dt) {
     if (!(dt > 0)) return;
     dt = Math.min(dt, .1);
-    for (const a of this.agents) a.tick(dt);
+    const trace = INSPECT_ACTORS && this.trace, t = trace ? actorNow() : 0;
+    if (trace) { this.frame++; this.paths = 0; }
+    for (const a of this.agents) {
+      if (trace && a.hunting?.t <= dt) this.paths++;
+      a.tick(dt);
+    }
+    this.budget?.update(dt, this.agents, this.jobs);
     this.em.update(dt);
     for (const a of this.agents) {
       a.v.position.y = 0; a.v.velocity.y = 0;
       if (a.v.getSpeed() > 1) a._angle = Math.atan2(a.v.velocity.z, a.v.velocity.x);
     }
+    if (trace) this.ms = actorNow() - t;
   }
 }
 

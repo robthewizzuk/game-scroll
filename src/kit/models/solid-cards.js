@@ -12,6 +12,7 @@
 // gs.hd.HD.solidLeaves = false (SOLID_LEAVES.on, before the plants are made): the cut-out cards again, to compare.
 // Kit use only (trees.js, plants.js).
 import { BufferGeometry, BufferAttribute, Float32BufferAttribute, DataTexture, RGBAFormat, UnsignedByteType, LinearFilter, LinearMipmapLinearFilter, Vector2, ShapeUtils } from 'three';
+import { wireOf, geosOf } from '../geo-wire.js';
 
 // on: leaves drawn as solid shapes; levels: and drawn coarser where they're small (hd3d.js autoLod). Both for plants made from then on.
 export const SOLID_LEAVES = { on: true, levels: true };
@@ -182,26 +183,61 @@ function clipTo(poly, ax, ay, bx, by, s) {
  * A card mesh cut to its picture's solid shape: every triangle of `geometry` keeps the part of `shape` (pictureShape) its uvs
  * cover, each new point with all of the card's numbers worked out from its corners (positions, normals, colours, uvs, a frond's
  * numbers; whole numbers taken from the nearest corner). Points along the same card at the same place are shared. A new
- * BufferGeometry (groups kept), or null when nothing of the shape is covered.
+ * BufferGeometry (groups kept), or null when nothing of the shape is covered or the triangle limit is exceeded.
  */
-export function solidCards(geometry, shape) {
-  const src = geometry.index ? geometry : null, idx = geometry.index, U = geometry.attributes.uv; if (!U || !shape?.tris) return null;
+export function solidCards(geometry, shape, maxTriangles = Infinity) {
+  const idx = geometry.index, U = geometry.attributes.uv; if (!U || !shape?.tris) return null;
   const names = Object.keys(geometry.attributes), A = names.map(k => geometry.attributes[k]);
   const whole = A.map(a => !a.normalized && !(a.array instanceof Float32Array || a.array instanceof Float64Array || a.array instanceof Uint16Array && a.isFloat16BufferAttribute));
-  const vals = A.map(a => []), I = [], weld = new Map(), stamp = new Int32Array(shape.tris).fill(-1), { G, cells } = shape.grid, SP = shape.P, SI = shape.I;
+  const vals = A.map(a => []), I = [], stamp = new Int32Array(shape.tris).fill(-1), { G, cells } = shape.grid, SP = shape.P, SI = shape.I;
   const n = idx ? idx.count : geometry.attributes.position.count, groups = geometry.groups.length ? geometry.groups : [{ start: 0, count: n, materialIndex: 0 }], outGroups = [];
   const vi = [0, 0, 0], uv = [0, 0, 0, 0, 0, 0], grow = [], SN = shape.N, dPu = [0, 0, 0], dPv = [0, 0, 0];
+  // Weld by position AND UV, rounded as before to four places. A canopy
+  // has thousands of these points. Hash numbers instead of building a
+  // five-part string per corner. Check collisions against the original
+  // doubles in vals before they're rounded to float attributes.
+  const pos = names.indexOf('position'), tex = names.indexOf('uv'), xyz = vals[pos], st = vals[tex];
+  const regular = A[pos].itemSize === 3 && !whole[pos] && U.itemSize === 2;
+  // Size for two triangles per leaf, capped at 1 MiB for large or split
+  // cards. Each bucket links all of its points, even on an underestimate.
+  const estimate = Math.min(262144, Math.max(32, n * SP.length / 12));
+  const heads = regular ? new Uint32Array(2 ** Math.ceil(Math.log2(estimate))) : null;
+  const next = [], weld = regular ? null : new Map();
+  const quant = x => Math.round(x * 1e4);
+  const remaining = A.map((_, i) => i).filter(i => !regular || (i !== pos && i !== tex));
+  // A clipped triangle has many output vertices but just three input
+  // corners. Read their coordinates once, including normalized attributes.
+  const corner = new Float64Array(9);
+  const samples = A.map(a => new Float64Array(a.itemSize * 3));
   const put = (u, v, l0, l1, l2, gu = 0, gv = 0) => {
-    const near = l0 >= l1 && l0 >= l2 ? 0 : l1 >= l2 ? 1 : 2, P = geometry.attributes.position;
-    const px = P.getX(vi[0]) * l0 + P.getX(vi[1]) * l1 + P.getX(vi[2]) * l2, py = P.getY(vi[0]) * l0 + P.getY(vi[1]) * l1 + P.getY(vi[2]) * l2, pz = P.getZ(vi[0]) * l0 + P.getZ(vi[1]) * l1 + P.getZ(vi[2]) * l2;
-    const key = Math.round(px * 1e4) + ',' + Math.round(py * 1e4) + ',' + Math.round(pz * 1e4) + ',' + Math.round(u * 1e4) + ',' + Math.round(v * 1e4);
-    let id = weld.get(key); if (id !== undefined) return id;
-    id = weld.size; weld.set(key, id);
-    for (let k = 0; k < A.length; k++) {
-      const a = A[k], out = vals[k], s = a.itemSize;
+    const near = l0 >= l1 && l0 >= l2 ? 0 : l1 >= l2 ? 1 : 2;
+    const px = corner[0] * l0 + corner[3] * l1 + corner[6] * l2;
+    const py = corner[1] * l0 + corner[4] * l1 + corner[7] * l2;
+    const pz = corner[2] * l0 + corner[5] * l1 + corner[8] * l2;
+    const x = quant(px), y = quant(py), z = quant(pz), qu = quant(u), qv = quant(v);
+    let id;
+    if (regular) {
+      const hash = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791) ^ Math.imul(qu, 49999) ^ qv;
+      const key = (hash ^ (hash >>> 16)) & (heads.length - 1);
+      // One-based links leave zero as the end of a chain.
+      for (let i = heads[key] - 1; i >= 0; i = next[i] - 1) {
+        if (quant(xyz[3 * i]) === x && quant(xyz[3 * i + 1]) === y && quant(xyz[3 * i + 2]) === z &&
+            quant(st[2 * i]) === qu && quant(st[2 * i + 1]) === qv) return i;
+      }
+      id = next.length;
+      next.push(heads[key]); heads[key] = id + 1;
+      xyz.push(px, py, pz); st.push(u, v);
+    } else {
+      const key = x + ',' + y + ',' + z + ',' + qu + ',' + qv;
+      const i = weld.get(key); if (i !== undefined) return i;
+      id = weld.size; weld.set(key, id);
+    }
+    for (let j = 0; j < remaining.length; j++) {
+      const k = remaining[j];
+      const a = A[k], out = vals[k], s = a.itemSize, sample = samples[k];
       for (let c = 0; c < s; c++) {
-        if (whole[k]) { out.push(a.getComponent(vi[near], c)); continue; }
-        out.push(a.getComponent(vi[0], c) * l0 + a.getComponent(vi[1], c) * l1 + a.getComponent(vi[2], c) * l2);
+        if (whole[k]) { out.push(sample[near * s + c]); continue; }
+        out.push(sample[c] * l0 + sample[s + c] * l1 + sample[2 * s + c] * l2);
       }
       if (names[k] === 'normal') { const o = out.length - 3, l = Math.hypot(out[o], out[o + 1], out[o + 2]) || 1; out[o] /= l; out[o + 1] /= l; out[o + 2] /= l; }
       if (names[k] === 'uv') { out[out.length - 2] = u; out[out.length - 1] = v; }
@@ -245,7 +281,17 @@ export function solidCards(geometry, shape) {
     const start = I.length;
     const end = Math.min(n, gr.start + gr.count);
     for (let t = gr.start; t < end - 2; t += 3) {
+      if (I.length / 3 > maxTriangles) return null;
       for (let k = 0; k < 3; k++) { vi[k] = idx ? idx.getX(t + k) : t + k; uv[k * 2] = U.getX(vi[k]); uv[k * 2 + 1] = U.getY(vi[k]); }
+      for (let k = 0; k < 3; k++) {
+        corner[3 * k] = POS.getX(vi[k]); corner[3 * k + 1] = POS.getY(vi[k]); corner[3 * k + 2] = POS.getZ(vi[k]);
+      }
+      for (let j = 0; j < remaining.length; j++) {
+        const k = remaining[j], a = A[k], s = a.itemSize, sample = samples[k];
+        for (let c = 0; c < s; c++) {
+          sample[c] = a.getComponent(vi[0], c); sample[s + c] = a.getComponent(vi[1], c); sample[2 * s + c] = a.getComponent(vi[2], c);
+        }
+      }
       const [ax, ay, bx, by, cx, cy] = uv, D = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
       // (a card whose picture is one spot or a line, as a stalk is drawn: kept whole where the picture is solid all along it, else left out)
       if (Math.abs(D) < 1e-12) {
@@ -327,13 +373,13 @@ export function solidCards(geometry, shape) {
     }
     outGroups.push({ start, count: I.length - start, materialIndex: gr.materialIndex });
   }
-  if (!I.length) return null;
-  const g = new BufferGeometry(), nv = weld.size;
+  if (!I.length || I.length / 3 > maxTriangles) return null;
+  const g = new BufferGeometry(), nv = regular ? next.length : weld.size;
   for (let k = 0; k < A.length; k++) {
-    const a = A[k], arr = whole[k] ? new a.array.constructor(vals[k]) : new Float32Array(vals[k]);
-    g.setAttribute(names[k], whole[k] ? new BufferAttribute(arr, a.itemSize) : new Float32BufferAttribute(arr, a.itemSize));
+    const a = A[k];
+    g.setAttribute(names[k], whole[k] ? new BufferAttribute(new a.array.constructor(vals[k]), a.itemSize) : new Float32BufferAttribute(vals[k], a.itemSize));
   }
-  g.setAttribute('lkGrow', new Float32BufferAttribute(new Float32Array(grow), 3));
+  g.setAttribute('lkGrow', new Float32BufferAttribute(grow, 3));
   g.setIndex(nv > 65535 ? new BufferAttribute(new Uint32Array(I), 1) : new BufferAttribute(new Uint16Array(I), 1));
   if (geometry.groups.length) for (const gr of outGroups) g.addGroup(gr.start, gr.count, gr.materialIndex);
   g.computeBoundingBox(); g.computeBoundingSphere(); g.name = (geometry.name || 'cards') + ' (solid)';
@@ -349,7 +395,7 @@ export function solidCards(geometry, shape) {
  * further off it stood). A DataTexture with the picture's settings, kept per picture.
  */
 export function solidPicture(tex, keepAlpha = false) {
-  const key = keepAlpha ? 'cut' : 'solid'; let kept = solids.get(tex); if (!kept) solids.set(tex, kept = {}); let t = kept[key]; if (t) return t;
+  const t = solids.get(tex)?.[keepAlpha ? 'cut' : 'solid']; if (t) return t;
   const pic = pixels(tex); if (!pic) return tex;
   const { w, h, px, flip } = pic, n = w * h, rgb = new Float32Array(n * 3), has = new Uint8Array(n);
   let front = [];
@@ -373,7 +419,13 @@ export function solidPicture(tex, keepAlpha = false) {
     const i = y * w + x, o = ((flip ? h - 1 - y : y) * w + x) * 4;
     out[o] = rgb[i * 3]; out[o + 1] = rgb[i * 3 + 1]; out[o + 2] = rgb[i * 3 + 2]; out[o + 3] = keepAlpha ? px[i * 4 + 3] : 255;
   }
-  t = new DataTexture(out, w, h, RGBAFormat, UnsignedByteType);
+  return keepPicture(tex, keepAlpha, out);
+}
+function keepPicture(tex, keepAlpha, out) {
+  const key = keepAlpha ? 'cut' : 'solid';
+  let kept = solids.get(tex); if (!kept) solids.set(tex, kept = {});
+  if (kept[key]) return kept[key];
+  const t = new DataTexture(out, tex.image.width, tex.image.height, RGBAFormat, UnsignedByteType);
   Object.assign(t, { colorSpace: tex.colorSpace, wrapS: tex.wrapS, wrapT: tex.wrapT, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter, anisotropy: tex.anisotropy, generateMipmaps: true, name: (tex.name || 'leaf') + (keepAlpha ? ' (bled)' : ' (solid)') });
   t.userData = { ...tex.userData }; t.needsUpdate = true;
   kept[key] = t;
@@ -390,16 +442,72 @@ export const DETAIL = { oak: 5, ash: 5, aspen: 3, pine: null, frond: 1.2, fan: 1
  * drawn whole, 1, 2... for its simpler copies further off (each three times as coarse). null where the picture stays a
  * cut-out or SOLID_LEAVES is off: draw the cards. solidFrom(new geometry) says what it was cut from.
  */
-export function solidify(geometry, tex, pic, level = 0) {
+export function solidify(geometry, tex, pic, level = 0, deferLevels = false) {
   if (!SOLID_LEAVES.on || DETAIL[pic] == null || !tex) return null;
+  if (level === 0 && ahead.has(geometry)) {
+    const entry = ahead.get(geometry);
+    ahead.delete(geometry);
+    if (entry.g && entry.tex === tex && entry.pic === pic && SOLID_LEAVES.levels) {
+      if (!deferLevels) solidLevels(entry.g);
+      return entry.g;
+    }
+  }
   const shape = pictureShape(tex, { tol: DETAIL[pic] * 3 ** level, keep: true }), g = shape && solidCards(geometry, shape);
   if (!g) return null;
   FROM.set(g, { cards: geometry, tex, pic, level });
-  // (the tree drawn whole gets its coarser levels now, while it is being made, not in a frame: hd3d.js autoLod draws them where they're small)
-  if (level === 0) LEVELS.set(g, SOLID_LEAVES.levels ? levelsOf(g, geometry, tex, pic) : null);
+  // City props ask for only the levels before their first thinned copy.
+  // Other trees prepare all their levels before hd3d.autoLod sees them.
+  if (level === 0 && SOLID_LEAVES.levels) {
+    const state = levelsOf(g, geometry, tex, pic);
+    if (state) LEVELS.set(g, state);
+    if (!deferLevels) solidLevels(g);
+  }
   return g;
 }
 const FROM = new WeakMap(), LEVELS = new WeakMap();
+
+// A city knows its first trees while people and cars are still being made.
+// Send the small uncut cards and the actual canvas pixels. Never transfer
+// the originals: if Play catches up, solidify can still cut them immediately.
+const ahead = new WeakMap();
+export function prepareSolid(cards, tex, pic, before, run, thinned) {
+  if (!SOLID_LEAVES.on || !SOLID_LEAVES.levels || DETAIL[pic] == null || ahead.has(cards)) return;
+  const image = pixels(tex); if (!image) return;
+  const entry = { tex, pic }, copies = thinned?.() || [];
+  ahead.set(cards, entry);
+  return run('foliage', { cards: wireOf([cards, ...copies]), image, pic, before }).then(r => {
+    if (!r || ahead.get(cards) !== entry) return;
+    const [g, ...others] = geosOf(r.meshes);
+    FROM.set(g, { cards, tex, pic, level: 0 });
+    if (r.state) {
+      r.state.out[0].g = g;
+      others.forEach((copy, i) => {
+        copy.boundingSphere = g.boundingSphere; copy.boundingBox = g.boundingBox;
+        copy.userData.gsLodOf = g;
+        FROM.set(copy, { cards, tex, pic, level: i + 1 });
+        r.state.out[i + 1].g = copy;
+      });
+      LEVELS.set(g, r.state);
+    }
+    keepPicture(tex, false, r.colour);
+    entry.g = g;
+    if (r.copies) return { g, copies: geosOf(r.copies) };
+  }).catch(() => { ahead.delete(cards); });
+}
+// Worker side. Restore shared object references on receipt rather than
+// cloning the full tree again in every level's userData.
+export function cutFoliage({ cards, image, pic, before }) {
+  const tex = { image: { data: image.px, width: image.w, height: image.h }, flipY: image.flip };
+  const [full, ...thinned] = geosOf(cards);
+  const g = solidify(full, tex, pic, 0, true);
+  if (!g) return null;
+  solidRungs(g, { before });
+  const state = LEVELS.get(g), meshes = wireOf(state ? state.out.map(v => v.g) : [g]);
+  for (const mesh of meshes.geos) mesh.ud = { solidFrom: mesh.ud.solidFrom };
+  const meta = state && { ...state, out: state.out.map(({ g, ...info }) => info) };
+  const copies = thinned.length ? wireOf(thinned.map((c, i) => solidify(c, tex, pic, i + 1))) : null;
+  return { meshes, state: meta, colour: solidPicture(tex).image.data, copies };
+}
 /** What solid leaves were cut from ({ cards, tex, pic, level }; null: not solid leaves): to make simpler copies of the cards, and cut those. */
 export const solidFrom = g => FROM.get(g) || null;
 
@@ -416,44 +524,61 @@ const MIPS = [2, 2.5, 3, 3.5, 4], MIP_TOL = 2, COVER = .06;
 // level 0 first; null when no coarser level is simpler. Each level's points are its own (not the whole tree's), so it is a mesh of its own.
 function levelsOf(g0, cards, tex, pic) {
   // (a texel of the leaves' picture in metres, as the cards hold it: the middle of their triangles' sizes over the texels they show)
-  const P = cards.attributes.position, U = cards.attributes.uv, X = cards.index, least = (X ? X.count : P.count) / 3, img = pixels(tex), L = [];
+  const P = cards.attributes.position, U = cards.attributes.uv, X = cards.index, least = (X ? X.count : P.count) / 3, img = tex.image, L = [];
   if (!U || !img) return null;
   const at = i => X ? X.getX(i) : i, e1 = [0, 0, 0], e2 = [0, 0, 0];
   for (let t = 0, step = Math.max(1, Math.floor(least / 256)); t < least; t += step) {
     const a = at(t * 3), b = at(t * 3 + 1), c = at(t * 3 + 2);
     for (let k = 0; k < 3; k++) { e1[k] = P.getComponent(b, k) - P.getComponent(a, k); e2[k] = P.getComponent(c, k) - P.getComponent(a, k); }
     const world = Math.hypot(e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]);
-    const texels = Math.abs((U.getX(b) - U.getX(a)) * (U.getY(c) - U.getY(a)) - (U.getX(c) - U.getX(a)) * (U.getY(b) - U.getY(a))) * img.w * img.h;
+    const texels = Math.abs((U.getX(b) - U.getX(a)) * (U.getY(c) - U.getY(a)) - (U.getX(c) - U.getX(a)) * (U.getY(b) - U.getY(a))) * img.width * img.height;
     if (texels > 1e-6 && world > 0) L.push(Math.sqrt(world / texels));
   }
   if (!L.length) return null;
-  L.sort((a, b) => a - b); const texel = L[L.length >> 1], tris = g => g.index.count / 3;
-  const out = [{ g: g0, err: DETAIL[pic] * texel, tris: tris(g0) }];
+  L.sort((a, b) => a - b); const texel = L[L.length >> 1];
+  const out = [{ g: g0, err: DETAIL[pic] * texel, tris: g0.index.count / 3 }];
   const cover0 = pictureShape(tex, { tol: DETAIL[pic], keep: true }).cover;
-  for (const mip of MIPS) {
+  return { texel, least, cover0, out, next: 0 };
+}
+// The errors increase with mip. Remember the first untried one in case the
+// same cached tree is used later at a greater distance or outside a city.
+function extendLevels(g0, state, k, before) {
+  const { cards, tex, pic } = FROM.get(g0), { texel, least, cover0, out } = state;
+  while (state.next < MIPS.length) {
+    const mip = MIPS[state.next], err = MIP_TOL * 2 ** mip * texel;
+    if (err * k / LEAF_PX >= before) break;
+    state.next++;
     // (one that covers less than the leaf by more than COVER, its thin parts gone, would thin the plant out, which its outline's
     // error alone doesn't say; one barely simpler than the level before isn't worth a switch)
     const shape = pictureShape(tex, { tol: MIP_TOL, keep: true, mip });
     if (!(shape?.cover >= cover0 * (1 - COVER))) continue;
-    const g = solidCards(cards, shape);
-    if (!g || tris(g) > out.at(-1).tris * .8) continue;
+    // Stop cutting as soon as the candidate cannot meet the same 20% saving.
+    const g = solidCards(cards, shape, out.at(-1).tris * .8);
+    if (!g) continue;
     g.boundingSphere = g0.boundingSphere; g.boundingBox = g0.boundingBox; g.name = g0.name + ' level ' + out.length; g.userData.gsLodOf = g0;
     FROM.set(g, { cards, tex, pic, level: out.length });
-    out.push({ g, err: MIP_TOL * 2 ** mip * texel, tris: tris(g), cover: shape.cover / cover0 });
-    if (tris(g) <= least) break;   // (a triangle a card's triangle: nothing simpler than the cards themselves)
+    out.push({ g, err, tris: g.index.count / 3, cover: shape.cover / cover0 });
+    if (g.index.count / 3 <= least) state.next = MIPS.length;   // nothing simpler than the cards themselves
   }
-  return out.length > 1 ? out : null;
 }
 /**
  * Solid leaves' levels for hd3d.js autoLod: undefined when g is not solid leaves (other meshes get the simplifier's levels), null for
  * solid leaves with none of their own (a coarser level already, the city's copies), else [{ g, err, tris }] level 0 first.
  */
-export function solidLevels(g) { const l = LEVELS.get(g); return l !== undefined ? l : FROM.has(g) ? null : undefined; }
+export function solidLevels(g) {
+  const state = LEVELS.get(g);
+  if (!state) return FROM.has(g) ? null : undefined;
+  if (state.next < MIPS.length) extendLevels(g, state, 1, Infinity);
+  return state.out.length > 1 ? state.out : null;
+}
 /**
  * Solid leaves' coarser levels as distances, for sets of copies (gs.props, whose levels go by distance, not by size on the screen):
  * [[metres, geometry]], where each is drawn in a picture `h` pixels high with a camera `fov` degrees high; [] when g has none.
  */
-export function solidRungs(g, { h = 720, fov = 50 } = {}) {
-  const l = LEVELS.get(g), k = h / (2 * Math.tan(fov * Math.PI / 360));
-  return l ? l.slice(1).map(v => [v.err * k / LEAF_PX, v.g]) : [];
+export function solidRungs(g, { h = 720, fov = 50, before = Infinity } = {}) {
+  const state = LEVELS.get(g);
+  if (!state) return [];
+  const k = h / (2 * Math.tan(fov * Math.PI / 360));
+  extendLevels(g, state, k, before);
+  return state.out.slice(1).map(v => [v.err * k / LEAF_PX, v.g]).filter(([d]) => d < before);
 }

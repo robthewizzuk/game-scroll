@@ -221,18 +221,16 @@ their samples in a frame, with a pattern that turns from frame to frame, and the
 as the big engines' temporal effects do: each pixel keeps what it had, moved to where that point is now on
 screen (by the scene's motion picture where there is one, else by the camera's move), and blends in this
 frame's samples. Ambient occlusion takes 3 directions of 3 steps a frame (12 directions' worth over frames, against
-3 of 4 before) and no denoise pass; volumetric light a third of its steps along each ray; bounce light one slice of
-12 steps at half size (three's SSGI sized itself from the canvas, the screen's size under an upscaler: it now
-follows the picture's size, spread or not). Where a point was hidden last frame, off screen, or the camera cut,
-the frame's own samples are used, smoothed over neighbours on the same surface; ambient occlusion and bounce light
-also keep history within the range this frame's neighbours span, so nothing lingers where a thing moved away.
+3 of 4 before) and no denoise pass. Volumetric light takes a third of its steps along each ray. Screen bounce
+uses five samples at a quarter of the drawn width and height or smaller, before upscaling. It takes ten
+on the opening frame and after a cut. Where a point was
+hidden last frame, off screen or the camera cut, the view uses the frame's own samples smoothed over neighbours
+on the same surface. A soft limit on old light reduces speckles when every sample misses a small light source.
 Volumetric light depends on where the camera stands, so the frames before count for less the faster it moves,
 and it starts again from one frame when its light changes (another light, its shadow map arriving, other settings).
 After 48 frames with the camera still and no shadow map drawn again, the picture is held as it is, so it stops
-changing and the app's still-frame check can stop drawing. In the software renderer (the build machine; not a
-phone) a room with all three took 83 ms of the chip a frame against 198 ms with every sample (ambient occlusion
-15.3 to 10.9 ms, volumetric light 8.2 to 5.2, bounce light 126 to 20), with the picture within 1.3/255 of the
-full one held still, while moving and after a cut. `HD.spread = false` takes every sample every frame as before
+changing and the app's still-frame check can stop drawing. See the [lighting comparison](phone-lighting.md)
+for checks with the current sample counts. `HD.spread = false` takes every sample every frame
 (a list, `'ao,vol,bounce'`, spreads only those), `HD.info.spread` says which are spread, and the frame lab's Spread
 button times both on a phone. WebGL draws every sample every frame. `node scripts/detail-test.cjs --page spread
 --webgpu` checks it.
@@ -671,13 +669,25 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   as the one below and looking four times as many ways four times further; each ray is marched over its own
   stretch and what lies past it is taken from the cascade above. Nothing is random and nothing is kept from
   frame to frame, so it has no noise, holds still on a still picture, follows the sun in the same frame and
-  costs the same every frame, small enough for phones (about a seventh of `'screen'` in the test room at the Fold's picture size). Light
+  costs the same every frame. Light
   goes on bouncing: what the last frame bounced lights what this frame's rays meet, so a wall lit only by the
   floor tints the next with its colour. What is off screen doesn't count, as with `'screen'`. `spacing` (8) is
   the pixels between its nearest probes (more: cheaper, small things miss out; `HD.cascadeSpacing` pins it),
   `reach` (1) how far its rays go against the probes' spacing (a room 5 m across at 3 m from the camera is
   covered at 1). Checked by `node scripts/detail-test.cjs --page cascades --webgpu`.
-  `'screen'` is three.js's SSGI: what's on screen bounces, cheapest. `'voxel'` is three.js's VXGI: the
+  `'screen'` gathers nearby surfaces in view space from the scene colour, depth, normals and reflectance.
+  The camera must see the source. Use `radius` (6 scene units by default) for the maximum reach. Each
+  patch contributes by its area, orientation and distance. A midpoint check blocks obvious foreground
+  leaks, though thin objects and hidden surfaces can still be missed. Reflected colour includes a bounded
+  estimate of repeated diffuse exchange. No ray scene is built. The gather has at most 256 pixels on
+  its long edge, with 5 samples per pixel normally, 10 at a cut and 32 when temporal spreading is off. Under pressure
+  the governor scales it to 70% then 50% on each axis. A still camera keeps converged lighting and a
+  reference gather, so changing a light or a material still changes the picture. The small targets
+  total 32 bytes per gather pixel with spreading or 16 without. The scene's reflectance attachment
+  uses another 4 bytes per drawn pixel when needed. `HD.info.ssgi` reports the gather size, samples
+  and small target bytes. Frame Lab shows these separately from total frame cost.
+  The `gs.hd.HD.screenBounce` flag lets streamed games guard this option on older apps.
+  `'voxel'` is three.js's VXGI: the
   level is turned into voxels once (`res` along its longest side, 64; `box` a Box3 to cover only part of
   a big world) and light is traced through them in cones, so walls off screen and behind you count
   too; call `v.levelChanged()` after its big still pieces change. Moving things count where they stood
@@ -690,7 +700,11 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   screen and behind you, and bounces on and on (a white room fills with light). Over `box` the grid stays
   put (`spacing` 1.5 m between probes); without one it follows the camera, a quarter of it ahead (`res`
   [12, 6, 12] probes `spacing` 2 m apart), keeping what it found as it moves and fading out at its edges.
-  `batch` (96) probes are relit a frame; a sun going in takes a couple of rounds. Moving things and
+  `batch` (96) probes are relit each frame. Phones default to tracing off. With phone tracing enabled
+  the grid uses at most 32 rays per probe and 48 probes per frame. This cap still applies
+  if a test enables tracing on the phone path.
+  Start with baked light or screen bounce on a phone. Reserve traced grids for small areas where
+  dynamic light outside the camera view matters. Turning off the sun takes a couple of rounds. Moving things and
   people are not in the traced copy, so they take the light but don't bounce it. `HD.info.bounce` says
   what it holds; `HD.tracedBounce = false` turns it off. On a PC, a Mac or a handheld, past the grid the
   light cache takes over (`src/kit/hd3d-gpu-cache.js`, docs/kits/hd.md): a table on the chip of how much
@@ -802,6 +816,82 @@ Rules of thumb:
   games share one, and the Classic kit has its own.
 - Build textures once per game module (lazily, on first draw), not per round.
 - `window.__hd.force = 0..3` pins a tier for tests and screenshots.
+
+## Light on fixed surfaces
+
+On either renderer, a small set can reuse the geometry it already has. A surface light
+divides the floor and walls into patches, finds which patches face one another and checks
+whether each pair has a clear line through the room. It stores the fractional transfer for
+each visible pair. A change of lighting sends colour along those connections. The result
+goes into a small linearly filtered light map on each receiver. A normal camera move needs
+no new transfers, histories, screen reads or rays. The part of a red wall outside the picture
+still colours the room.
+
+```js
+const light = v.surfaceBounce?.({ sun, spacing: .6, strength: 1, bounces: 2, ambient: .12 });
+light?.add(ground).add(wall, { face: '+z', albedo: '#c0392b' }).block(crate);
+```
+
+Here `ground` uses PlaneGeometry, `wall` uses BoxGeometry and the directional light is `sun`.
+Register everything before the first draw. The view owns one set. Leave the guard on streamed
+games. Every receiver needs its own standard or physical material and an unused light map.
+For a box choose a local face facing the lighted room, keep the geometry unique and leave
+`uv1` free. The other faces read a dark guard column. Each box also casts a shadow in the
+transfer calculation. Planes and surface colour maps use their usual UVs.
+
+- `spacing` is the approximate patch size in scene units. The limit is 12 receivers and
+  320 patches in total. Begin with a few large, plain surfaces. The table is built on the
+  first draw and its setup time grows with the number of pairs and blockers. Frame Lab
+  reports the table and light map sizes separately. The table uses four bytes per link
+  plus four per row. The first ten bits of each entry locate the patch's RGB values.
+  The other 22 hold its share of the light. Patch data, working arrays and ordinary
+  object overhead are additional.
+- `bounces` is zero to three. Two usually suffices for a room. Set a representative
+  `albedo` for patterned surfaces. Otherwise light uses the material's base colour. The
+  calculation follows changes to that colour, emission and the directional sun. Set
+  `light.strength` to scale the result. Direct light, texture detail and specular reflections
+  remain with the material. Moving objects receive their usual scene lighting.
+- `block` accepts a world Box3 or a mesh, approximated by its world bounding box.
+  Use `light.invalidate()` after moving a blocker. Keep receivers fixed. Thin features,
+  angled blockers and very fine shadows can be lost at this scale. `light.remove()` frees
+  the maps and restores the material and second UV channel.
+- A shallow luminous liquid can supply the light itself. Use `bounces: 0` and
+  `light?.add(ground).fromFluid(ground, fluid, { height: .3, reach: 1.6, intensity: 6 })`.
+  The ground spans XZ. Each drop contributes its volume to the four nearest cells. Light
+  spreads only to nearby visible patches. The existing simulation snapshot supplies the
+  positions, with no extra GPU readback. `height` sets source height over the floor,
+  `reach` limits its influence, `depth` sets the depth scale for brightness and `colour`
+  defaults to the fluid's colour. This intentionally projects falling drops too. Lava Gate
+  shows it in a shallow channel. A tall waterfall needs a different model.
+
+Run `node scripts/detail-test.cjs --page surfaces` and again with `--webgpu`. For the effect
+of moving or changing light and the cost of different methods use
+`CHANNEL=chrome node scripts/detail-test.cjs --page lighting --webgpu`. Repeat with
+`--q late` for a lower sun, another view and a moved crate. The script compares a wide
+and cropped frame to a settled grid. Its matched result fits one overall brightness factor
+on the wide picture and reuses it for the crop. The grid is a useful reference with its own
+errors, especially near occluders.
+
+### Finite tracing for a small room
+
+When the device can already trace, `v.liveBounce = { kind: 'traced', box, spacing: .5,
+rays: 32, batch: 48, rounds: 8, fallback: 'screen' }` gives a fixed room a limited period
+to build lighting. `box` is a Box3 covering the set. After eight complete rounds with
+stable geometry, the room keeps just its probe atlas. The tracer and temporary pictures are
+released when no other effect needs them. Turning the camera leaves the atlas intact.
+The view restarts the work if the sun changes materially or the environment is replaced.
+Call `v.levelChanged()` after editing the room, changing other lights or changing an
+environment in place. Use the continuously updated mode for moving light or dynamic geometry.
+
+`rounds` applies only with a fixed box and is bounded at 64. Omitting it or setting zero
+keeps continuous updates. The finite mode skips the world light cache by default. Set
+`cache: false` to skip that cache on a continuous grid too. Reflections can still request
+their own cache. Neither setting enables ray tracing on a device. Phones keep tracing off by
+default. On a phone that does trace, the grid is limited to 32 directions and 48 probes per draw.
+Each direction may need an additional visibility test. Initial scene construction still costs
+time and memory. Check on a target device before choosing this path.
+`CHANNEL=chrome node scripts/detail-test.cjs --page fixed --webgpu` checks the finite run,
+release, sun change, an explicit edit and fallback.
 
 ## Frame rate
 

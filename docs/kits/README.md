@@ -11,7 +11,7 @@ is now; `node scripts/examples.mjs <name>` finds every game that uses a part. Th
 - [`gs.palettes`](palettes.md): The fixed colour sets of the pixel styles (PAL, SHELL, C16).
 - [`gs.juice`](juice.md): Particles, shake, pop-ups, flash, hit-stop and tweens by hand; Timeline for sequences.
 - [`gs.effects`](effects.md): Feel: coin, hit, boom, jump and more as particles, shake, sound and haptics in one call.
-- [`gs.controls`](controls.md): On-screen thumbsticks and buttons, taps, holds, swipes, two-finger gestures, keys.
+- [`gs.controls`](controls.md): On-screen thumbsticks and buttons, taps, holds, swipes, two-finger gestures, keys and named actions.
 - [`gs.pad`](pad.md): Game controllers: analog sticks, triggers, buttons, rumble.
 - [`gs.moves`](moves.md): Motion moves with the phone: swing, punch, throw, flip, twist, knock, shake.
 - [`gs.pixel`](pixel.md): Crisp pixel text in pixel fonts, sprites and animations drawn from text, tiles.
@@ -32,7 +32,7 @@ is now; `node scripts/examples.mjs <name>` finds every game that uses a part. Th
 - [`gs.camera2d`](camera2d.md): A 2D camera: follow with a dead zone, look-ahead, zoom, level bounds, parallax layers.
 - [`gs.tiles`](tiles.md): Tile levels from text: walls, one-way floors, slopes, marks, moving through them, auto-tiling.
 - [`gs.movers`](movers.md): Platformer and top-down movement with coyote time, jump buffer, wall jumps and the rest.
-- [`gs.anim`](anim.md): Sprite animation states with frame events and one-shots.
+- [`gs.anim`](anim.md): Sprite animation states with frame events, one-shots and timed markers.
 - [`gs.story`](story.md): Branching dialogue from ink scripts, played by people in 3D with camera shots, and a typewriter for text.
 - [`gs.replay`](replay.md): Ghosts to race, and whole rounds recorded and played back.
 - [`gs.look2d`](look2d.md): 2D lights and shadows (glowing on the graphics chip), screen effects, thousands of sprites.
@@ -96,7 +96,7 @@ is now; `node scripts/examples.mjs <name>` finds every game that uses a part. Th
 - [`gs.dice`](dice.md): Dice rolls in dice notation, odds, 2D and 3D dice.
 - [`gs.words`](words.md): A word dictionary, word comparison, letter bags, scoring.
 - [`gs.trivia`](trivia.md): About 2,700 quiz questions, seeded, with no repeats.
-- [`gs.ui`](ui.md): Flexbox layout and input for menus, with no look of its own.
+- [`gs.ui`](ui.md): Flexbox layout, keyboard input, accessible canvas controls and localised text.
 - [`gs.hear`](hear.md): Sounds the mic hears (a dog, whistling...) and spoken words.
 - [`gs.doodle`](doodle.md): Guesses what a player drew among 200 things, and learns their way of drawing.
 - [`gs.phoneai`](phoneai.md): The phone's own AI for flavour lines only; play never depends on it.

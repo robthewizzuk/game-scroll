@@ -2,6 +2,9 @@
 
 Sound effects, 98 ready-made sounds, music and tunes made in code, the mixer, world sounds (Foley) and voices.
 
+Use `const restore = mixer.push({ volume: { music: .35 } })` for [a temporary mix](../animation-cues.md).
+Call `restore()` when the effect ends or gets cancelled. Later overrides keep their own settings.
+
 `gs.sound`: `sfx(f, d, type, vol, slide)`, `sounds.coin()` etc. (98 ready-made: `step`, `slash`, `gem`, `door`, `fanfare`, `boing`...; the full list is in `docs/maker-kit.md` and the types), `noise()`, `tone()`, `notes('C5 E5 G5')`, `music({ tempo, lead, bass, drums, set: 'chip'|'synth'|'band'|'orchestra'|'style', fx, mix, accent, loopFrom })`, `Radio()` (a car radio: stations of original songs, made-up DJs who talk between them, adverts, `news(text)` from the game, muffled outside the car: `on`, `next`, `listen({ inside, distance })`, `now`), `instrument('kalimba')` (one voice to play; lazy), `compose({ mood, style, seed })` (an original song for music(): sections, chords led from one to the next, a hook, fills; 16 styles from `pop` to `jig`, each with its own band, room and echo), `zzfx(...numbers)`, `zsound()`, `Tone()` (Tone.js; lazy), `mixer` (`volume`, `duck`, `room('cave')`, `muffle`, `voices(n)`: 32 sounds at once, the quietest give way), `Foley({ ears, world, marks, weather })` (the sounds a world makes by itself: World3D knocks by what things are made of (a body's `sound: 'wood'`, else its mesh), `watch(person)` footsteps by what is underfoot, `watch(vehicle)` engines through the gears; `update(dt)` each frame), `say(text, { pitch, rate, lang, voice, size, fx })` (text to speech; `voice: 'woman' | 'man' | { kind, lang, take }` casts a character from the phone's voices, `say(['Bold.', .3, 'Rectangular.'])` times a line with pauses, and `size: 1.15` (a bigger person) and `fx: 'radio' | 'tannoy' | 'phone' | 'megaphone' | 'box' | 'bright' | 'warm' | 'robot' | 'tiny'` shape the voice into a character and play it through the mixer in the apps; `shaped()`).
 
 **Music, what to know.** A `compose()` song is about a minute and a half and goes round from its first verse (`loopFrom`), so a short round hears the intro once, then the tune. The music's room is the mixer's echo tail but its own send (`musicRoom` in `src/kit/sound.js`, one convolver for each place tunes play into, kept for the next tune): the world's echo (`mixer.room`, `mixer.place`) never reaches the music. A tune with `fx` or `mix` adds a pan and up to two sends a part (a dozen plain Web Audio nodes) and a delay for its echo; `set: 'chip'` adds none. Styles in sixteenths (funk, reggae, electro) give music() a doubled tempo: `info.bpm` is the beat. A voice's level is checked against the chip voice for its `role` by `node scripts/sound-test.cjs band --list`; hear a style with `node scripts/music-samples.cjs <dir> name=mood:style`.
@@ -64,7 +67,7 @@ From `src/gamescroll.d.ts` (`SoundPart`), where every option and field is descri
 - `VOICES: Record<VoiceName, Loose>`
 - `KITS: Record<KitName, Loose>`
 - `delay(): number` Seconds between a sound being played and the player hearing it (the phone's output, Bluetooth included where it says).
-- `mixer: { volume(name: string, v: number, fade?: number): Loose; duck(name?: string, to?: number, hold?: number, back?: number): Loose; room(r?: 'none' | 'room' | 'hall…` Channels ('sfx', 'music', 'voice' or your own), ducking, room echo and muffle.
+- `mixer: { /** Override only the named settings. Call the returned function to restore them in any order. */ push(preset: MixPreset, fade?: number): (fadeBack?: number) …` Channels ('sfx', 'music', 'voice' or your own), ducking, room echo and muffle.
 - `say(text: string | SayPart[], o?: SayOptions): SaidLine` Speaks a line with the phone's own voices (text to speech).
 - `syllables(text: string): Array<{ text: string; word: number; at: number; end: number }>` A line's syllables as say({ sing }) counts them, one note each: { text (its letters, to light up as sung), word, at, end (in the line) }.
 - `prepare(text: string | SayPart[], o?: { pitch?: number; rate?: number; volume?: number; lang?: string | string[]; voice?: SayVoice | null; size?: number | null; fx?: S…` Writes a line to sound ahead of time with the built-in voice, so a say() with the same words and options starts at once (a cutscene's next lines while this one plays; a Cutscene does its actors' lines itself).
@@ -176,32 +179,27 @@ More in docs/maker-kit.md: "People who react", "Skinned people, faces and lip sy
 
 ## In real games
 
-251 games use it (`node scripts/examples.mjs gs.sound` lists them). The shortest:
+246 games use it (`node scripts/examples.mjs gs.sound` lists them). The shortest:
 
-`src/games/colour-flood.js` (Colour Flood, Pocket · Puzzle, 47 lines):
+`src/games/colour-flood.js` (Colour Flood, Pocket · Puzzle, 53 lines):
 
 ```js
 import gs from '../gamescroll.js';
 const { sfx } = gs.sound;
 // …
-      if (win || y < 136) return; const col = Math.floor((x - 20) / 32); if (col < 0 || col >= K || col === g[0]) return;
-      const before = region(g).size; g = apply(g, col); moves++; const after = region(g).size; score += after - before; api.score(score); haptic(after
-      if (after === N * N) { win = .001; score += (limit - moves) * 20 + 50; api.score(score); haptic('success'); sfx(880, .3, 'square', .05, 300); fe
+      if (win || y < 136 || y >= 158) return; const col = Math.floor((x - 20) / 32); if (col < 0 || col >= K || x - 20 - col * 32 >= 24 || col === g[0
+      const before = mineSize; g = apply(g, col); moves++; refresh(); const after = mineSize; score += after - before; api.score(score); haptic(after
+      if (after === N * N) { win = .001; score += (limit - moves) * 20 + KN.winBonus; api.score(score); haptic('success'); sfx(880, .3, 'square', .05,
       else if (moves >= limit) { haptic('error'); sfx(150, .5, 'sawtooth', .05, -60); feel.juice.shake(5); api.over(); }
 ```
 
-`src/games/merge-ten.js` (Merge Ten, Casual · Merge, 53 lines):
+`src/games/untangle.js` (Untangle, Casual · Puzzle, 61 lines):
 
 ```js
-import gs from '../gamescroll.js';
+const { Ready } = gs.rounds;
 const { sfx } = gs.sound;
 // …
-      const cx = Math.floor((x - OX) / CS), cy = Math.floor((y - OY) / CS); if (cx < 0 || cy < 0 || cx >= N || cy >= N) return;
-      const i = cy * N + cx, grp = group(i); if (grp.size < 2) { haptic('tick'); sfx(180, .05, 'square', .02); return; }
-// …
-      for (let col = 0; col < N; col++) { const vals = []; for (let r = N - 1; r >= 0; r--) if (g[r * N + col] !== null) vals.push([g[r * N + col], r]
-      if (v > best) { best = v; score += v * 10; feel.juice.shake(4).flash('#ffffff', .15).pop(W / 2, 150, `NEW HIGH ${v}! +${v * 10}`, { color: '#ffd
-// …
-      api.score(score);
-      if (stuck()) { feel.juice.shake(7); haptic('error'); sfx(140, .5, 'sawtooth', .05, -60); api.over(); }
+    move(x, y) { if (drag === null || drag < 0) return; pts[drag].x = Math.max(14, Math.min(W - 14, x)); pts[drag].y = Math.max(TOP - 20, Math.min(H -
+      if (!crossings() && !pts.some((p, i) => i !== drag && Math.hypot(p.x - pts[drag].x, p.y - pts[drag].y) < 24)) { drag = null; solvedT = .001; hap
+    up() { if (drag === null) return; drag = null; sfx(400, .03, 'triangle', .02); },
 ```

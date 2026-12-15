@@ -2,6 +2,20 @@
 
 Big worlds in parts, made a little each frame while wanted and freed behind.
 
+Use `yield r.wait(promise)` to resume only while the part is still wanted. For other
+background work, check `r.signal?.aborted` before applying a late result. The signal aborts
+when the app releases that part or retries its build. The optional check also runs on older hosts.
+
+If a builder throws or a yielded promise rejects, its partial scene, bodies and callbacks
+are released immediately. A named part stays unavailable until selected again after leaving,
+or until `regions.clear()` rebuilds the wanted parts. A mesh cloned into another active
+Regions scene keeps its shared geometry and textures until the last part releases them.
+
+For distant scenery, `new Regions(view, { workers: true })` lets surface textures finish in
+background workers during play. Build a detached group, `yield`, then call `r.add(group)`
+to show it once the textures are ready. The option defaults to false. A device without
+workers builds the same surfaces on the main thread.
+
 `gs.regions` (`Regions(view, { world })`: a world in parts that are made a little each frame while wanted and freed behind (meshes, their geometry and pictures, bodies): `part(name, make)` + `want(name)` for levels built only when picked (in `reset()`: at once, under the loading screen; later: over the next frames, `has(name)` says when), `cells({ size, reach, make })` squares round the player, `land({ height, size, reach, solid })` ground in tiles, finer close by and solid near; `update(dt, at)` each frame, `ready`, `progress`; a make can be a generator function that `yield`s between pieces, and `yield r.wait(promise)` waits for background work; far out, the view draws and `World3D` simulates about a centre that follows the camera by itself, so places 20 km out stay steady and nothing changes for a game).
 
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
@@ -33,6 +47,8 @@ From [Big worlds in parts](../maker-kit.md#big-worlds-in-parts):
 let go of when they are not. Use it for levels a game should build only once the player picks one (a
 campaign's missions, the inside of a house), for a world bigger than a phone can hold at once (squares of
 it made round the player as they walk, and freed behind), and for ground in tiles that are finer close by.
+Check `r.signal.aborted` before publishing the result of background work. Releasing a part or
+abandoning its build cancels that signal.
 
 ```js
 const { Regions } = gs.regions;
@@ -102,9 +118,9 @@ From [Dungeons](../maker-kit.md#dungeons):
 
 ## In real games
 
-1 game uses it (`node scripts/examples.mjs gs.regions` lists them). The shortest:
+2 games use it (`node scripts/examples.mjs gs.regions` lists them). The shortest:
 
-`src/games/long-shadow.js` (Long Shadow, village, 4148 lines):
+`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
 
 ```js
 const { Props } = gs.props;
@@ -117,5 +133,25 @@ function missionParts(v) {
   R.part('m1', r => {
 // …
   // dusk: Sgt. Rook and Hale's squad (their faces are sculpted now, the first time on this phone)
-  R.part('m2', () => { human.need(looksOf(LOOKS.m2)); });
+  R.part('m2', () => { human.need(castFor('m2')); });
+```
+
+`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
+
+```js
+const { Car } = gs.vehicles;
+const { Regions } = gs.regions;
+// …
+    finishStreetProps(propShapes);
+    harbour = new Regions(v, { world, budget: 1.5, workers: true });
+    harbour.part('marina', buildHarbour);
+// …
+        rideX, rideY, boarding: !!carTrip,
+        ground: metro.ground(x, z), model: activeLead.body.visible, ready: worldReady, marina: harbour.has('marina') ? 'ready' : harbourWanted ? 'prep
+// …
+      if (!harbourWanted && (playerQuery.x - YARD_X) ** 2 + (playerQuery.z - YARD_Z) ** 2 < 500 ** 2) {
+        harbour.want('marina');
+// …
+      }
+      if (harbourWanted && !harbour.ready) harbour.update(sdt, playerQuery);
 ```

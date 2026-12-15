@@ -374,6 +374,7 @@ export class Phone {
 // ---------------------------------------------------------------------------------------------
 // WorldSave: the world's state in the 8 KB that follows the player
 const LIMIT = 8192;
+const byteSize = text => /[^\x00-\x7f]/.test(text) ? new TextEncoder().encode(text).byteLength : text.length;
 /** Rounds every number to `places` (the bulk of a world's save is coordinates and timers). */
 export function compact(v, places = 2) {
   const k = 10 ** places;
@@ -442,17 +443,24 @@ export class WorldSave {
   /** The save as it would be written now: { text, data, size, dropped, fits, local }. */
   pack() {
     const parts = this.all, data = this.gather(parts, false);
-    let text = JSON.stringify(data); const dropped = [], room = this.limit - 24;   // (room for the time played)
-    for (let i = parts.length - 1; text.length > room && i >= 0; i--) if (parts[i].optional && parts[i].name in data) { delete data[parts[i].name]; dropped.push(parts[i].name); text = JSON.stringify(data); }
-    return { text, data, size: text.length, dropped, fits: text.length <= room, local: parts.some(p => p.local) ? this.gather(parts, true) : null };
+    let text = JSON.stringify(data), size = byteSize(text);
+    const dropped = [], room = this.limit - 24;   // reserve space for the time played
+    for (let i = parts.length - 1; size > room && i >= 0; i--) if (parts[i].optional && parts[i].name in data) {
+      delete data[parts[i].name]; dropped.push(parts[i].name);
+      text = JSON.stringify(data); size = byteSize(text);
+    }
+    return { text, data, size, dropped, fits: size <= room, local: parts.some(p => p.local) ? this.gather(parts, true) : null };
   }
   get room() { return this.limit - this.size; }
   // the phone-only save: local parts (w) and the slots (s)
   readLocal() { try { const d = this.api?.loadLocal?.(null); return d && typeof d === 'object' ? d : null; } catch (e) { if (e instanceof StillLoading) throw e; return null; } }   // StillLoading: the app makes the game again once the phone save is read
-  writeLocal(w) {
-    const doc = { w: w ?? undefined, s: this.saves.length ? this.saves : undefined }, text = JSON.stringify(doc);
-    if (text === this.lastLocal) return true; this.lastLocal = text;
-    try { return this.api?.saveLocal?.(doc) !== false; } catch { return false; }
+  writeLocal(w, saves = this.saves) {
+    const doc = { w: w ?? undefined, s: saves.length ? saves : undefined }, text = JSON.stringify(doc);
+    if (text === this.lastLocal) return true;
+    try { if (this.api?.saveLocal?.(doc) === false) return false; }
+    catch (e) { if (e instanceof StillLoading) throw e; return false; }
+    this.lastLocal = text; this.saves = saves;
+    return true;
   }
   put(parts, d, w) {
     for (const p of parts) {
@@ -465,12 +473,16 @@ export class WorldSave {
     let d = null; try { d = this.api?.load?.(null); } catch { d = null; }
     const parts = this.all, wantsLocal = parts.some(p => p.local) || this.most > 0, L = wantsLocal ? this.readLocal() : null;
     this.loaded = true; this.saves = Array.isArray(L?.s) ? L.s : [];
-    if (L) this.lastLocal = JSON.stringify(L);
-    if (!d || typeof d !== 'object') { this.last = this.pack().text; return false; }
+    this.lastLocal = L ? JSON.stringify(L) : null;
+    if (!d || typeof d !== 'object') {
+      this.put(parts, null, L?.w);
+      const p = this.pack(); this.last = p.text; this.size = p.size;
+      return false;
+    }
     this.played = +d._t || 0;
     const { _t, ...rest } = d;
     this.put(parts, rest, L?.w);
-    this.last = JSON.stringify(rest); this.size = this.last.length;
+    this.last = JSON.stringify(rest); this.size = byteSize(this.last);
     return true;
   }
   /** Saves now if anything changed (force: even if not). Returns false when it didn't fit. */
@@ -479,10 +491,12 @@ export class WorldSave {
     if (p.dropped.join() !== this.dropped.join() && p.dropped.length) console.warn(`[save] over ${this.limit} bytes: left out ${p.dropped.join(', ')}`);
     this.dropped = p.dropped;
     if (!p.fits) { console.warn(`[save] ${p.size} bytes, the limit is ${this.limit}: not saved (mark big parts optional, or keep them with local: true)`); return false; }
-    if (p.local) this.writeLocal(p.local);
-    if (!force && p.text === this.last) return true;
+    const local = !p.local || this.writeLocal(p.local);
+    if (!force && p.text === this.last) return local;
+    try { if (this.api?.save?.({ ...p.data, _t: Math.round(this.played) }) === false) return false; }
+    catch { return false; }
     this.last = p.text;
-    try { return this.api?.save?.({ ...p.data, _t: Math.round(this.played) }) !== false; } catch { return false; }
+    return local;
   }
   update(dt) {
     this.t += dt; this.played += dt;
@@ -494,17 +508,24 @@ export class WorldSave {
   slot(n, label = '') {
     if (!(n >= 1 && n <= this.most)) throw new Error(`WorldSave: slot ${n} (1 to ${this.most})`);
     const p = this.pack(); if (!p.fits) return false;
-    this.saves[n - 1] = { label, t: Math.round(this.played), at: Date.now(), d: p.data, w: p.local ?? undefined };
-    for (let i = 0; i < this.saves.length; i++) this.saves[i] ??= null;
-    return this.writeLocal(p.local);
+    const saves = this.saves.slice();
+    saves[n - 1] = { label, t: Math.round(this.played), at: Date.now(), d: p.data, w: p.local ?? undefined };
+    for (let i = 0; i < saves.length; i++) saves[i] ??= null;
+    return this.writeLocal(p.local, saves);
   }
   /** Puts the world back as it was in a slot, and makes that the save. Returns false for an empty slot. */
   restore(n) {
     const s = this.saves[n - 1]; if (!s) return false;
-    this.put(this.all, s.d, s.w); this.played = s.t || 0; this.now(true); return true;
+    this.put(this.all, s.d, s.w); this.played = s.t || 0; return this.now(true);
   }
   /** Empties a slot. */
-  clear(n) { if (this.saves[n - 1]) { this.saves[n - 1] = null; this.writeLocal(this.pack().local); } return this; }
+  clear(n) {
+    if (this.saves[n - 1]) {
+      const saves = this.saves.slice(); saves[n - 1] = null;
+      this.writeLocal(this.pack().local, saves);
+    }
+    return this;
+  }
   /** For a save menu: [{ n, label, played, at } or null] for each slot. */
   get slots() { return Array.from({ length: this.most }, (_, i) => { const s = this.saves[i]; return s ? { n: i + 1, label: s.label, played: s.t, at: s.at } : null; }); }
 }

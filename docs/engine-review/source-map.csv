@@ -1,0 +1,482 @@
+Source file,Reviewer grouping,Differs from main,Lines main,Lines work,Direct local static dependencies work,Direct local static importers work,Cycle group,Local dependencies work,External specifiers work
+src/away.js,Saves and services,no,27,27,1,1,,src/util.js,
+src/boards.js,Saves and services,no,66,66,2,1,,src/hearts.js src/util.js,
+src/brainstore.js,Saves and services,no,120,120,3,1,,src/hearts.js src/kit/progress.js src/util.js,
+src/covers.js,Discovery and sharing,no,55,55,0,2,,,
+src/daily.js,Discovery and sharing,no,46,46,1,2,,src/util.js,
+src/debug.js,Measurement and QA,no,88,88,1,1,,src/kit/brains.js,
+src/desktop.js,Shell and feed lifecycle,no,26,26,0,12,,,
+src/detail-scenes.js,Measurement and QA,no,2003,2003,0,1,,,
+src/detail-tour.js,Measurement and QA,no,344,344,8,0,,src/detail-scenes.js src/gamescroll.js src/kit/cleanup.js src/kit/gpu.js src/kit/power.js src/kit/prof.js src/kit/speed.js src/tour.js,
+src/exits.js,Measurement and QA,no,69,69,0,1,,,@capacitor/core
+src/feedbrain.js,Discovery and sharing,no,83,83,0,1,,,
+src/feedsignals.js,Discovery and sharing,no,25,25,6,3,,src/feedbrain.js src/hearts.js src/history.js src/playstats.js src/qa.js src/util.js,
+src/feel.js,Audio and music,no,70,70,4,1,,src/kit/device.js src/kit/prefs.js src/kit/sound.js src/sfx.js,
+src/framelab.js,Measurement and QA,no,927,927,11,0,,src/kit/gpu.js src/kit/heat.js src/kit/memory.js src/kit/nowait.js src/kit/perfhint.js src/kit/power.js src/kit/prof.js src/kit/screenrate.js src/kit/speed.js src/perf.js src/util.js,@capacitor/core @capacitor/device @capacitor/filesystem @capacitor/share
+src/fullscreen.js,Shell and feed lifecycle,no,108,108,0,1,,,@capacitor/core @capacitor/app
+src/game-modules.js,Loading and API,no,60,60,0,1,,,
+src/gamescroll.js,Loading and API,no,362,362,70,2,,src/kit/adventure.js src/kit/aim.js src/kit/ambience.js src/kit/anim.js src/kit/art.js src/kit/battle.js src/kit/board.js src/kit/bones.js src/kit/brains.js src/kit/bullets.js src/kit/camera2d.js src/kit/compose.js src/kit/controls.js src/kit/device.js src/kit/drag.js src/kit/effects.js src/kit/fight.js src/kit/flow.js src/kit/foley.js src/kit/fontlib.js src/kit/gamepad.js src/kit/gen.js src/kit/geo.js src/kit/gfx.js src/kit/hex.js src/kit/history.js src/kit/idle.js src/kit/items.js src/kit/juice.js src/kit/lazy.js src/kit/look2d.js src/kit/materials2d.js src/kit/math.js src/kit/motion.js src/kit/movers.js src/kit/pacing.js src/kit/party.js src/kit/paths.js src/kit/physics.js src/kit/physics2d.js src/kit/pixel.js src/kit/prefs.js src/kit/radio.js src/kit/real.js src/kit/replay.js src/kit/rhythm.js src/kit/rounds.js src/kit/rpg.js src/kit/rts.js src/kit/sand.js src/kit/score.js src/kit/senses.js src/kit/sensors.js src/kit/sing.js src/kit/solve.js src/kit/sound.js src/kit/sports.js src/kit/stats.js src/kit/story.js src/kit/strokes.js src/kit/things.js src/kit/tick.js src/kit/tiles.js src/kit/town.js src/kit/tweak.js src/kit/vehicles.js src/kit/vision.js src/palettes.js src/sfx.js src/util.js,
+src/geo.js,Input and phone,no,103,103,1,2,,src/util.js,@capacitor/geolocation
+src/gs-3d.js,Loading and API,no,32,32,28,0,,src/kit/ar3d.js src/kit/bricks.js src/kit/camera.js src/kit/characters.js src/kit/city-coast.js src/kit/city.js src/kit/destruction.js src/kit/dungeon3d.js src/kit/fluid.js src/kit/fx3d.js src/kit/gas.js src/kit/hd3d.js src/kit/level3d.js src/kit/models.js src/kit/mounts.js src/kit/nav3d.js src/kit/outdoors.js src/kit/physics3d.js src/kit/poses.js src/kit/props.js src/kit/reactions.js src/kit/regions.js src/kit/sky.js src/kit/structure.js src/kit/tabletop.js src/kit/toon3d.js src/kit/town3d.js src/kit/voxels.js,three
+src/gs-action.js,Loading and API,no,15,15,13,0,,src/kit/arena.js src/kit/campaign.js src/kit/climb.js src/kit/combat.js src/kit/companions.js src/kit/cutscene.js src/kit/gadgets.js src/kit/magic.js src/kit/missions.js src/kit/monsters.js src/kit/prompts.js src/kit/stealth.js src/kit/tactics.js,
+src/gs-play.js,Loading and API,no,9,9,7,0,,src/kit/cards.js src/kit/craft.js src/kit/dice.js src/kit/soft.js src/kit/trivia.js src/kit/ui.js src/kit/words.js,
+src/gs-smart.js,Loading and API,no,5,5,3,0,,src/kit/doodle.js src/kit/hear.js src/kit/phoneai.js,
+src/handheld.js,Shell and feed lifecycle,no,149,149,5,1,,src/desktop.js src/kit/gpu.js src/kit/power.js src/kit/speed.js src/perf.js,
+src/hdrcheck.js,Measurement and QA,no,153,153,3,0,,src/kit/gpu.js src/kit/screenrate.js src/perf.js,
+src/hearts.js,Saves and services,no,180,180,2,7,,src/kit/services.js src/util.js,@capacitor/core
+src/history.js,Discovery and sharing,no,60,60,1,5,,src/util.js,
+src/hitches.js,Measurement and QA,no,56,56,2,2,,src/kit/hitchnotes.js src/util.js,
+src/kit/acoustics.js,Audio and music,no,230,230,0,4,,,
+src/kit/adventure.js,Game rules,no,132,132,0,1,,,
+src/kit/ai.js,AI and navigation,no,219,219,4,0,,src/kit/bt.js src/kit/links.js src/kit/prof.js src/kit/swarm.js,yuka
+src/kit/aim.js,Game rules,no,69,69,0,1,,,
+src/kit/ambience.js,Audio and music,no,207,207,2,1,,src/kit/cleanup.js src/sfx.js,
+src/kit/anim.js,Animation and narrative,no,63,63,0,1,,,
+src/kit/ar-floor.js,AR and inference,no,284,284,0,1,,,
+src/kit/ar-room.js,AR and inference,no,243,243,0,1,,,
+src/kit/ar3d.js,AR and inference,no,995,995,9,2,,src/kit/ar-floor.js src/kit/ar-room.js src/kit/device.js src/kit/hd3d.js src/kit/math.js src/kit/native-ar.js src/kit/prefs.js src/kit/slices.js src/util.js,
+src/kit/arena.js,Game rules,no,312,312,0,1,,,
+src/kit/arsenal.js,Game rules,no,243,243,6,3,3,src/kit/bow.js src/kit/combat.js src/kit/gunshots.js src/kit/links.js src/kit/melee3d.js src/kit/sound.js,
+src/kit/art.js,2D and text,no,171,171,1,1,,src/kit/math.js,
+src/kit/atmosphere.js,Environment,no,178,178,0,2,,,three
+src/kit/awake.js,Input and phone,no,41,41,0,1,,,@capacitor-community/keep-awake
+src/kit/bake-grid.js,Light and traces,no,120,120,0,3,,,three
+src/kit/bake-light.js,Light and traces,no,555,555,5,1,,src/kit/bake-grid.js src/kit/bake-store.js src/kit/getready.js src/kit/scene-list.js src/kit/trace-scene.js,three three/examples/jsm/lighting/LightProbeGridWebGL.js
+src/kit/bake-store.js,Light and traces,no,42,42,0,2,,,
+src/kit/bake-trace.js,Light and traces,no,311,311,1,1,,src/kit/bake-grid.js,three three-mesh-bvh/src/core/MeshBVH.js three-mesh-bvh/src/core/Constants.js three/examples/jsm/libs/meshopt_simplifier.module.js
+src/kit/bake-worker.js,Light and traces,no,27,27,3,0,,src/kit/bake-grid.js src/kit/bake-store.js src/kit/bake-trace.js,
+src/kit/battle.js,Game rules,no,425,425,1,1,,src/kit/brains.js,
+src/kit/bloom.js,Rendering,no,168,168,0,2,,,three/tsl
+src/kit/board.js,Board and puzzles,no,220,220,0,1,,,
+src/kit/bones.js,Animation and narrative,no,171,171,0,1,,,
+src/kit/bow.js,Game rules,no,161,161,2,2,3,src/kit/arsenal.js src/kit/links.js,
+src/kit/brains.js,AI and navigation,no,1787,1787,4,13,,src/kit/cleanup.js src/kit/math.js src/kit/prof.js src/kit/speed.js,
+src/kit/bricks.js,2D and text,no,61,61,1,1,,src/kit/toon3d.js,
+src/kit/bt.js,AI and navigation,no,130,130,1,1,,src/kit/brains.js,mistreevous
+src/kit/bullets.js,Game rules,no,125,125,1,1,,src/kit/prof.js,
+src/kit/camera.js,Animation and narrative,no,218,218,3,1,,src/kit/gunrig.js src/kit/links.js src/kit/prefs.js,three
+src/kit/camera2d.js,Animation and narrative,no,82,82,0,1,,,
+src/kit/campaign.js,Game rules,no,120,120,0,1,,,
+src/kit/cards.js,Board and puzzles,no,113,113,0,1,,,pokersolver
+src/kit/carry.js,Animation and narrative,no,156,156,1,1,4,src/kit/characters.js,three
+src/kit/caustics.js,Environment,no,174,174,0,1,,,three
+src/kit/characters.js,Animation and narrative,no,147,147,5,6,4,src/kit/carry.js src/kit/line-read.js src/kit/prof.js src/kit/skin.js src/kit/solid-body.js,three
+src/kit/chess-ai.js,Board and puzzles,no,105,105,0,2,,,
+src/kit/chess-worker.js,Board and puzzles,no,9,9,1,0,,src/kit/chess-ai.js,chess.js
+src/kit/chess.js,Board and puzzles,no,82,82,2,1,,src/kit/chess-ai.js src/kit/lazy.js,chess.js
+src/kit/city-cars.js,Cities,yes,402,467,6,6,,src/kit/gpu.js src/kit/models/vehicle-looks.js src/kit/models/vehicle-parts.js src/kit/models/vehicles.js src/kit/props.js src/kit/slices.js,three three/examples/jsm/utils/BufferGeometryUtils.js three/examples/jsm/libs/meshopt_simplifier.module.js
+src/kit/city-clutter.js,Cities,no,109,109,1,1,,src/kit/math.js,three three/examples/jsm/utils/BufferGeometryUtils.js
+src/kit/city-coast.js,Cities,no,294,294,1,4,,src/kit/links.js,three three/examples/jsm/utils/BufferGeometryUtils.js
+src/kit/city-doors.js,Cities,no,59,59,0,2,,,three
+src/kit/city-dress.js,Cities,no,376,376,4,1,,src/kit/fontlib.js src/kit/math.js src/kit/slices.js src/kit/speed.js,three three/examples/jsm/utils/BufferGeometryUtils.js
+src/kit/city-drive.js,Cities,no,315,315,0,2,,,
+src/kit/city-facade.js,Cities,no,135,135,1,1,,src/kit/math.js,three three/examples/jsm/utils/BufferGeometryUtils.js
+src/kit/city-far.js,Cities,no,352,352,2,2,,src/kit/hd3d.js src/kit/math.js,three
+src/kit/city-force.js,Cities,yes,434,435,11,1,,src/kit/arsenal.js src/kit/brains.js src/kit/city-cars.js src/kit/combat.js src/kit/craft.js src/kit/links.js src/kit/models/vehicles.js src/kit/models/weapons.js src/kit/speed.js src/kit/swim.js src/kit/tactics.js,three
+src/kit/city-gps.js,Cities,no,267,267,0,1,,,three
+src/kit/city-gpu.js,Cities,no,93,93,0,1,,,three/tsl
+src/kit/city-inside.js,Cities,no,513,513,9,1,2,src/kit/city-doors.js src/kit/city-life.js src/kit/city.js src/kit/links.js src/kit/math.js src/kit/models/materials.js src/kit/reactions.js src/kit/regions.js src/kit/speed.js,three
+src/kit/city-life.js,Cities,no,422,422,4,3,,src/kit/manner.js src/kit/poses.js src/kit/reactions.js src/kit/speed.js,three three/examples/jsm/utils/BufferGeometryUtils.js
+src/kit/city-metro-cars.js,Cities,no,312,312,5,1,2,src/kit/city-cars.js src/kit/city-drive.js src/kit/city.js src/kit/models/vehicles.js src/kit/paths.js,
+src/kit/city-metro.js,Cities,yes,643,643,13,1,2,src/kit/city-cars.js src/kit/city-coast.js src/kit/city-far.js src/kit/city-metro-cars.js src/kit/city-ways.js src/kit/city.js src/kit/ground-paint.js src/kit/links.js src/kit/math.js src/kit/paths.js src/kit/sea.js src/kit/sound.js src/kit/speed.js,three
+src/kit/city-police.js,Cities,yes,488,491,7,1,,src/kit/brains.js src/kit/city-cars.js src/kit/city-force.js src/kit/city-life.js src/kit/models/human.js src/kit/reactions.js src/kit/speed.js,
+src/kit/city-rooms.js,Cities,no,138,138,1,1,,src/kit/looks.js,three
+src/kit/city-skin.js,Cities,no,220,220,3,1,,src/kit/hd3d.js src/kit/math.js src/kit/speed.js,three
+src/kit/city-street.js,Cities,no,303,303,4,1,,src/kit/fontlib.js src/kit/math.js src/kit/slices.js src/kit/speed.js,three three/examples/jsm/utils/BufferGeometryUtils.js
+src/kit/city-stunts.js,Cities,no,148,148,0,1,,,
+src/kit/city-walls.js,Cities,no,229,229,4,1,,src/kit/fontlib.js src/kit/math.js src/kit/slices.js src/kit/speed.js,three
+src/kit/city-wares-bake.js,Cities,no,99,99,0,2,,,three/examples/jsm/libs/meshopt_simplifier.module.js
+src/kit/city-wares.js,Cities,no,285,285,3,1,,src/kit/city-wares-bake.js src/kit/jobs.js src/kit/math.js,three
+src/kit/city-ways.js,Cities,no,599,599,4,1,2,src/kit/city-cars.js src/kit/city-coast.js src/kit/city.js src/kit/math.js,three
+src/kit/city-wet.js,Cities,no,178,178,2,1,2,src/kit/city.js src/kit/hd3d.js,three
+src/kit/city.js,Cities,yes,2705,2748,41,6,2,src/kit/city-cars.js src/kit/city-clutter.js src/kit/city-coast.js src/kit/city-doors.js src/kit/city-dress.js src/kit/city-drive.js src/kit/city-facade.js src/kit/city-far.js src/kit/city-gps.js src/kit/city-inside.js src/kit/city-life.js src/kit/city-metro.js src/kit/city-police.js src/kit/city-rooms.js src/kit/city-skin.js src/kit/city-street.js src/kit/city-stunts.js src/kit/city-walls.js src/kit/city-wares.js src/kit/city-wet.js src/kit/crowd.js src/kit/gpu.js src/kit/ground-paint.js src/kit/jobs.js src/kit/links.js src/kit/math.js src/kit/memory.js src/kit/models/human.js src/kit/models/plants.js src/kit/models/solid-cards.js src/kit/models/trees.js src/kit/models/vehicles.js src/kit/outdoors.js src/kit/paths.js src/kit/prof.js src/kit/props.js src/kit/sea.js src/kit/slices.js src/kit/slim.js src/kit/sound.js src/kit/speed.js,three three/examples/jsm/utils/BufferGeometryUtils.js
+src/kit/cleanup.js,Time and composition,no,50,50,0,28,,,
+src/kit/climb.js,Physics and movement,no,188,188,2,1,,src/kit/freerun.js src/kit/swim.js,
+src/kit/cloth-gpu.js,Physical effects,no,179,179,1,1,,src/kit/cloth.js,three/webgpu three/tsl
+src/kit/cloth.js,Physical effects,no,720,720,5,2,,src/kit/cleanup.js src/kit/gpu.js src/kit/links.js src/kit/prof.js src/kit/solid-body.js,three
+src/kit/code-worker.js,AR and inference,no,18,18,0,0,,,zxing-wasm/reader zxing-wasm/reader/zxing_reader.wasm?url
+src/kit/combat.js,Game rules,no,447,447,3,3,3,src/kit/arsenal.js src/kit/bow.js src/kit/links.js,
+src/kit/companions.js,Game rules,no,392,392,2,1,,src/kit/brains.js src/kit/links.js,
+src/kit/compose.js,Audio and music,no,427,427,1,3,,src/kit/math.js,tonal
+src/kit/controls.js,Input and phone,no,300,300,1,1,,src/desktop.js,
+src/kit/conversation.js,Voice and speech,no,112,112,2,1,,src/kit/own-voice.js src/kit/turns.js,
+src/kit/cover.js,Environment,no,114,114,1,1,,src/kit/acoustics.js,three
+src/kit/cover3d.js,AI and navigation,no,360,360,1,1,,src/kit/links.js,
+src/kit/craft.js,Physics and movement,no,295,295,1,2,,src/kit/links.js,
+src/kit/crowd-gpu.js,Scene detail,no,56,56,0,1,,,three/tsl
+src/kit/crowd.js,Scene detail,yes,515,567,8,2,,src/kit/hd3d.js src/kit/looks.js src/kit/models/human-wardrobe.js src/kit/prof.js src/kit/scene-list.js src/kit/slim-core.js src/kit/slim.js src/kit/sunmask.js,three three/examples/jsm/libs/meshopt_simplifier.module.js
+src/kit/cutscene.js,Animation and narrative,no,238,238,4,1,,src/kit/line-read.js src/kit/prefs.js src/kit/shots.js src/kit/sound.js,
+src/kit/decal-marks.js,Environment,no,220,220,0,1,,,
+src/kit/decals-gpu.js,Environment,no,182,182,0,2,,,three/webgpu three/tsl
+src/kit/depth-gpu.js,Rendering,no,17,17,0,5,,,three/tsl
+src/kit/destruction.js,Physical effects,no,114,114,1,3,,src/kit/links.js,three @dgreenheck/three-pinata
+src/kit/detail-build.js,Scene detail,no,278,278,0,1,,,three/examples/jsm/libs/meshopt_simplifier.module.js three/examples/jsm/libs/meshopt_clusterizer.module.js
+src/kit/detail-size.js,Scene detail,no,91,91,0,1,,,
+src/kit/detail-worker.js,Scene detail,no,58,58,2,0,,src/kit/detail-build.js src/kit/relief-build.js,
+src/kit/detail.js,Scene detail,no,755,755,1,3,,src/kit/slim.js,three
+src/kit/device.js,Input and phone,no,367,367,2,9,,src/kit/cleanup.js src/util.js,@capacitor/core @capacitor/haptics pitchy
+src/kit/dice.js,Board and puzzles,no,106,106,0,2,,,
+src/kit/doodle-model.js,AR and inference,no,3,3,0,0,,,
+src/kit/doodle.js,AR and inference,no,217,217,2,2,,src/kit/brains.js src/kit/lazy.js,
+src/kit/drag.js,Input and phone,no,108,108,0,1,,,
+src/kit/dungeon.js,Generation and levels,no,263,263,1,1,,src/kit/math.js,
+src/kit/dungeon3d.js,Generation and levels,no,286,286,7,1,,src/kit/dungeon.js src/kit/hd3d.js src/kit/links.js src/kit/models/materials.js src/kit/models/props.js src/kit/models/wear.js src/kit/slim.js,three three/examples/jsm/utils/BufferGeometryUtils.js
+src/kit/effects.js,Feedback and particles,no,63,63,4,1,,src/kit/device.js src/kit/juice.js src/kit/prof.js src/kit/sound.js,
+src/kit/field-gpu.js,Rendering,no,316,316,2,2,,src/kit/field.js src/kit/origin.js,three/webgpu three/tsl
+src/kit/field.js,Rendering,no,173,173,0,2,,,
+src/kit/fight.js,Game rules,no,338,338,2,1,,src/kit/brains.js src/kit/melee3d.js,
+src/kit/floaties.js,Feedback and particles,no,75,75,0,1,,,three
+src/kit/flood-gpu.js,Physical effects,no,82,82,0,1,,,three/webgpu three/tsl
+src/kit/flow.js,Physical effects,no,207,207,2,1,,src/kit/paths.js src/kit/prof.js,
+src/kit/fluid-gpu.js,Physical effects,no,317,317,1,1,,src/kit/fluid.js,three/webgpu three/tsl
+src/kit/fluid.js,Physical effects,no,864,864,5,2,,src/kit/cleanup.js src/kit/gpu.js src/kit/links.js src/kit/prof.js src/kit/speed.js,three
+src/kit/foley.js,Audio and music,no,462,462,6,2,,src/kit/acoustics.js src/kit/cleanup.js src/kit/links.js src/kit/prof.js src/kit/sound.js src/sfx.js,
+src/kit/follow.js,Animation and narrative,no,171,171,0,1,,,three
+src/kit/font-files.js,2D and text,no,33,33,0,0,,,@fontsource/bangers/files/bangers-latin-400-normal.woff2?url @fontsource/fredoka/files/fredoka-latin-400-normal.woff2?url @fontsource/fredoka/files/fredoka-latin-700-normal.woff2?url @fontsource/titan-one/files/titan-one-latin-400-normal.woff2?url @fontsource/bungee/files/bungee-latin-400-normal.woff2?url @fontsource/orbitron/files/orbitron-latin-500-normal.woff2?url @fontsource/orbitron/files/orbitron-latin-800-normal.woff2?url @fontsource/creepster/files/creepster-latin-400-normal.woff2?url @fontsource/pirata-one/files/pirata-one-latin-400-normal.woff2?url @fontsource/rye/files/rye-latin-400-normal.woff2?url @fontsource/monoton/files/monoton-latin-400-normal.woff2?url @fontsource/black-ops-one/files/black-ops-one-latin-400-normal.woff2?url @fontsource/cinzel/files/cinzel-latin-400-normal.woff2?url @fontsource/cinzel/files/cinzel-latin-700-normal.woff2?url @fontsource/patrick-hand/files/patrick-hand-latin-400-normal.woff2?url @fontsource/courier-prime/files/courier-prime-latin-400-normal.woff2?url @fontsource/courier-prime/files/courier-prime-latin-700-normal.woff2?url @fontsource/silkscreen/files/silkscreen-latin-400-normal.woff2?url @fontsource/silkscreen/files/silkscreen-latin-700-normal.woff2?url @fontsource/vt323/files/vt323-latin-400-normal.woff2?url @fontsource/tiny5/files/tiny5-latin-400-normal.woff2?url @fontsource/jersey-10/files/jersey-10-latin-400-normal.woff2?url
+src/kit/fontlib.js,2D and text,no,120,120,1,7,,src/kit/lazy.js,
+src/kit/freerun.js,Physics and movement,no,208,208,0,1,,,
+src/kit/fx3d-libs.js,Feedback and particles,no,5,5,0,0,,,three/examples/jsm/postprocessing/OutlinePass.js three/examples/jsm/postprocessing/GlitchPass.js three/examples/jsm/postprocessing/AfterimagePass.js three/examples/jsm/postprocessing/ShaderPass.js
+src/kit/fx3d.js,Feedback and particles,no,90,90,5,1,,src/kit/floaties.js src/kit/impacts.js src/kit/lazy.js src/kit/particles3d.js src/kit/text3d.js,three
+src/kit/gadgets.js,Game rules,no,167,167,1,1,,src/kit/links.js,
+src/kit/gamepad.js,Input and phone,no,108,108,2,4,,src/desktop.js src/kit/device.js,
+src/kit/gas-gpu.js,Physical effects,no,379,379,4,2,,src/kit/depth-gpu.js src/kit/gas.js src/kit/half.js src/kit/origin.js,three/webgpu three/tsl
+src/kit/gas.js,Physical effects,no,784,784,5,2,,src/kit/cleanup.js src/kit/gpu.js src/kit/links.js src/kit/prof.js src/kit/speed.js,three
+src/kit/gemm.js,Voice and speech,no,211,211,0,1,,,
+src/kit/gen.js,Generation and levels,no,195,195,2,1,,src/kit/lazy.js src/kit/math.js,rot-js wavefunctioncollapse
+src/kit/geo-wire.js,Loading and API,no,78,78,0,9,,,three
+src/kit/geo.js,Input and phone,no,40,40,0,1,,,
+src/kit/getready.js,Loading and API,no,65,65,0,4,,,
+src/kit/gfx.js,2D and text,no,79,79,0,2,,,
+src/kit/glow2d.js,2D and text,no,265,265,1,1,,src/kit/speed.js,
+src/kit/gpu.js,Rendering,no,574,574,8,22,,src/kit/hitchnotes.js src/kit/nowait.js src/kit/pack.js src/kit/pipes.js src/kit/screenrate.js src/kit/steering.js src/kit/submit.js src/kit/texts.js,three/webgpu
+src/kit/groove-worklet.js,Audio and music,no,19,19,0,0,,,
+src/kit/groove.js,Audio and music,no,164,164,1,1,,src/kit/cleanup.js,
+src/kit/ground-paint-gpu.js,Environment,no,217,217,1,1,,src/kit/origin.js,three/webgpu three/tsl three
+src/kit/ground-paint.js,Environment,no,371,371,4,3,,src/kit/gpu.js src/kit/hd3d.js src/kit/looks.js src/kit/origin.js,three
+src/kit/ground-relief-gpu.js,Environment,no,121,121,2,1,,src/kit/looks.js src/kit/origin.js,three/tsl three
+src/kit/ground-relief.js,Environment,no,252,252,2,1,,src/kit/looks.js src/kit/origin.js,three
+src/kit/ground.js,Environment,no,77,77,4,1,,src/kit/ground-paint.js src/kit/hd3d.js src/kit/looks.js src/kit/origin.js,three
+src/kit/gssr-net.js,Rendering,no,83,83,0,3,,,
+src/kit/gunrig.js,Game rules,no,197,197,2,2,,src/kit/links.js src/kit/prefs.js,three
+src/kit/gunshots.js,Audio and music,no,105,105,5,1,,src/kit/jobs.js src/kit/links.js src/kit/sound-render.js src/kit/sound.js src/sfx.js,
+src/kit/half.js,Rendering,no,102,102,0,3,,,three/webgpu three/tsl
+src/kit/hd-mirror.js,Rendering,no,237,237,1,1,5,src/kit/hd3d.js,three three/webgpu three/tsl three/examples/jsm/objects/Reflector.js
+src/kit/hd3d-gpu-bounce.js,Rendering,no,221,221,2,1,1,src/kit/hd3d-gpu-trace.js src/kit/origin.js,three/webgpu three/tsl
+src/kit/hd3d-gpu-cache.js,Rendering,no,365,365,2,1,1,src/kit/hd3d-gpu-trace.js src/kit/origin.js,three/webgpu three/tsl
+src/kit/hd3d-gpu-cascades.js,Rendering,no,250,250,1,1,,src/kit/depth-gpu.js,three/webgpu three/tsl
+src/kit/hd3d-gpu-far.js,Rendering,no,266,266,1,1,,src/kit/scene-list.js,three/webgpu three/tsl
+src/kit/hd3d-gpu-fx.js,Rendering,no,225,225,1,1,,src/kit/gas-gpu.js,three/webgpu three/tsl three/examples/jsm/tsl/display/OutlineNode.js three/examples/jsm/tsl/display/AfterImageNode.js three/examples/jsm/tsl/display/SSRNode.js
+src/kit/hd3d-gpu-grating.js,Rendering,no,101,101,1,1,,src/kit/speed.js,three/webgpu three/tsl
+src/kit/hd3d-gpu-lamps.js,Rendering,no,558,558,3,1,,src/kit/depth-gpu.js src/kit/lamps.js src/kit/origin.js,three/webgpu three/tsl three-mesh-bvh/src/webgpu/nodes/WGSLTagFnNode.js
+src/kit/hd3d-gpu-lens.js,Rendering,no,208,208,2,1,,src/kit/depth-gpu.js src/kit/lens.js,three/webgpu three/tsl
+src/kit/hd3d-gpu-mirror.js,Rendering,no,103,103,1,1,,src/kit/mirror.js,three/webgpu three/tsl
+src/kit/hd3d-gpu-motion.js,Rendering,no,124,124,2,1,,src/kit/half.js src/kit/subgroups.js,three/webgpu three/tsl
+src/kit/hd3d-gpu-sky.js,Rendering,no,403,403,2,1,,src/kit/atmosphere.js src/kit/origin.js,three/webgpu three/tsl
+src/kit/hd3d-gpu-spread.js,Rendering,no,167,167,0,1,,,three/webgpu three/tsl
+src/kit/hd3d-gpu-trace.js,Rendering,no,1069,1069,7,2,1,src/kit/hd3d-gpu-bounce.js src/kit/hd3d-gpu-cache.js src/kit/hd3d-gpu-lamps.js src/kit/jobs.js src/kit/origin.js src/kit/trace-build.js src/kit/trace-scene.js,three/webgpu three/tsl three-mesh-bvh/src/webgpu/tsl/structs.js three-mesh-bvh/src/webgpu/nodes/WGSLTagFnNode.js three-mesh-bvh/src/webgpu/tsl/constants.js three-mesh-bvh/src/webgpu/shapecastFns/getShapecastFn.js three-mesh-bvh/src/webgpu/shapecastFns/getRaycastFirstHitFn.js three-mesh-bvh/src/webgpu/shapecastFns/getRaycastAnyHitFn.js
+src/kit/hd3d-gpu.js,Rendering,no,3875,3875,49,0,,src/kit/bloom.js src/kit/city-gpu.js src/kit/cloth-gpu.js src/kit/crowd-gpu.js src/kit/decals-gpu.js src/kit/depth-gpu.js src/kit/field-gpu.js src/kit/flood-gpu.js src/kit/fluid-gpu.js src/kit/gas-gpu.js src/kit/gpu.js src/kit/ground-paint-gpu.js src/kit/ground-relief-gpu.js src/kit/gssr-net.js src/kit/half.js src/kit/hd3d-gpu-cascades.js src/kit/hd3d-gpu-far.js src/kit/hd3d-gpu-fx.js src/kit/hd3d-gpu-grating.js src/kit/hd3d-gpu-lens.js src/kit/hd3d-gpu-mirror.js src/kit/hd3d-gpu-motion.js src/kit/hd3d-gpu-sky.js src/kit/hd3d-gpu-spread.js src/kit/lamps-gpu.js src/kit/lens-drops.js src/kit/lod-fade-gpu.js src/kit/lod-fade.js src/kit/looks.js src/kit/models/bake-atlas.js src/kit/models/graph.js src/kit/models/materials.js src/kit/models/ops.js src/kit/models/recipes.js src/kit/models/vehicle-gpu.js src/kit/occlude.js src/kit/origin.js src/kit/particles-gpu.js src/kit/prof.js src/kit/props-gpu.js src/kit/props-merge.js src/kit/scene-list.js src/kit/sea-gpu.js src/kit/sgsr2.js src/kit/skin-gpu.js src/kit/still.js src/kit/subgroups.js src/kit/submit.js src/kit/sunmask-gpu.js,three/webgpu three/tsl three/examples/jsm/tsl/display/Lut3DNode.js three/examples/jsm/tsl/display/OITPassNode.js three/examples/jsm/tsl/display/SSGINode.js three/examples/jsm/lighting/vxgi/VXGINode.js three/examples/jsm/lighting/LightProbeGrid.js three/examples/jsm/tsl/display/GTAONode.js three/examples/jsm/lighting/ClusteredLighting.js three/examples/jsm/tsl/lighting/ClusteredLightsNode.js three/examples/jsm/tsl/display/DenoiseNode.js three/examples/jsm/math/SimplexNoise.js three/examples/jsm/tsl/display/FXAANode.js three/examples/jsm/environments/RoomEnvironment.js
+src/kit/hd3d.js,Rendering,no,6304,6304,49,29,5,src/desktop.js src/kit/bake-light.js src/kit/bloom.js src/kit/caustics.js src/kit/cleanup.js src/kit/decal-marks.js src/kit/detail-size.js src/kit/detail.js src/kit/field.js src/kit/getready.js src/kit/gpu.js src/kit/gssr-net.js src/kit/hd-mirror.js src/kit/heat.js src/kit/jobs.js src/kit/lamps.js src/kit/lens-drops.js src/kit/lens.js src/kit/links.js src/kit/lod-fade.js src/kit/look-presets.js src/kit/looks.js src/kit/memory.js src/kit/mirror.js src/kit/models/solid-cards.js src/kit/nowait.js src/kit/occlude.js src/kit/occlusion.js src/kit/origin.js src/kit/pack.js src/kit/power.js src/kit/prof.js src/kit/relief.js src/kit/renderer.js src/kit/scene-list.js src/kit/screenrate.js src/kit/sgsr.js src/kit/sgsr2.js src/kit/shadow-tiles.js src/kit/slices.js src/kit/slim.js src/kit/speed.js src/kit/steering.js src/kit/still.js src/kit/submit.js src/kit/sunmask.js src/kit/surface-math.js src/kit/texts.js src/kit/trace-guard.js,three three/examples/jsm/utils/BufferGeometryUtils.js three/examples/jsm/loaders/LUTCubeLoader.js three/examples/jsm/geometries/DecalGeometry.js three/examples/jsm/lights/LightProbeGenerator.js three/examples/jsm/lighting/LightProbeGridWebGL.js three/examples/jsm/postprocessing/SSRPass.js three/examples/jsm/shaders/HorizontalBlurShader.js three/examples/jsm/shaders/VerticalBlurShader.js three/examples/jsm/postprocessing/EffectComposer.js three/examples/jsm/postprocessing/RenderPass.js three/examples/jsm/postprocessing/GTAOPass.js three/examples/jsm/postprocessing/OutputPass.js three/examples/jsm/postprocessing/ShaderPass.js three/examples/jsm/libs/meshopt_simplifier.module.js three/examples/jsm/postprocessing/Pass.js three/examples/jsm/environments/RoomEnvironment.js three/examples/jsm/geometries/RoundedBoxGeometry.js three/examples/jsm/lights/RectAreaLightUniformsLib.js three/examples/jsm/lights/RectAreaLightTexturesLib.js
+src/kit/hear.js,AR and inference,no,366,366,9,1,,src/kit/cleanup.js src/kit/conversation.js src/kit/groove.js src/kit/lazy.js src/kit/npu.js src/kit/own-voice.js src/kit/speech.js src/kit/turns.js src/kit/vision-files.js,@capacitor/core @mediapipe/tasks-audio @mediapipe/tasks-audio/audio_wasm_internal.js?url
+src/kit/heat.js,Device policy,no,177,177,2,3,,src/kit/power.js src/util.js,@capacitor/core
+src/kit/hex.js,Board and puzzles,no,124,124,0,1,,,honeycomb-grid
+src/kit/history.js,Time and composition,no,80,80,0,1,,,
+src/kit/hitchnotes.js,Measurement and QA,no,12,12,0,5,,,
+src/kit/icon-data.js,2D and text,no,535,535,0,1,,,
+src/kit/icons.js,2D and text,no,118,118,1,0,,src/kit/icon-data.js,
+src/kit/idle.js,Game rules,no,58,58,0,1,,,
+src/kit/impacts.js,Audio and music,no,162,162,4,1,,src/kit/foley.js src/kit/links.js src/kit/particles3d.js src/kit/sound.js,three
+src/kit/impostor-store.js,Scene detail,no,81,81,0,1,,,
+src/kit/instruments.js,Audio and music,no,209,209,0,1,,,
+src/kit/items.js,Game rules,no,168,168,1,1,,src/kit/links.js,
+src/kit/job-worker.js,Loading and API,yes,68,70,15,0,,src/kit/city-wares-bake.js src/kit/land-rock.js src/kit/models/creature-shapes.js src/kit/models/gen-blocks.js src/kit/models/gen-crests.js src/kit/models/recipe-paint.js src/kit/models/sculpt-arrays.js src/kit/models/solid-cards.js src/kit/models/vehicle-plan.js src/kit/models/wear.js src/kit/score-render.js src/kit/slim-core.js src/kit/sound-render.js src/kit/sound-store.js src/kit/surface-math.js,three
+src/kit/jobs.js,Loading and API,no,116,116,0,17,,,
+src/kit/juice.js,Feedback and particles,no,301,301,2,2,,src/kit/lazy.js src/kit/prefs.js,animejs
+src/kit/keyboard.js,Access and UI,no,162,162,0,1,,,
+src/kit/lamps-gpu.js,Rendering,yes,299,296,1,1,,src/kit/decals-gpu.js,three/webgpu three/tsl three/examples/jsm/tsl/lighting/ClusteredLightsNode.js
+src/kit/lamps.js,Rendering,no,435,435,0,3,,,three
+src/kit/land-rock.js,Environment,no,488,488,0,2,,,
+src/kit/lazy.js,Loading and API,no,29,29,0,25,,,@dimforge/rapier2d-compat
+src/kit/lead.js,Animation and narrative,no,75,75,0,1,,,
+src/kit/lens-drops.js,Rendering,no,81,81,0,2,,,three three/tsl
+src/kit/lens.js,Rendering,no,115,115,0,2,,,
+src/kit/level3d.js,Generation and levels,no,108,108,0,1,,,three three/examples/jsm/utils/BufferGeometryUtils.js
+src/kit/line-read.js,Voice and speech,no,114,114,0,3,,,
+src/kit/links.js,Time and composition,no,77,77,1,56,,src/kit/cleanup.js,
+src/kit/lod-fade-gpu.js,Scene detail,no,69,69,1,1,,src/kit/lod-fade.js,three/webgpu three/tsl
+src/kit/lod-fade.js,Scene detail,no,190,190,0,7,,,three
+src/kit/look-presets.js,Rendering,no,77,77,0,1,,,
+src/kit/look2d.js,2D and text,no,315,315,4,1,,src/kit/cleanup.js src/kit/glow2d.js src/kit/lazy.js src/kit/prefs.js,pixi.js pixi-filters
+src/kit/looks.js,Rendering,no,719,719,4,18,5,src/kit/hd3d.js src/kit/math.js src/kit/origin.js src/kit/relief.js,three
+src/kit/lrc.js,Audio and music,no,52,52,0,1,,,
+src/kit/magic.js,Game rules,no,535,535,1,1,,src/kit/links.js,
+src/kit/manner.js,Animation and narrative,no,178,178,0,2,,,
+src/kit/marks.js,Environment,no,610,610,2,1,,src/kit/links.js src/kit/prof.js,three
+src/kit/materials2d.js,2D and text,no,301,301,0,1,,,
+src/kit/math.js,Time and composition,no,121,121,0,29,,,simplex-noise
+src/kit/melee3d.js,Game rules,no,693,693,0,2,,,
+src/kit/memory.js,Device policy,no,123,123,1,7,,src/kit/power.js,
+src/kit/mirror.js,Rendering,no,64,64,0,2,,,three
+src/kit/missions.js,Game rules,no,510,510,3,1,,src/kit/lazy.js src/kit/links.js src/kit/sound.js,
+src/kit/models.js,Models,no,35,35,24,1,,src/kit/models/assemble.js src/kit/models/buildings.js src/kit/models/cache.js src/kit/models/castle.js src/kit/models/creature.js src/kit/models/describe.js src/kit/models/fur.js src/kit/models/gen-kits.js src/kit/models/generate.js src/kit/models/human-looks.js src/kit/models/human.js src/kit/models/icon.js src/kit/models/materials.js src/kit/models/props.js src/kit/models/sculpt-store.js src/kit/models/sculpt.js src/kit/models/solid.js src/kit/models/springy.js src/kit/models/surface-maps.js src/kit/models/trees.js src/kit/models/vehicles.js src/kit/models/weapons.js src/kit/models/wear.js src/kit/relief.js,
+src/kit/models/assemble.js,Models,no,602,602,11,2,,src/kit/looks.js src/kit/models/buildings.js src/kit/models/castle.js src/kit/models/creature.js src/kit/models/props.js src/kit/models/recipes.js src/kit/models/sculpt.js src/kit/models/trees.js src/kit/models/vehicles.js src/kit/models/weapons.js src/kit/models/wear.js,three
+src/kit/models/bake-atlas.js,Models,no,117,117,0,2,,,three
+src/kit/models/bake-normals.js,Models,no,286,286,1,1,,src/kit/models/field.js,
+src/kit/models/box-uv.js,Models,no,15,15,0,2,,,three
+src/kit/models/buildings.js,Models,no,291,291,6,4,,src/kit/hd3d.js src/kit/models/materials.js src/kit/models/props.js src/kit/models/wear.js src/kit/slices.js src/kit/slim.js,three three/examples/jsm/utils/BufferGeometryUtils.js
+src/kit/models/cache.js,Models,no,78,78,1,2,,src/kit/memory.js,
+src/kit/models/carried.js,Models,no,85,85,1,1,,src/kit/hd3d.js,three
+src/kit/models/cast-cache.js,Models,no,103,103,0,1,,,
+src/kit/models/cast-read.js,Models,no,26,26,0,1,,,
+src/kit/models/castle.js,Models,no,163,163,5,3,,src/kit/models/materials.js src/kit/models/props.js src/kit/models/wear.js src/kit/slices.js src/kit/slim.js,three three/examples/jsm/utils/BufferGeometryUtils.js
+src/kit/models/creature-dress.js,Models,no,174,174,4,2,,src/kit/models/field.js src/kit/models/fur-shell.js src/kit/models/human-shapes.js src/kit/slim.js,three
+src/kit/models/creature-moves.js,Models,no,171,171,1,1,,src/kit/poses.js,
+src/kit/models/creature-shapes.js,Models,no,619,619,2,4,,src/kit/models/field.js src/kit/models/human-shapes.js,
+src/kit/models/creature-worker.js,Models,no,26,26,4,0,,src/kit/geo-wire.js src/kit/models/creature-dress.js src/kit/models/creature-shapes.js src/kit/slim.js,
+src/kit/models/creature.js,Models,no,251,251,12,3,,src/kit/geo-wire.js src/kit/hd3d.js src/kit/jobs.js src/kit/lazy.js src/kit/lod-fade.js src/kit/models/creature-dress.js src/kit/models/creature-moves.js src/kit/models/creature-shapes.js src/kit/models/fur.js src/kit/poses.js src/kit/slices.js src/kit/slim.js,three
+src/kit/models/describe.js,Models,no,458,458,0,1,,,
+src/kit/models/field.js,Models,no,687,687,2,12,,src/kit/models/sculpt-core-wasm.js src/kit/models/sculpt-core.js,three/examples/jsm/libs/meshopt_simplifier.module.js
+src/kit/models/fur-shell.js,Models,no,110,110,1,2,,src/kit/slim.js,three
+src/kit/models/fur.js,Models,no,165,165,2,4,,src/kit/hd3d.js src/kit/models/fur-shell.js,three
+src/kit/models/gen-blocks.js,Models,no,96,96,1,2,,src/kit/geo-wire.js,three three/examples/jsm/utils/BufferGeometryUtils.js three-mesh-bvh
+src/kit/models/gen-change.js,Models,no,732,732,5,1,,src/kit/looks.js src/kit/models/gen-crests.js src/kit/models/gen-patterns.js src/kit/models/gen-styles.js src/kit/models/materials.js,three three/examples/jsm/utils/BufferGeometryUtils.js three-mesh-bvh three/examples/jsm/math/MeshSurfaceSampler.js
+src/kit/models/gen-crests.js,Models,no,379,379,3,3,,src/kit/geo-wire.js src/kit/jobs.js src/kit/slices.js,d3-contour
+src/kit/models/gen-detail.js,Models,no,77,77,1,2,,src/kit/models/fur.js,three
+src/kit/models/gen-features.js,Models,no,280,280,0,1,,,
+src/kit/models/gen-kits.js,Models,no,350,350,4,2,,src/kit/destruction.js src/kit/links.js src/kit/models/solid.js src/kit/particles3d.js,three
+src/kit/models/gen-learn.js,Models,no,47,47,1,1,,src/util.js,
+src/kit/models/gen-model.js,Models,no,3,3,0,0,,,
+src/kit/models/gen-patterns.js,Models,no,95,95,0,2,,,
+src/kit/models/gen-places.js,Models,no,202,202,0,1,,,three
+src/kit/models/gen-styles.js,Models,no,334,334,4,2,,src/kit/geo-wire.js src/kit/jobs.js src/kit/models/gen-blocks.js src/kit/slices.js,three three/examples/jsm/utils/BufferGeometryUtils.js three/examples/jsm/libs/meshopt_simplifier.module.js
+src/kit/models/gen-things.js,Models,no,2440,2440,1,1,,src/kit/models/gen-detail.js,
+src/kit/models/gen-words.js,Models,no,10,10,0,0,,,
+src/kit/models/generate.js,Models,no,1815,1815,19,1,,src/kit/doodle.js src/kit/jobs.js src/kit/lazy.js src/kit/models/assemble.js src/kit/models/creature-shapes.js src/kit/models/creature.js src/kit/models/gen-change.js src/kit/models/gen-crests.js src/kit/models/gen-detail.js src/kit/models/gen-features.js src/kit/models/gen-learn.js src/kit/models/gen-patterns.js src/kit/models/gen-places.js src/kit/models/gen-styles.js src/kit/models/gen-things.js src/kit/models/props.js src/kit/models/sculpt-arrays.js src/kit/models/vehicles.js src/kit/slices.js,three three/examples/jsm/utils/SkeletonUtils.js
+src/kit/models/graph.js,Models,no,505,505,1,4,,src/kit/models/recipes.js,
+src/kit/models/human-act.js,Models,no,181,181,2,1,,src/kit/line-read.js src/kit/models/human-face.js,
+src/kit/models/human-armour.js,Models,no,215,215,2,1,,src/kit/models/field.js src/kit/models/human-body.js,
+src/kit/models/human-body.js,Models,no,192,192,1,4,,src/kit/models/field.js,
+src/kit/models/human-face.js,Models,no,283,283,1,2,,src/kit/skin.js,three
+src/kit/models/human-fit.js,Models,no,112,112,1,3,,src/kit/models/field.js,
+src/kit/models/human-gnm-data.js,Models,no,16,16,0,0,,,
+src/kit/models/human-gnm-marks.js,Models,no,12,12,0,1,,,
+src/kit/models/human-gnm.js,Models,no,356,356,2,3,,src/kit/models/human-gnm-marks.js src/kit/models/sculpt-core.js,
+src/kit/models/human-groom.js,Models,no,274,274,1,2,,src/kit/models/field.js,
+src/kit/models/human-hair.js,Models,no,288,288,2,3,,src/kit/models/human-head.js src/kit/models/human-paint.js,
+src/kit/models/human-head.js,Models,no,909,909,6,4,,src/kit/models/field.js src/kit/models/human-body.js src/kit/models/human-fit.js src/kit/models/human-gnm.js src/kit/models/human-groom.js src/kit/models/sculpt-core.js,
+src/kit/models/human-idle.js,Models,no,235,235,0,1,,,three
+src/kit/models/human-life.js,Models,no,87,87,0,1,,,three
+src/kit/models/human-looks.js,Models,no,385,385,1,2,,src/kit/hd3d.js,three
+src/kit/models/human-paint.js,Models,no,603,603,3,4,,src/kit/models/field.js src/kit/models/human-fit.js src/kit/models/human-head.js,
+src/kit/models/human-shapes.js,Models,no,1130,1130,9,4,,src/kit/models/bake-normals.js src/kit/models/field.js src/kit/models/human-armour.js src/kit/models/human-body.js src/kit/models/human-groom.js src/kit/models/human-hair.js src/kit/models/human-head.js src/kit/models/human-paint.js src/kit/models/human-strands.js,
+src/kit/models/human-strands.js,Models,yes,413,425,3,2,,src/kit/models/field.js src/kit/models/human-hair.js src/kit/models/human-head.js,
+src/kit/models/human-wardrobe.js,Models,no,90,90,0,2,,,three
+src/kit/models/human-worker.js,Models,no,18,18,3,0,,src/kit/models/human-gnm.js src/kit/models/human-paint.js src/kit/models/human-shapes.js,
+src/kit/models/human.js,Models,yes,2026,2092,30,3,,src/kit/characters.js src/kit/hd3d.js src/kit/lazy.js src/kit/lod-fade.js src/kit/manner.js src/kit/models/bake-atlas.js src/kit/models/carried.js src/kit/models/cast-cache.js src/kit/models/cast-read.js src/kit/models/field.js src/kit/models/fur.js src/kit/models/human-act.js src/kit/models/human-body.js src/kit/models/human-face.js src/kit/models/human-fit.js src/kit/models/human-gnm.js src/kit/models/human-hair.js src/kit/models/human-idle.js src/kit/models/human-life.js src/kit/models/human-looks.js src/kit/models/human-paint.js src/kit/models/human-shapes.js src/kit/models/human-strands.js src/kit/models/human-wardrobe.js src/kit/models/materials.js src/kit/poses.js src/kit/scene-list.js src/kit/slices.js src/kit/slim.js src/kit/speed.js,three
+src/kit/models/icon.js,Models,no,81,81,2,1,,src/kit/gpu.js src/kit/hd3d.js,three
+src/kit/models/materials.js,Models,no,110,110,7,18,,src/kit/hd3d.js src/kit/models/cache.js src/kit/models/graph.js src/kit/models/ops.js src/kit/models/recipe-paint.js src/kit/models/recipes.js src/kit/slices.js,
+src/kit/models/ops.js,Models,no,121,121,0,4,,,three
+src/kit/models/plant-textures.js,Models,no,185,185,0,1,,,three
+src/kit/models/plants.js,Models,yes,565,574,6,2,,src/kit/hd3d.js src/kit/looks.js src/kit/models/materials.js src/kit/models/plant-textures.js src/kit/models/solid-cards.js src/kit/slices.js,three three-mesh-bvh
+src/kit/models/props-yard.js,Models,no,182,182,1,1,,src/kit/hd3d.js,three
+src/kit/models/props.js,Models,yes,294,304,6,9,,src/kit/hd3d.js src/kit/models/box-uv.js src/kit/models/materials.js src/kit/models/props-yard.js src/kit/models/wear.js src/kit/slices.js,three three/examples/jsm/utils/BufferGeometryUtils.js three/examples/jsm/geometries/RoundedBoxGeometry.js
+src/kit/models/recipe-paint.js,Models,no,44,44,3,2,,src/kit/models/graph.js src/kit/models/ops.js src/kit/models/recipes.js,
+src/kit/models/recipes.js,Models,no,611,611,0,6,,,
+src/kit/models/sculpt-arrays.js,Models,no,611,611,0,3,,,three three/examples/jsm/geometries/RoundedBoxGeometry.js three/examples/jsm/libs/meshopt_simplifier.module.js
+src/kit/models/sculpt-core-wasm.js,Models,no,412,412,0,2,,,
+src/kit/models/sculpt-core.js,Models,no,141,141,1,3,,src/kit/models/sculpt-core-wasm.js,
+src/kit/models/sculpt-store.js,Models,no,72,72,0,2,,,
+src/kit/models/sculpt.js,Models,no,160,160,8,2,,src/kit/jobs.js src/kit/models/graph.js src/kit/models/materials.js src/kit/models/recipes.js src/kit/models/sculpt-arrays.js src/kit/models/sculpt-store.js src/kit/models/wear.js src/kit/slices.js,three
+src/kit/models/solid-cards.js,Models,yes,459,584,1,5,,src/kit/geo-wire.js,three
+src/kit/models/solid.js,Models,no,132,132,0,2,,,three three/examples/jsm/geometries/ConvexGeometry.js
+src/kit/models/springy.js,Models,no,156,156,2,1,,src/kit/gunrig.js src/kit/models/gen-kits.js,three
+src/kit/models/surface-maps.js,Models,no,150,150,0,1,,,three
+src/kit/models/tree-textures.js,Models,no,55,55,0,1,,,three
+src/kit/models/trees.js,Models,yes,119,127,7,3,,src/kit/links.js src/kit/looks.js src/kit/models/materials.js src/kit/models/plants.js src/kit/models/solid-cards.js src/kit/models/tree-textures.js src/kit/slices.js,three ez-tree/lib
+src/kit/models/vehicle-bike.js,Models,no,103,103,1,1,,src/kit/models/vehicle-parts.js,
+src/kit/models/vehicle-craft.js,Models,no,313,313,1,1,,src/kit/models/vehicle-parts.js,
+src/kit/models/vehicle-damage.js,Models,no,218,218,2,1,,src/kit/hd3d.js src/kit/models/vehicle-looks.js,three
+src/kit/models/vehicle-gpu.js,Models,no,192,192,0,1,,,three three/tsl
+src/kit/models/vehicle-looks.js,Models,no,253,253,1,3,,src/kit/looks.js,three
+src/kit/models/vehicle-parts.js,Models,no,355,355,0,6,,,three three/examples/jsm/utils/BufferGeometryUtils.js three/examples/jsm/geometries/RoundedBoxGeometry.js
+src/kit/models/vehicle-plan.js,Models,no,39,39,6,2,,src/kit/geo-wire.js src/kit/models/box-uv.js src/kit/models/vehicle-bike.js src/kit/models/vehicle-craft.js src/kit/models/vehicle-rail.js src/kit/models/vehicle-shapes.js,
+src/kit/models/vehicle-rail.js,Models,no,283,283,1,1,,src/kit/models/vehicle-parts.js,
+src/kit/models/vehicle-seats.js,Models,no,285,285,1,2,,src/kit/links.js,three
+src/kit/models/vehicle-shapes.js,Models,no,585,585,1,1,,src/kit/models/vehicle-parts.js,
+src/kit/models/vehicle-wreck.js,Models,no,267,267,3,1,,src/kit/links.js src/kit/particles3d.js src/kit/sound.js,three
+src/kit/models/vehicles.js,Models,yes,498,520,15,7,,src/kit/geo-wire.js src/kit/hd3d.js src/kit/jobs.js src/kit/looks.js src/kit/math.js src/kit/models/materials.js src/kit/models/vehicle-damage.js src/kit/models/vehicle-looks.js src/kit/models/vehicle-parts.js src/kit/models/vehicle-plan.js src/kit/models/vehicle-seats.js src/kit/models/vehicle-wreck.js src/kit/models/wear.js src/kit/slices.js src/kit/slim.js,three three/examples/jsm/utils/BufferGeometryUtils.js
+src/kit/models/weapons.js,Models,no,443,443,4,3,,src/kit/characters.js src/kit/models/materials.js src/kit/models/props.js src/kit/solid-body.js,three three/examples/jsm/utils/BufferGeometryUtils.js
+src/kit/models/wear.js,Models,no,155,155,4,10,,src/kit/geo-wire.js src/kit/jobs.js src/kit/models/ops.js src/kit/slices.js,three three-subdivide
+src/kit/monsters.js,Game rules,no,366,366,0,1,,,
+src/kit/motion-match.js,Animation and narrative,no,319,319,2,1,4,src/kit/poses.js src/kit/skin.js,three
+src/kit/motion.js,Input and phone,no,116,116,2,1,,src/kit/cleanup.js src/kit/device.js,
+src/kit/mounts.js,Physics and movement,no,376,376,4,1,,src/kit/hd3d.js src/kit/links.js src/kit/models/materials.js src/kit/models/vehicle-seats.js,three
+src/kit/movers.js,Physics and movement,no,119,119,1,1,,src/kit/links.js,
+src/kit/native-ar.js,AR and inference,no,89,89,0,3,,,@capacitor/core
+src/kit/nav-worker.js,AI and navigation,no,17,17,0,0,,,recast-navigation recast-navigation/generators
+src/kit/nav3d.js,AI and navigation,no,132,132,4,1,,src/kit/jobs.js src/kit/lazy.js src/kit/prof.js src/kit/slices.js,three recast-navigation recast-navigation/generators
+src/kit/nowait.js,Rendering,yes,239,272,0,3,,,
+src/kit/npu-files.js,AR and inference,no,14,14,0,1,,,
+src/kit/npu.js,AR and inference,no,79,79,1,2,,src/kit/npu-files.js,@capacitor/core
+src/kit/occlude.js,Scene detail,no,448,448,4,2,,src/kit/detail.js src/kit/occlusion.js src/kit/origin.js src/kit/scene-list.js,three three/examples/jsm/postprocessing/Pass.js
+src/kit/occlusion.js,Scene detail,no,668,668,0,2,,,three
+src/kit/origin.js,World streaming,no,50,50,0,19,,,three
+src/kit/outdoors.js,World streaming,no,612,612,16,2,,src/kit/cloth.js src/kit/gpu.js src/kit/ground-relief.js src/kit/ground.js src/kit/hd3d.js src/kit/impostor-store.js src/kit/jobs.js src/kit/land-rock.js src/kit/links.js src/kit/looks.js src/kit/marks.js src/kit/math.js src/kit/prof.js src/kit/sea.js src/kit/slices.js src/kit/water.js,three three/examples/jsm/utils/BufferGeometryUtils.js three.terrain.js
+src/kit/own-voice.js,Voice and speech,no,117,117,1,2,,src/sfx.js,
+src/kit/pacing.js,Time and composition,no,109,109,0,1,,,
+src/kit/pack.js,Rendering,no,93,93,1,2,,src/kit/steering.js,@ludicon/spark.js
+src/kit/particles-gpu.js,Feedback and particles,no,128,128,0,1,,,three/webgpu three/tsl
+src/kit/particles3d.js,Feedback and particles,no,196,196,2,4,,src/kit/lamps.js src/kit/prof.js,three
+src/kit/party.js,Game rules,no,95,95,0,1,,,
+src/kit/paths.js,Generation and levels,no,137,137,0,5,,,
+src/kit/perfhint.js,Device policy,no,51,51,1,2,,src/kit/power.js,@capacitor/core
+src/kit/phoneai.js,AR and inference,no,100,100,0,1,,,@capacitor/core
+src/kit/physics.js,Physics and movement,no,643,643,6,2,,src/kit/cleanup.js src/kit/lazy.js src/kit/links.js src/kit/prof.js src/kit/simd.js src/kit/tick.js,@dimforge/rapier2d-simd-compat @dimforge/rapier2d-compat
+src/kit/physics2d.js,Physics and movement,no,64,64,1,1,,src/kit/physics.js,
+src/kit/physics3d.js,Physics and movement,no,861,861,7,3,,src/kit/cleanup.js src/kit/lazy.js src/kit/links.js src/kit/prof.js src/kit/ragdoll.js src/kit/simd.js src/kit/tick.js,three @dimforge/rapier3d-simd-compat @dimforge/rapier3d-compat
+src/kit/pipes.js,Rendering,no,292,292,4,2,,src/kit/getready.js src/kit/hitchnotes.js src/kit/prof.js src/kit/texts.js,
+src/kit/pixel-glyphs.js,2D and text,no,22,22,0,1,,,
+src/kit/pixel.js,2D and text,no,215,215,2,3,,src/kit/fontlib.js src/kit/pixel-glyphs.js,
+src/kit/platform-ids.js,Saves and services,no,28,28,0,1,,,
+src/kit/pocket-tts.js,Voice and speech,no,594,594,1,1,,src/kit/gemm.js,
+src/kit/poses.js,Animation and narrative,no,868,868,7,9,4,src/kit/characters.js src/kit/follow.js src/kit/lead.js src/kit/motion-match.js src/kit/prof.js src/kit/skin.js src/kit/stride.js,three
+src/kit/power.js,Device policy,no,131,131,1,11,,src/desktop.js,@capacitor/core @capacitor/device
+src/kit/prefs.js,Access and UI,no,22,22,1,11,,src/util.js,
+src/kit/prof.js,Measurement and QA,no,78,78,0,41,,,
+src/kit/progress.js,Saves and services,no,129,129,1,8,,src/util.js,
+src/kit/prompts.js,Access and UI,no,84,84,0,1,,,
+src/kit/props-gpu.js,Scene detail,no,372,372,2,2,,src/kit/lod-fade.js src/kit/subgroups.js,three/webgpu three/tsl
+src/kit/props-merge.js,Scene detail,no,407,407,2,1,,src/kit/lod-fade.js src/kit/props-gpu.js,three/webgpu three/tsl
+src/kit/props.js,Scene detail,no,404,404,3,3,,src/kit/crowd.js src/kit/prof.js src/kit/scene-list.js,three three/examples/jsm/libs/meshopt_simplifier.module.js three/examples/jsm/utils/BufferGeometryUtils.js @three.ez/instanced-mesh
+src/kit/radio.js,Audio and music,no,369,369,6,1,,src/kit/cleanup.js src/kit/compose.js src/kit/links.js src/kit/math.js src/kit/sound.js src/sfx.js,
+src/kit/ragdoll.js,Physics and movement,no,168,168,0,1,,,three
+src/kit/reactions.js,Animation and narrative,no,523,523,5,4,,src/kit/acoustics.js src/kit/characters.js src/kit/links.js src/kit/poses.js src/kit/prof.js,three
+src/kit/real.js,Input and phone,no,114,114,1,1,,src/kit/power.js,suncalc @capacitor/core
+src/kit/regions.js,World streaming,no,347,347,6,2,,src/kit/cleanup.js src/kit/lazy.js src/kit/links.js src/kit/memory.js src/kit/prof.js src/kit/slices.js,three
+src/kit/relief-build.js,Scene detail,no,504,504,0,1,,,three/examples/jsm/libs/meshopt_simplifier.module.js
+src/kit/relief.js,Scene detail,no,211,211,3,3,,src/kit/detail.js src/kit/origin.js src/kit/slim.js,three
+src/kit/renderer.js,Rendering,no,49,49,1,2,,src/kit/gpu.js,three
+src/kit/replay.js,Time and composition,no,99,99,1,1,,src/kit/math.js,
+src/kit/rhythm.js,Audio and music,no,144,144,3,1,,src/kit/lrc.js src/sfx.js src/util.js,
+src/kit/rounds.js,Time and composition,no,130,130,1,1,,src/kit/pixel.js,
+src/kit/rpg.js,Game rules,no,496,496,1,1,,src/kit/links.js,
+src/kit/rts.js,Game rules,no,160,160,0,1,,,
+src/kit/sand.js,Physical effects,no,142,142,1,1,,src/kit/prof.js,
+src/kit/say-words.js,Voice and speech,no,210,210,0,2,,,
+src/kit/scene-list.js,Rendering,no,129,129,1,12,,src/kit/still.js,three
+src/kit/score-render.js,Audio and music,no,215,215,1,2,,src/kit/sound-render.js,
+src/kit/score.js,Audio and music,no,148,148,5,1,,src/kit/cleanup.js src/kit/jobs.js src/kit/score-render.js src/kit/sound.js src/sfx.js,
+src/kit/screenrate.js,Device policy,no,136,136,0,7,,,@capacitor/core
+src/kit/sea-gpu.js,Environment,no,94,94,0,1,,,three/webgpu three/tsl
+src/kit/sea.js,Environment,no,368,368,4,3,,src/kit/links.js src/kit/looks.js src/kit/prof.js src/kit/water.js,three
+src/kit/senses.js,AI and navigation,no,96,96,2,1,,src/kit/links.js src/kit/prof.js,
+src/kit/sensors.js,Input and phone,no,107,107,1,1,,src/kit/cleanup.js,@capacitor/core
+src/kit/services.js,Saves and services,no,82,82,3,3,,src/kit/platform-ids.js src/kit/progress.js src/kit/trophies.js,@capacitor/core
+src/kit/sgsr.js,Rendering,no,110,110,0,1,,,
+src/kit/sgsr2.js,Rendering,no,892,892,2,2,,src/kit/gssr-net.js src/kit/scene-list.js,three three/examples/jsm/postprocessing/Pass.js
+src/kit/shadow-tiles.js,Rendering,no,152,152,0,1,,,
+src/kit/shots.js,Animation and narrative,no,21,21,0,2,,,
+src/kit/simd.js,Loading and API,no,15,15,0,2,,,
+src/kit/sing.js,Audio and music,no,252,252,1,2,,src/kit/voice-pitch.js,
+src/kit/sketch.js,2D and text,no,212,212,0,0,,,roughjs perfect-freehand
+src/kit/skin-gpu.js,Scene detail,no,414,414,1,1,,src/kit/slim.js,three/webgpu three/tsl
+src/kit/skin.js,Scene detail,no,350,350,2,4,4,src/kit/poses.js src/kit/sound.js,three three/examples/jsm/utils/BufferGeometryUtils.js
+src/kit/sky-keys.js,Environment,no,67,67,0,1,,,three
+src/kit/sky.js,Environment,no,604,604,9,1,,src/kit/atmosphere.js src/kit/cover.js src/kit/hd3d.js src/kit/links.js src/kit/prefs.js src/kit/prof.js src/kit/sky-keys.js src/kit/speed.js src/kit/water.js,three
+src/kit/slices.js,Loading and API,no,175,175,1,26,,src/kit/lazy.js,
+src/kit/slim-core.js,Scene detail,yes,103,109,0,3,,,
+src/kit/slim.js,Scene detail,no,245,245,1,15,,src/kit/slim-core.js,three
+src/kit/soft.js,Physical effects,no,277,277,2,1,,src/kit/links.js src/kit/prof.js,
+src/kit/solid-body.js,Physics and movement,no,224,224,1,3,,src/kit/links.js,three
+src/kit/solve.js,Board and puzzles,no,378,378,1,1,,src/kit/math.js,
+src/kit/sound-render.js,Audio and music,no,280,280,0,3,,,
+src/kit/sound-store.js,Audio and music,no,47,47,0,1,,,
+src/kit/sound.js,Audio and music,no,1724,1724,14,19,,src/kit/acoustics.js src/kit/cleanup.js src/kit/instruments.js src/kit/lazy.js src/kit/links.js src/kit/prof.js src/kit/say-words.js src/kit/talk.js src/kit/tick.js src/kit/voice-fx.js src/kit/voice-memory.js src/kit/voices.js src/kit/zzfx.js src/sfx.js,@capacitor/core tone
+src/kit/speech-fbank.js,Voice and speech,no,255,255,0,1,,,
+src/kit/speech-worker.js,Voice and speech,no,356,356,1,0,,src/kit/speech-fbank.js,onnxruntime-web/wasm
+src/kit/speech-worklet.js,Voice and speech,no,21,21,0,0,,,
+src/kit/speech.js,Voice and speech,no,225,225,0,1,,,
+src/kit/speed.js,Device policy,no,305,305,6,27,,src/desktop.js src/kit/gpu.js src/kit/power.js src/kit/screenrate.js src/kit/steering.js src/util.js,@capacitor/device
+src/kit/sports.js,Game rules,no,160,160,1,1,,src/kit/brains.js,
+src/kit/stats.js,Game rules,no,261,261,1,1,,src/kit/prof.js,
+src/kit/stealth.js,Game rules,no,112,112,0,1,,,
+src/kit/steering.js,Device policy,no,37,37,0,6,,,
+src/kit/still.js,Rendering,no,288,288,0,3,,,three
+src/kit/story.js,Animation and narrative,no,295,295,4,1,,src/kit/lazy.js src/kit/links.js src/kit/shots.js src/kit/sound.js,inkjs/full
+src/kit/stride.js,Animation and narrative,no,271,271,0,1,,,three
+src/kit/strokes.js,Input and phone,no,176,176,0,1,,,
+src/kit/structure.js,Physical effects,no,559,559,7,1,,src/kit/links.js src/kit/models/buildings.js src/kit/models/materials.js src/kit/models/props.js src/kit/models/wear.js src/kit/physics3d.js src/kit/prof.js,three three/examples/jsm/utils/BufferGeometryUtils.js
+src/kit/subgroups.js,Rendering,no,84,84,0,3,,,three/webgpu three/tsl
+src/kit/submit.js,Rendering,no,139,139,0,3,,,
+src/kit/sunmask-gpu.js,Rendering,no,309,309,3,1,,src/kit/field-gpu.js src/kit/origin.js src/kit/sunmask.js,three/webgpu three/tsl
+src/kit/sunmask.js,Rendering,no,126,126,0,3,,,
+src/kit/surface-math.js,Rendering,no,60,60,0,2,,,
+src/kit/swarm.js,AI and navigation,no,305,305,4,1,,src/kit/cleanup.js src/kit/gpu.js src/kit/prof.js src/kit/speed.js,
+src/kit/swim.js,Physics and movement,no,196,196,2,2,,src/kit/links.js src/kit/sound.js,
+src/kit/tabletop.js,Board and puzzles,no,848,848,14,1,,src/kit/ar3d.js src/kit/chess.js src/kit/destruction.js src/kit/device.js src/kit/dice.js src/kit/hd3d.js src/kit/models/materials.js src/kit/physics3d.js src/kit/prefs.js src/kit/prof.js src/kit/slices.js src/kit/sound.js src/kit/speed.js src/web.js,three three/addons/utils/BufferGeometryUtils.js
+src/kit/tactics.js,Game rules,no,205,205,3,2,,src/kit/brains.js src/kit/cover3d.js src/kit/links.js,
+src/kit/talk-files.js,Voice and speech,no,140,140,0,1,,,
+src/kit/talk-pack.js,Voice and speech,no,98,98,0,1,,,
+src/kit/talk-worker.js,Voice and speech,no,352,352,7,0,,src/kit/pocket-tts.js src/kit/say-words.js src/kit/sing.js src/kit/talk-pack.js src/kit/voice-fx.js src/kit/voice-human.js src/kit/voice-pitch.js,
+src/kit/talk.js,Voice and speech,no,212,212,2,1,,src/desktop.js src/kit/talk-files.js,
+src/kit/text3d.js,Rendering,no,152,152,2,1,,src/kit/fontlib.js src/kit/looks.js,@mapbox/tiny-sdf three
+src/kit/texts.js,Rendering,yes,647,649,1,5,,src/kit/hitchnotes.js,
+src/kit/things.js,Time and composition,no,198,198,0,1,,,
+src/kit/tick.js,Time and composition,no,179,179,1,6,,src/kit/cleanup.js,
+src/kit/tiles.js,Generation and levels,no,209,209,1,1,,src/kit/links.js,
+src/kit/toon3d-gpu.js,Rendering,no,139,139,0,0,,,three/webgpu three/tsl
+src/kit/toon3d.js,Rendering,no,596,596,7,2,,src/kit/gpu.js src/kit/looks.js src/kit/poses.js src/kit/prof.js src/kit/renderer.js src/kit/scene-list.js src/kit/speed.js,three
+src/kit/town.js,Game rules,no,600,600,2,2,,src/kit/links.js src/kit/math.js,
+src/kit/town3d.js,World streaming,no,172,172,7,1,,src/kit/hd3d.js src/kit/links.js src/kit/models/buildings.js src/kit/models/castle.js src/kit/models/materials.js src/kit/models/props.js src/kit/town.js,three
+src/kit/trace-build.js,Light and traces,no,137,137,0,2,,,three three-mesh-bvh/src/core/MeshBVH.js three-mesh-bvh/src/core/Constants.js three-mesh-bvh/src/webgpu/utils/packBVHBufferUtils.js three/examples/jsm/libs/meshopt_simplifier.module.js
+src/kit/trace-guard.js,Light and traces,no,37,37,1,2,,src/util.js,
+src/kit/trace-scene.js,Light and traces,no,251,251,2,2,,src/kit/origin.js src/kit/scene-list.js,
+src/kit/trace-worker.js,Light and traces,no,10,10,1,0,,src/kit/trace-build.js,
+src/kit/tri-size.js,Scene detail,no,99,99,1,0,,src/kit/scene-list.js,three
+src/kit/trivia-bank.js,Board and puzzles,no,2750,2750,0,0,,,
+src/kit/trivia.js,Board and puzzles,no,97,97,1,1,,src/kit/lazy.js,
+src/kit/trophies.js,Saves and services,no,50,50,1,3,,src/kit/progress.js,
+src/kit/turns.js,Voice and speech,no,119,119,0,2,,,
+src/kit/tweak.js,Measurement and QA,no,179,179,1,2,,src/kit/cleanup.js,lil-gui
+src/kit/ui.js,Access and UI,no,216,216,2,1,,src/kit/keyboard.js src/kit/lazy.js,yoga-layout/load
+src/kit/vehicles.js,Physics and movement,no,467,467,3,1,,src/kit/brains.js src/kit/links.js src/kit/prof.js,
+src/kit/vision-files.js,AR and inference,no,24,24,0,2,,,
+src/kit/vision-know.js,AR and inference,no,134,134,0,1,,,
+src/kit/vision-npu.js,AR and inference,no,188,188,0,1,,,
+src/kit/vision.js,AR and inference,no,580,580,7,1,,src/kit/cleanup.js src/kit/jobs.js src/kit/lazy.js src/kit/npu.js src/kit/vision-files.js src/kit/vision-know.js src/kit/vision-npu.js,@mediapipe/tasks-vision @mediapipe/tasks-vision/vision_wasm_internal.js?url zxing-wasm/reader zxing-wasm/reader/zxing_reader.wasm?url
+src/kit/voice-fx.js,Voice and speech,no,453,453,0,2,,,
+src/kit/voice-human.js,Voice and speech,no,44,44,0,1,,,
+src/kit/voice-memory.js,Voice and speech,no,55,55,0,1,,,
+src/kit/voice-pitch.js,Voice and speech,no,540,540,0,2,,,
+src/kit/voices.js,Voice and speech,no,97,97,0,1,,,
+src/kit/voxel-mesh.js,Physical effects,no,92,92,0,2,,,
+src/kit/voxel-worker.js,Physical effects,no,11,11,1,0,,src/kit/voxel-mesh.js,
+src/kit/voxels.js,Physical effects,no,326,326,3,1,,src/kit/math.js src/kit/prof.js src/kit/voxel-mesh.js,three
+src/kit/wallet-ui.js,Saves and services,no,77,77,5,1,,src/kit/progress.js src/kit/services.js src/kit/trophies.js src/sfx.js src/util.js,
+src/kit/water.js,Environment,no,545,545,2,3,,src/kit/links.js src/kit/prof.js,three
+src/kit/words.js,Board and puzzles,no,121,121,1,1,,src/kit/lazy.js,@2toad/profanity wordlist-english/english-words-10.json wordlist-english/english-words-20.json wordlist-english/english-words-35.json wordlist-english/british-words-10.json wordlist-english/british-words-20.json wordlist-english/british-words-35.json wordlist-english/english-words-40.json wordlist-english/english-words-50.json wordlist-english/british-words-40.json wordlist-english/british-words-50.json
+src/kit/zzfx.js,Audio and music,no,131,131,0,1,,,
+src/licences.js,Loading and API,no,92,92,0,1,,,
+src/main.js,Shell and feed lifecycle,yes,1503,1529,60,0,,src/away.js src/boards.js src/brainstore.js src/covers.js src/daily.js src/debug.js src/desktop.js src/feedsignals.js src/feel.js src/fullscreen.js src/geo.js src/handheld.js src/hearts.js src/history.js src/hitches.js src/kit/awake.js src/kit/brains.js src/kit/cleanup.js src/kit/device.js src/kit/fontlib.js src/kit/gamepad.js src/kit/getready.js src/kit/gfx.js src/kit/gpu.js src/kit/hitchnotes.js src/kit/jobs.js src/kit/memory.js src/kit/native-ar.js src/kit/pipes.js src/kit/pixel.js src/kit/progress.js src/kit/screenrate.js src/kit/services.js src/kit/slices.js src/kit/speed.js src/kit/texts.js src/kit/tick.js src/kit/trophies.js src/kit/tweak.js src/kit/wallet-ui.js src/mygames.js src/padnav.js src/palettes.js src/perf.js src/playstats.js src/polyfill.js src/qa.js src/recommend.js src/remote.js src/saves.js src/settings.js src/sfx.js src/share.js src/soundtrack.js src/starts.js src/steer.js src/topbar.js src/update.js src/util.js src/web.js,@fontsource/press-start-2p/latin-400.css @fontsource/rubik/latin-400.css @fontsource/rubik/latin-500.css @fontsource/rubik/latin-700.css @fontsource/rubik/latin-800.css virtual:bundled-games
+src/mygames.js,Shell and feed lifecycle,no,135,135,8,1,,src/covers.js src/daily.js src/feedsignals.js src/history.js src/kit/progress.js src/qa.js src/recommend.js src/util.js,
+src/padnav.js,Input and phone,no,215,215,1,1,,src/kit/gamepad.js,
+src/palettes.js,2D and text,no,22,22,0,2,,,
+src/perf.js,Measurement and QA,no,260,260,11,6,,src/desktop.js src/exits.js src/hearts.js src/kit/gpu.js src/kit/heat.js src/kit/memory.js src/kit/perfhint.js src/kit/power.js src/kit/trace-guard.js src/playstats.js src/util.js,@capacitor/core @capacitor/device
+src/playstats.js,Measurement and QA,no,89,89,3,4,,src/hearts.js src/history.js src/util.js,
+src/playtest.js,Measurement and QA,no,174,174,4,0,,src/kit/cleanup.js src/kit/math.js src/kit/tick.js src/sfx.js,
+src/polyfill.js,Shell and feed lifecycle,no,58,58,0,1,,,
+src/qa.js,Measurement and QA,no,135,135,7,3,,src/hitches.js src/kit/progress.js src/kit/steering.js src/perf.js src/starts.js src/steer.js src/util.js,
+src/recommend.js,Discovery and sharing,no,136,136,0,2,,,
+src/remote.js,Loading and API,no,270,270,2,1,,src/game-modules.js src/gamescroll.js,
+src/saves.js,Saves and services,no,254,254,4,1,,src/kit/cleanup.js src/kit/lazy.js src/kit/progress.js src/util.js,fflate
+src/settings.js,Shell and feed lifecycle,no,143,143,12,1,,src/desktop.js src/feedsignals.js src/geo.js src/hearts.js src/history.js src/kit/gamepad.js src/kit/native-ar.js src/kit/speed.js src/licences.js src/playstats.js src/update.js src/util.js,
+src/sfx.js,Audio and music,no,77,77,1,14,,src/util.js,
+src/share.js,Discovery and sharing,no,61,61,1,1,,src/desktop.js,@capacitor/core @capacitor/share @capacitor/app
+src/soundtrack.js,Audio and music,no,91,91,2,1,,src/kit/compose.js src/kit/sound.js,
+src/starts.js,Measurement and QA,no,38,38,1,3,,src/util.js,
+src/steer-list.js,Device policy,no,11,11,0,1,,,
+src/steer.js,Device policy,no,135,135,4,2,,src/desktop.js src/kit/gpu.js src/kit/steering.js src/steer-list.js,@capacitor/core @capacitor/device
+src/topbar.js,Shell and feed lifecycle,no,121,121,0,1,,,@capacitor/core
+src/tour.js,Measurement and QA,no,481,481,12,1,,src/kit/device.js src/kit/gpu.js src/kit/math.js src/kit/power.js src/kit/prefs.js src/kit/screenrate.js src/kit/speed.js src/kit/texts.js src/perf.js src/sfx.js src/starts.js src/util.js,@capacitor/core
+src/update.js,Saves and services,no,234,234,0,2,,,@capacitor/core
+src/util.js,Simulation and time,no,49,49,0,31,,,
+src/web.js,Shell and feed lifecycle,no,62,62,0,2,,,

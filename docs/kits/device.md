@@ -74,6 +74,10 @@ stunned, inside a box), `mixer.voices(48)` (how many sounds at once: 32). `mixer
 stands in, for effects and voices only: `new Ears({ level })` sets it from the level by itself, or set
 it for a place you know (`{ tail: 3.5, wet: .4 }` is a cathedral). It all goes back to normal when the round ends.
 
+To make a temporary change, use `const restore = mixer.push({ volume: { music: .35 }, muffle: .2 })`.
+Call `restore()` on both completion and interruption. Presets can overlap and finish in any order.
+`mixer.settings()` gives a copy of the current game mix.
+
 **Speech** (`gs.sound.say('Watch out!', { pitch, rate, lang })`): characters talk with the phone's own
 voices (no sound files; iPhone and Android speech, the browser's on the web). It returns a promise
 that ends when the line is said, dips the music while it talks, follows the player's mute and stops
@@ -136,32 +140,32 @@ More in docs/maker-kit.md: "Feel, sound, touch and 2D animation (round 9)", "Ste
 
 ## In real games
 
-256 games use it (`node scripts/examples.mjs gs.device` lists them). The shortest:
+252 games use it (`node scripts/examples.mjs gs.device` lists them). The shortest:
 
-`src/games/colour-flood.js` (Colour Flood, Pocket · Puzzle, 47 lines):
+`src/games/colour-flood.js` (Colour Flood, Pocket · Puzzle, 53 lines):
 
 ```js
 const { sfx } = gs.sound;
 const { haptic } = gs.device;
 // …
-      if (win || y < 136) return; const col = Math.floor((x - 20) / 32); if (col < 0 || col >= K || col === g[0]) return;
-      const before = region(g).size; g = apply(g, col); moves++; const after = region(g).size; score += after - before; api.score(score); haptic(after
-      if (after === N * N) { win = .001; score += (limit - moves) * 20 + 50; api.score(score); haptic('success'); sfx(880, .3, 'square', .05, 300); fe
+      if (win || y < 136 || y >= 158) return; const col = Math.floor((x - 20) / 32); if (col < 0 || col >= K || x - 20 - col * 32 >= 24 || col === g[0
+      const before = mineSize; g = apply(g, col); moves++; refresh(); const after = mineSize; score += after - before; api.score(score); haptic(after
+      if (after === N * N) { win = .001; score += (limit - moves) * 20 + KN.winBonus; api.score(score); haptic('success'); sfx(880, .3, 'square', .05,
       else if (moves >= limit) { haptic('error'); sfx(150, .5, 'sawtooth', .05, -60); feel.juice.shake(5); api.over(); }
 ```
 
-`src/games/merge-ten.js` (Merge Ten, Casual · Merge, 53 lines):
+`src/games/untangle.js` (Untangle, Casual · Puzzle, 61 lines):
 
 ```js
 const { sfx } = gs.sound;
 const { haptic } = gs.device;
 // …
-      const cx = Math.floor((x - OX) / CS), cy = Math.floor((y - OY) / CS); if (cx < 0 || cy < 0 || cx >= N || cy >= N) return;
-      const i = cy * N + cx, grp = group(i); if (grp.size < 2) { haptic('tick'); sfx(180, .05, 'square', .02); return; }
+      feel.update(dt); t += dt; if (ready.playing && !solvedT) time -= dt;   // the clock waits for the first drag
+      if (time <= 0) { haptic('warning'); feel.juice.shake(5); return api.over(); }
 // …
-      for (let col = 0; col < N; col++) { const vals = []; for (let r = N - 1; r >= 0; r--) if (g[r * N + col] !== null) vals.push([g[r * N + col], r]
-      if (v > best) { best = v; score += v * 10; feel.juice.shake(4).flash('#ffffff', .15).pop(W / 2, 150, `NEW HIGH ${v}! +${v * 10}`, { color: '#ffd
+    },
+    down(x, y) { if (solvedT) return; let best = -1, bd = 34; pts.forEach((p, k) => { const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; be
 // …
-      api.score(score);
-      if (stuck()) { feel.juice.shake(7); haptic('error'); sfx(140, .5, 'sawtooth', .05, -60); api.over(); }
+    move(x, y) { if (drag === null || drag < 0) return; pts[drag].x = Math.max(14, Math.min(W - 14, x)); pts[drag].y = Math.max(TOP - 20, Math.min(H -
+      if (!crossings() && !pts.some((p, i) => i !== drag && Math.hypot(p.x - pts[drag].x, p.y - pts[drag].y) < 24)) { drag = null; solvedT = .001; hap
 ```

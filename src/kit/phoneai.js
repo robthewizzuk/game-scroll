@@ -15,10 +15,10 @@
 // fallback; one ask at a time, at most one every 2 seconds per game, and each answer gives up after
 // `timeout` seconds. Answers to the same prompt are kept for the round (so asking every frame is cheap).
 
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { passLifetime, currentLifetime, roundLifetime, register } from './cleanup.js';
+import { phonePlugin } from './phone-plugins.js';
 
-const native = Capacitor.isNativePlatform();
-const plugin = native && Capacitor.isPluginAvailable('PhoneAI') ? registerPlugin('PhoneAI') : null;
+const plugin = phonePlugin('PhoneAI');
 
 const RULES = (persona, words) => [
   `You are ${persona || 'a friendly character'} in a short, family-friendly mobile game.`,
@@ -41,60 +41,84 @@ export function tidy(text, words = 30) {
   return t.slice(0, 240);
 }
 
-let webSession = null;
-async function web(rules) {
-  const LM = typeof window !== 'undefined' && window.LanguageModel;
-  if (!LM) return null;
-  try {
-    if ((await LM.availability()) !== 'available') return null;   // never start a big download from a game
-    webSession?.destroy?.();
-    return webSession = await LM.create({ initialPrompts: [{ role: 'system', content: rules }] });
-  } catch { return null; }
+let status = null, checking = null, until = 0, asking = null;
+const lastAsk = new WeakMap();
+/** Check availability once for callers waiting together. Never initiate a model download. */
+export async function phoneAIStatus() {
+  if (status && performance.now() < until) return status;
+  return checking ||= (async () => {
+    try {
+      if (plugin) status = (await plugin.modelAvailable()).status || 'unavailable';
+      else status = await globalThis.window?.LanguageModel?.availability() === 'available' ? 'available' : 'unavailable';
+    } catch { status = 'unavailable'; }
+    until = performance.now() + 60000;
+    return status;
+  })().finally(() => { checking = null; });
 }
 
-let status = null, asking = null, lastAt = -1e9;
-/** 'available' | 'downloadable' | 'downloading' | 'unavailable' (cached after the first check). */
-export async function phoneAIStatus() {
-  if (status) return status;
-  try {
-    if (plugin) status = (await plugin.modelAvailable()).status || 'unavailable';
-    else status = typeof window !== 'undefined' && window.LanguageModel ? ((await window.LanguageModel.availability()) === 'available' ? 'available' : 'unavailable') : 'unavailable';
-  } catch { status = 'unavailable'; }
-  if (status !== 'available') setTimeout(() => { status = null; }, 60000);   // look again later (it may be downloading)
-  return status;
+function close(request) {
+  try { request.session?.destroy?.(); } catch { /* already stopped */ }
+  request.session = null;
 }
+register('phone-ai', { stop: () => asking?.cancel() });
 
 export class PhoneAI {
   constructor({ persona = '', words = 30, temperature = .8, timeout = 4 } = {}) {
     this.rules = RULES(persona, Math.max(5, Math.min(60, words | 0)));
     this.words = Math.max(5, Math.min(60, words | 0)); this.temperature = temperature; this.timeout = timeout;
     this.kept = new Map(); this.available = null; this.last = null;
+    this.owner = passLifetime();
+    this.owner?.onRelease(() => this.forget());
     this.ready();
   }
   /** Resolves to true when this phone has a built-in model ready to use. */
-  async ready() { return this.available = (await phoneAIStatus()) === 'available'; }
-  /**
-   * Asks the model; resolves to its answer, tidied and checked, or `fallback` (when the phone has no
-   * model, it's busy, too soon after the last ask, slow, or the answer didn't pass the guard rails).
-   */
+  async ready() {
+    const ready = (await phoneAIStatus()) === 'available';
+    if (this.owner && !this.owner.alive) return false;
+    return this.available = ready;
+  }
+  /** Resolves to a checked answer or the written fallback, including on cancellation. */
   async ask(prompt, { fallback = '', words = this.words, fresh = false } = {}) {
     prompt = String(prompt || '').slice(0, 600);
+    if (this.owner && !this.owner.alive) return fallback;
     if (!fresh && this.kept.has(prompt)) return this.kept.get(prompt);
-    const now = performance.now();
-    if (!prompt || asking || now - lastAt < 2000 || !(await this.ready())) return fallback;
-    lastAt = now;
-    const want = (async () => {
+    const player = this.owner?.card || this;
+    if (!prompt || asking || performance.now() - (lastAsk.get(player) ?? -Infinity) < 2000) return fallback;
+
+    // Claim the provider before awaiting availability. Only this request may release its slot.
+    const scope = currentLifetime() || roundLifetime(this.owner?.card) || this.owner;
+    const controller = new AbortController(), { signal } = controller;
+    const request = asking = { owner: this, session: null };
+    const stopped = new Promise(resolve => {
+      request.cancel = () => { request.owner = null; controller.abort(); close(request); resolve(null); };
+    });
+    const off = scope?.onRelease(request.cancel);
+    const timer = setTimeout(request.cancel, this.timeout * 1000);
+    const work = (async () => {
+      if (!(await this.ready()) || signal.aborted) return null;
+      lastAsk.set(player, performance.now());
       if (plugin) return (await plugin.modelAsk({ prompt, instructions: this.rules, maxTokens: Math.round(words * 2.2), temperature: this.temperature })).text;
-      const s = await web(this.rules); return s ? s.prompt(prompt) : null;
-    })();
-    asking = want;
-    let text = null;
-    try { text = await Promise.race([want, new Promise(r => setTimeout(() => r(null), this.timeout * 1000))]); } catch { text = null; }
-    finally { asking = null; }
-    const t = tidy(text, words);
+      const model = globalThis.window?.LanguageModel;
+      if (!model || (await model.availability()) !== 'available' || signal.aborted) return null;
+      request.session = await model.create({ initialPrompts: [{ role: 'system', content: this.rules }], signal });
+      if (signal.aborted) return null;
+      return request.session.prompt(prompt, { signal });
+    })().catch(() => { until = 0; return null; }).finally(() => {
+      close(request);
+      // A native backend may keep working past our timeout. Keep it exclusive until it settles.
+      if (asking === request) asking = null;
+    });
+    const answer = await Promise.race([work, stopped]);
+    clearTimeout(timer); off?.();
+    if (signal.aborted || (scope && !scope.alive)) return fallback;
+    const t = tidy(answer, words);
     if (t) { this.kept.set(prompt, t); this.last = t; }
     return t || fallback;
   }
-  /** Forgets the answers it kept (call in reset() for new lines each round). */
-  forget() { this.kept.clear(); return this; }
+  /** Forgets the answers it kept and drops any late answer for this instance. */
+  forget() {
+    if (asking?.owner === this) asking.cancel();
+    this.kept.clear(); this.last = null;
+    return this;
+  }
 }

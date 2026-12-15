@@ -16,7 +16,7 @@
 //
 // Kit use only (hd3d-gpu.js).
 import { Node, QuadMesh, NodeMaterial, RendererUtils, RenderTarget, HalfFloatType, RGFormat, Vector2, Matrix4 } from 'three/webgpu';
-import { Fn, NodeUpdateType, uniform, uv, vec2, vec4, float, min, max, abs, clamp, mix, select, getViewPosition, passTexture, texture, context, length } from 'three/tsl';
+import { Fn, If, NodeUpdateType, uniform, uv, vec2, vec4, float, min, max, abs, clamp, mix, dot, select, getViewPosition, passTexture, texture, context, length, floor } from 'three/tsl';
 
 const Q = new QuadMesh();
 let RS;   // (three fills it in: undefined, not null, the first time)
@@ -87,17 +87,19 @@ export function ownFrames(node, S) {
  * along a ray through a thin beam mostly all miss it, with now and then one that hits, so a frame's range often sat at
  * nothing and held the beam down to it, darkening it by a tenth; its history is dropped only where the point behind
  * was hidden or off screen, and it blends faster instead),
- * part (the chip-time name of its pass).
+ * screen (optional ScreenBounce for depth and normal rejection and the
+ * reference gather used while the camera is still), part (the chip-time name of its pass).
  */
 export class SpreadNode extends Node {
   static get type() { return 'SpreadNode'; }
-  constructor(src, depth, S, { vel = null, alpha = .12, keep = 32, wide = false, one = false, hold = true, view = false, part = 'effects' } = {}) {
+  constructor(src, depth, S, { vel = null, alpha = .12, keep = 32, wide = false, one = false, screen = null, hold = true, view = false, part = 'effects' } = {}) {
     super('vec4');
     this.updateBeforeType = NodeUpdateType.FRAME;
-    Object.assign(this, { src, depth, vel, S, alpha, keep, wide, one, hold, view });
+    Object.assign(this, { src, depth, vel, S, alpha, keep, wide, one, screen, hold, view });
     // the value (red, or red to blue) and the point's distance from the camera (green, or alpha) for the next frame's check
     const mk = () => new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false, ...(one ? { format: RGFormat } : {}) });
     this.rt = mk(); this.hist = mk(); this.rt.gsPart = part; this.rt.texture.name = 'Spread ' + part; this.hist.texture.name = 'Spread history ' + part;
+    if (screen) this.anchor = texture(screen.scratch.texture);
     this.histN = texture(this.hist.texture); this.A = uniform(1); this.px = uniform(new Vector2(1, 1));
     this.mat = new NodeMaterial(); this.mat.name = 'Spread ' + part;
     this.out = passTexture(this, this.rt.texture);
@@ -121,8 +123,22 @@ export class SpreadNode extends Node {
     this.A.value = a;
     RS = RendererUtils.resetRendererState(r, RS);
     try {
-      r.setRenderTarget(this.rt); Q.material = this.mat; Q.name = this.mat.name; Q.render(r);
-      r.copyTextureToTexture(this.rt.texture, this.hist.texture);
+      // On entry to a hold the pattern no longer turns. Filter its first
+      // measurement once as a reference, with the same shader and weights
+      // as the running estimate. Each held frame reads one reference value
+      // instead of repeating the nine-tap filter on the old image.
+      const frozen = !!this.screen && a === 0;
+      if (!frozen && this.frozen && n) r.copyTextureToTexture(this.rt.texture, this.hist.texture);
+      r.setRenderTarget(this.rt); Q.material = this.mat; Q.name = this.mat.name;
+      if (frozen && !this.frozen) {
+        this.A.value = 1;
+        Q.render(r);
+        r.copyTextureToTexture(this.rt.texture, this.screen.scratch.texture);
+        this.A.value = 0;
+      }
+      this.frozen = frozen;
+      Q.render(r);
+      if (!frozen) r.copyTextureToTexture(this.rt.texture, this.hist.texture);
     } finally { RendererUtils.restoreRendererState(r, RS); }
     this.fresh = false;
   }
@@ -134,34 +150,72 @@ export class SpreadNode extends Node {
     return this.out;
   }
   resolve() {
-    const { S, src, depth: D, histN: H, px, A, vel, one } = this, alpha = this.alpha, taps = this.wide ? BOX : CROSS;
-    const val = q => one ? src.sample(q).r : src.sample(q).rgb, distAt = q => getViewPosition(q, D.sample(q).r, S.invProj).z.negate();
+    const { S, src, depth: D, histN: H, px, A, vel, one, screen } = this, alpha = this.alpha, taps = this.wide ? BOX : CROSS;
+    const normals = screen?.normals, step = screen?.U.pixel;
+    const centre = q => step ? floor(q.div(step)).add(.5).mul(step) : q;
+    const distAt = q => getViewPosition(q, D.sample(q).r, S.invProj).z.negate();
     return Fn(() => {
-      const q = uv(), vp = getViewPosition(q, D.sample(q).r, S.invProj).toConst(), z = vp.z.negate().toConst();
+      const q = uv(), point = centre(q), vp = getViewPosition(point, D.sample(point).r, S.invProj).toConst();
+      const z = vp.z.negate().toConst();
+      const n = normals?.sample(point).rgb;
+      const tol = z.mul(screen ? float(.22).sub(abs(n.z).mul(.17)) : .05).add(.02).toConst();
       // this frame's value: its own and its neighbours' on the same surface (by distance), and the range they span
-      const c = val(q).toConst(), lo = c.toVar(), hi = c.toVar(), sum = c.mul(2).toVar(), ws = float(2).toVar(), tol = z.mul(.05).add(.02).toConst();
+      // For screen bounce keep the light and its coverage separate through
+      // filtering. Only the range check wants the colour of each tap.
+      const tap = at => {
+        const raw = src.sample(at).toConst(), light = one ? raw.r : raw.rgb;
+        if (screen) return { light, weight: raw.a, value: light.div(max(.01, raw.a)).toConst() };
+        return { light, weight: float(1), value: light };
+      };
+      const c = tap(q), lo = c.value.toVar(), hi = c.value.toVar(), first = screen ? 1 : 2;
+      const sum = c.light.mul(first).toVar(), ws = c.weight.mul(first).toVar();
       // (only neighbours on the same surface set the range: across an edge, the far side's values would let a stale one stay)
+      // SSGI only. At ±1.5 cells a linear sample averages two neighbours
+      // on that axis. The 8 reads cover 4 groups of 2 and 4 groups of 4,
+      // the whole surrounding 5 × 5. Check the depth and normal at the
+      // same scene texel before letting a group contribute.
       for (const [i, j] of taps) {
-        const p = q.add(px.mul(vec2(i, j))), v = val(p).toConst(), same = abs(distAt(p).sub(z)).lessThan(tol).toConst(), w = select(same, float(1), float(.05));
-        sum.addAssign(v.mul(w)); ws.addAssign(w);
-        lo.assign(select(same, min(lo, v), lo)); hi.assign(select(same, max(hi, v), hi));
+        const offset = screen ? vec2(i * 1.5, j * 1.5) : vec2(i, j);
+        const p = q.add(px.mul(offset)), v = tap(p);
+        const dz = abs(distAt(centre(p)).sub(z)).lessThan(tol);
+        const same = (normals ? dz.and(dot(n, normals.sample(centre(p)).rgb).greaterThan(.75)) : dz).toConst();
+        const w = select(same, float(screen ? (i && j ? 4 : 2) : 1), float(normals ? 0 : .05));
+        sum.addAssign(v.light.mul(w)); ws.addAssign(v.weight.mul(w));
+        lo.assign(select(same, min(lo, v.value), lo)); hi.assign(select(same, max(hi, v.value), hi));
       }
-      const cur = sum.div(ws);
+      const cur = sum.div(screen ? max(.01, ws) : ws);
 
       // where this point was last frame: by the motion picture where there is one, else by the camera's move
       const pv = S.prevV.mul(S.camWorld.mul(vec4(vp, 1))).toConst(), pc = S.prevP.mul(pv).toConst(), was = pv.z.negate();
       // (both with SGSR 2's jitter taken back out: S.jit; mv is then the point's own move on screen)
       const mv = vel ? vel.sample(q).xy.mul(vec2(.5, -.5)).sub(S.jit).toConst() : null;
-      const pq = (mv ? q.sub(mv) : pc.xy.div(max(abs(pc.w), 1e-6)).mul(vec2(.5, -.5)).add(.5).add(S.jit)).toConst();
+      const proj = pc.xy.div(max(abs(pc.w), 1e-6)).mul(vec2(.5, -.5)).add(.5).add(S.jit);
+      const pq = (mv ? q.sub(mv) : screen ? proj.add(q.sub(point)) : proj).toConst();
       const h = H.sample(pq), hz = one ? h.g : h.a, hv = one ? h.r : h.rgb;
       // history counts if the point was on screen, at the distance it was (not something in front of it then)
       const ok = pq.x.greaterThanEqual(0).and(pq.x.lessThanEqual(1)).and(pq.y.greaterThanEqual(0)).and(pq.y.lessThanEqual(1))
         .and(pc.w.greaterThan(0)).and(hz.greaterThan(0)).and(abs(hz.sub(was)).lessThan(was.mul(.06).add(.05)));
       // (a thing moving across a still view: at least the moving blend there)
       const a = mv ? max(A, select(length(mv).greaterThan(.0005), float(alpha), float(0))) : A;
-      const out = mix(this.hold ? clamp(hv, lo, hi) : hv, cur, select(ok, a, float(1)));
+      // The brightest few taps can all miss a small light. A one-frame
+      // clamp to black leaves a speckle for the next few dozen frames.
+      // Use a soft bound for that case, keeping a fast response to real
+      // changes without dropping accumulated light at grazing angles.
+      const limited = clamp(hv, lo, hi);
+      const bounded = screen ? mix(hv, limited, a).toVar() : this.hold ? limited : hv;
+      if (screen) If(A.equal(0), () => {
+        const ref = this.anchor.sample(q).rgb.toConst();
+        // Transfer the change to the converged result, retaining some of
+        // the measured difference where the original gather was dark.
+        const gain = clamp(hv.add(.01).div(ref.add(.01)), .5, 2);
+        bounded.assign(max(0, hv.add(cur.sub(ref).mul(gain))));
+      });
+      const out = mix(bounded, cur, select(ok, a, float(1)));
       return one ? vec4(out, z, 0, 1) : vec4(out, z);
     })();
   }
-  dispose() { super.dispose(); this.rt.dispose(); this.hist.dispose(); this.mat.dispose(); }
+  dispose() {
+    super.dispose(); this.rt.dispose(); this.hist.dispose(); this.mat.dispose();
+    if (Q.material === this.mat) Q.material = null;
+  }
 }

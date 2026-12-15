@@ -33,15 +33,32 @@ export const FADING = new Map();
 // The things that can fade (each person and animal), and when a view last drew each (frames): a level change
 // fades only for a thing that was on screen last frame, so one coming into sight, out of a pool or a crowd's
 // bake, takes its level at once.
-const ROOTS = new Set(), PARTS = new WeakMap();
+// A removed card's scene is still a perfectly good parent. A strong set
+// would keep it and every mesh in it through just one character's parent
+// chain, even after the 600-frame check below. Keep only a weak index.
+const ROOTS = new Set(), REFS = new WeakMap(), PARTS = new WeakMap();
+function* roots() {
+  for (const ref of ROOTS) {
+    const root = ref.deref();
+    if (root) yield root;
+    else ROOTS.delete(ref);
+  }
+}
+const weak = typeof WeakRef === 'function';
 let drawn = 0;
 /** Marks root as a thing whose level changes can fade (gs.models.human and creature call it); parts(): every object any of its levels shows. */
-export function fadeable(root, parts = null) { ROOTS.add(root); root.userData.gsSeen = -9; if (parts) PARTS.set(root, parts); return root; }
+export function fadeable(root, parts = null) {
+  let ref = REFS.get(root);
+  if (!ref) { ref = weak ? new WeakRef(root) : { deref: () => root }; REFS.set(root, ref); }
+  ROOTS.add(ref); root.userData.gsSeen = -9;
+  if (parts) PARTS.set(root, parts);
+  return root;
+}
 /** Each fadeable thing a view drew this frame (after fadeStep), with every object its levels show: fn(root, parts); false from fn stops. */
-export function fadeAheadList(fn) { for (const r of ROOTS) if (r.userData.gsSeen === drawn && !r.userData.noFade && fn(r, PARTS.get(r)?.() || r.lods || []) === false) return; }
+export function fadeAheadList(fn) { for (const r of roots()) if (r.userData.gsSeen === drawn && !r.userData.noFade && fn(r, PARTS.get(r)?.() || r.lods || []) === false) return; }
 /** Every mesh across all fadeable parts inside scene (for precompile() before any frame is drawn). */
 export function fadeSceneParts(scene, fn) {
-  for (const r of ROOTS) {
+  for (const r of roots()) {
     if (!inScene(r, scene)) continue;
     const parts = PARTS.get(r)?.() || r.lods || [];
     for (let i = 0; i < parts.length; i++) parts[i]?.traverse(m => { if (m.isMesh && m.material) fn(m); });
@@ -82,6 +99,14 @@ function finish(root, f) {
 }
 /** Ends every fade at once (a game's reset, tests). */
 export function fadesDone() { for (const [r, f] of [...FADING]) finish(r, f); }
+/** Leave any other card's transition alone. A board moved to AR can draw again. */
+export function endSceneFades(scene) {
+  for (const [r, f] of [...FADING]) if (inScene(r, scene)) finish(r, f);
+  for (const r of roots()) if (inScene(r, scene)) {
+    r.userData.gsSeen = -9;
+    if (!weak) ROOTS.delete(REFS.get(r));
+  }
+}
 
 /**
  * A view's frame (hd3d.js): marks the fadeable things it shows as seen, moves each fade it shows along, ends the
@@ -93,9 +118,9 @@ export function fadesDone() { for (const [r, f] of [...FADING]) finish(r, f); }
 export function fadeStep(scene, ready, smooth, out = []) {
   out.length = 0;
   drawn++; FADE.n++; FADE.frame = FADE_GL.gsFadeFrame.value = smooth ? FADE.n & 15 : 0;
-  for (const r of ROOTS) {
+  for (const r of roots()) {
     if (shown(r) && inScene(r, scene)) r.userData.gsSeen = drawn;
-    else if (!r.parent && drawn - r.userData.gsSeen > 600) ROOTS.delete(r);   // (thrown away: it joins again if its level is set)
+    else if (!r.parent && drawn - r.userData.gsSeen > 600) ROOTS.delete(REFS.get(r));
   }
   if (!FADING.size) return out;
   const now = performance.now();

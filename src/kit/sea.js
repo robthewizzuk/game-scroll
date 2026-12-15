@@ -301,6 +301,7 @@ export class Sea extends Water {
     m.userData.noSettle = true;
     const mesh = new Mesh(g, m); mesh.name = 'sea:wet sand'; mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.renderOrder = -1; mesh.userData.noSettle = true; mesh.userData.detail = false; mesh.userData.noAO = true;
     S.wet = { n, mesh, v: new Float32Array(cnt), I0: NaN, J0: NaN, tone: .7 };
+    mesh.visible = false;
     this.wetMesh = mesh;
   }
   // (each frame, from heave()): the sheet follows the centre in whole cells, keeping what it knew; points the swash covers
@@ -326,6 +327,7 @@ export class Sea extends Water {
     const dt = this.t - (W.t ?? this.t); W.t = this.t; const by = S.sandDry > 0 ? Math.max(0, dt) / S.sandDry : 1, lim = S.H0 * 1.2 + .3, tone = W.tone;
     // (the sheet's points are the patch's: where it lies on the patch, the swash heave() found there says if it is covered)
     const pn = this.segments, P0 = this.mesh.position, pI = Math.round((P0.x - this.size / 2) / h), pJ = Math.round((P0.z - this.size / 2) / h), A = this.attr.array;
+    let visible = false;
     for (let i = 0; i < n1 * n1; i++) {
       const d = W.D[i]; let v = W.v[i];
       if (d > 0) v = 1;   // (under the water)
@@ -338,8 +340,12 @@ export class Sea extends Water {
       const q = i % n1, j = (i - q) / n1, edge = smooth(0, 8, Math.min(q, W.n - q, j, W.n - j) * h);   // (fading out toward the sheet's edge)
       W.v[i] = v; const a = -d < lim + .4 && d < .5 ? v * tone * edge * (1 - smooth(.1, .5, d)) : 0;   // (in the water itself it is the sea's to draw)
       C[i * 4 + 3] = a;
+      if (a > 0) visible = true;
     }
-    g.attributes.color.needsUpdate = true;
+    // Far from a beach every fragment would be discarded. Keep the
+    // simulation current so the first patch back on shore is correct.
+    W.mesh.visible = visible;
+    if (visible) g.attributes.color.needsUpdate = true;
     if (W.mesh.parent !== this.mesh.parent && this.mesh.parent) this.mesh.parent.add(W.mesh);   // (the sheet lies in the world, beside the water)
   }
 

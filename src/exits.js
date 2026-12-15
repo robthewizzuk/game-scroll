@@ -34,6 +34,24 @@ const WHY = {
 const ALWAYS = new Set([4, 5, 6, 7]);   // faults wherever the app was; the rest only count on screen
 const ON_SCREEN = 200;                  // ActivityManager's importance: 100 in front, 200 visible, 400 kept in the background
 
+// Android returns the main process's history newest first. Repeated entries
+// for the same millisecond describe one exit. An already consumed exit still
+// explains its open marker, even if it wasn't a crash (for example an update).
+export function sessionExits(was, health, seen) {
+  let newest = seen, told = !!was && was.at <= seen;
+  const times = new Set(), crashes = [];
+  if (health?.known && Array.isArray(health.exits)) for (const x of health.exits) {
+    if (!Number.isSafeInteger(x?.at) || x.at <= 0 || times.has(x.at)) continue;
+    if (was && x.at >= was.at - 2000) told = true;
+    if (x.at <= seen) continue;
+    times.add(x.at);
+    newest = Math.max(newest, x.at);
+    const report = judgeExit(x, was, health.web);
+    if (report) crashes.push(report);
+  }
+  return { newest, told, crashes };
+}
+
 /**
  * Is one of the phone's exit records worth a crash report, and how is it worded?
  * x: the record; was: the open marker of that session ({ game, ver, playing, at }) or null when the

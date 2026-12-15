@@ -545,11 +545,22 @@ export class Rig {
   play(name, { fade = this.fade, at = null, from = null, again = false } = {}) {
     const blending = this.blendOn; this.blendOn = false;
     const top = this.layers[this.layers.length - 1];
-    if (name === this.state && !again) { if (at != null) { top.phase = at; top.pin = true; } return this; }
+    if (name === this.state && !again) {
+      if (at != null) { top.phase = at; top.pin = true; this.cues?.seek(Math.max(0, at * this.cues.length)); }
+      return this;
+    }
+    this.cues?.stop();
+    this.cues = this.poses[name]?.cues;
     this.state = name; this.fadeT = fade; this.done = false;
     // (a move begun with no fade is a cut: nothing is carried over it, whatever is asked for before the next update; out of a blend of walks it takes the rig's own fade at least, as it always did)
     if (this.momentum) this.cutT = this.cutT === 0 || !(fade > 0) ? 0 : blending ? Math.max(fade, this.fade) : fade;
     this.layers.push({ name, w: 0, phase: at ?? from ?? (this.poses[name]?.once || again ? 0 : this.phase), pin: at != null });
+    if (this.cues) {
+      const d = this.poses[name], length = d.time || 1;
+      const start = Math.max(0, this.layers[this.layers.length - 1].phase * length);
+      this.cues.reset({ length, loop: !d.once, from: start });
+      if (at != null) this.cues.seek(start);
+    }
     return this;
   }
   /** How a pose moves on: { rate: cycles a metre (walks and runs; 0 for the rest), per: cycles a second (0: it stands still), once }. null: no such pose. */
@@ -565,7 +576,7 @@ export class Rig {
    */
   add(name, fn, rate = 0) {
     const d = this.poses[name] = cyc(typeof fn === 'function' ? fn : () => fn, typeof rate === 'number' ? rate : rate.rate || 0);
-    if (typeof rate === 'object') { d.time = rate.time; d.once = !!rate.once; if (rate.ground) { d.ground = true; d.stance = rate.stance; } }
+    if (typeof rate === 'object') { d.time = rate.time; d.once = !!rate.once; d.cues = rate.cues; if (rate.ground) { d.ground = true; d.stance = rate.stance; } }
     return this;
   }
   /** A 1D blend space: { pose: value }; mixes the two poses either side of v (speed, say), in step. Call each frame. */
@@ -588,6 +599,7 @@ export class Rig {
     return this.startBlend();
   }
   startBlend() {
+    if (this.cues) { this.cues.stop(); this.cues = null; }
     if (!this.blendOn) { this.blendOn = true; this.blendPhase ??= this.phase; this.blendClock ??= this.phase; if (this.momentum) this.cutT = this.cutT === 0 ? 0 : this.fade; }
     this.state = 'blend'; return this;
   }
@@ -659,10 +671,12 @@ export class Rig {
       this.blendPhase = len > 0 ? ((((this.blendPhase ?? 0) + beat * dt) % 1) + 1) % 1 : this.blendClock;
     } else if (!this.blendOn) this.blendPhase = this.blendClock = null;
     // advance phases: cycles by distance, still poses by time
+    let cueStep = 0;
     for (const l of this.layers) {
       const def = this.poses[l.name]; if (!def || l.pin) continue;
       const step = def.rate ? speed * def.rate / this.size * pace * dt : def.time ? dt / def.time : (def.per ?? TIMED[l.name] ?? .2) * dt;
       l.phase = def.once ? Math.min(1, l.phase + step) : (l.phase + step) % 1;
+      if (this.cues && l === this.layers[this.layers.length - 1]) cueStep = step;
     }
     const k = !inst && this.fadeT > 0 ? Math.min(1, dt / this.fadeT) : 1;
     const last = this.layers[this.layers.length - 1]; last.w = Math.min(1, last.w + k);
@@ -744,6 +758,11 @@ export class Rig {
     if (this.face && this.fine !== false) this.face.step(dt, true);   // a live face (gs.models.human's): blinks, eyes, brows and mouth, close up only
     if (this.hands && this.fine !== false) this.hands.step(dt, speed);   // hands that hold (gs.models.human's): fingers round what they hold, relaxed otherwise, close up only
     else if (this.hands?.far) this.hands.far();   // (and from further off, as they are drawn there: a hand made smaller in a pocket, its own size again)
+    // A cue handler may start another pose. Finish sampling this one before calling out.
+    if (this.cues && cueStep) {
+      if (cueStep < 0) this.cues.seek(((last.phase + 1) % 1) * this.cues.length);
+      else this.cues.update(cueStep * this.cues.length);
+    }
     return this;
   }
   // Momentum between moves. A new move begins at once, and what the body was doing is carried over into it: how far each

@@ -21,7 +21,7 @@
 // Everything is in your world's units: places, sizes and speeds (units a second). The kit picks how many
 // cells the phone can run (gas.cells). Questions are answered from the gas: smokeAt(), heatAt(), flowAt(),
 // sees() (how much can be seen through the smoke between two points), smokeIn(box), glow (where its fire
-// is and how big). On WebGPU the answers are a few frames old and four cells coarse.
+// is and how big). On WebGPU point smoke and sight use two-cell blocks, other answers use four. Both trail a few frames.
 // Kit use: view is an HDView (Next Gen, Board); in a Console or AR view it runs the smaller version.
 import { timed } from './prof.js';
 import { AdditiveBlending, BufferAttribute, BufferGeometry, Color, DataTexture, DynamicDrawUsage, LinearFilter, Matrix4, Mesh, MeshBasicMaterial, NormalBlending, PointLight, Quaternion, Vector3 } from 'three';
@@ -398,11 +398,12 @@ class Sim {
 }
 
 // A field of the gas to ask questions of: the grid itself here, a coarser copy from the graphics chip (gas-gpu.js)
-// four numbers a cell at (x, y, z) in the field's cells, blended from the eight cells round it, into out
+// Sample a vector field or the denser smoke-only field. A narrow volume can have a single coarse cell on an axis.
 function sample(A, f, x, y, z, out) {
-  const fx = clamp(x - .5, 0, f.nx - 1.001), fy = clamp(y - .5, 0, f.ny - 1.001), fz = clamp(z - .5, 0, f.nz - 1.001), i = fx | 0, j = fy | 0, k = fz | 0, tx = fx - i, ty = fy - j, tz = fz - k;
-  const b = ((k * f.ny + j) * f.nx + i) * 4, ex = 4, ey = f.nx * 4, ez = f.nx * f.ny * 4;
-  for (let q = 0; q < 4; q++) {
+  const fx = clamp(x - .5, 0, f.nx - 1), fy = clamp(y - .5, 0, f.ny - 1), fz = clamp(z - .5, 0, f.nz - 1), i = fx | 0, j = fy | 0, k = fz | 0, tx = fx - i, ty = fy - j, tz = fz - k;
+  const lanes = f.lanes || 4, b = ((k * f.ny + j) * f.nx + i) * lanes;
+  const ex = i + 1 < f.nx ? lanes : 0, ey = j + 1 < f.ny ? f.nx * lanes : 0, ez = k + 1 < f.nz ? f.nx * f.ny * lanes : 0;
+  for (let q = 0; q < lanes; q++) {
     const a = b + q, lo = (A[a] * (1 - tx) + A[a + ex] * tx) * (1 - ty) + (A[a + ey] * (1 - tx) + A[a + ey + ex] * tx) * ty, hi = (A[a + ez] * (1 - tx) + A[a + ez + ex] * tx) * (1 - ty) + (A[a + ez + ey] * (1 - tx) + A[a + ez + ey + ex] * tx) * ty;
     out[q] = lo + (hi - lo) * tz;
   }
@@ -598,7 +599,12 @@ export class Gas {
   /** A cloud of smoke at x, y, z all at once (dust kicked up, a smoke bomb): size, amount (1), heat (0: it hangs), tint. */
   puff(x, y, z, { size = 1, amount = 1, heat = 0, tint = 0 } = {}) { return this.burst(x, y, z, { size, fire: 0, smoke: amount, force: 0, tint, heat }); }
   /** Takes all the smoke, heat and movement away (fires and smoke makers stay). */
-  clear() { this.sim.clear(); this.queue.length = 0; this.pending = 0; this.acc = 0; this.t = 0; this.fresh = true; this.puffs.clear(); if (this.field) { this.field.S.fill(0); this.field.U.fill(0); } this.glowAt.stamp = -1; if (this.lamp) this.lamp.intensity = 0; return this; }
+  clear() {
+    this.sim.clear(); this.queue.length = 0; this.pending = 0; this.acc = 0; this.t = 0; this.fresh = true; this.puffs.clear();
+    if (this.field) { this.field.S.fill(0); this.field.U.fill(0); this.field.smoke?.S.fill(0); this.field.steps = 0; }
+    this.glowAt.stamp = -1; if (this.lamp) this.lamp.intensity = 0;
+    return this;
+  }
 
   /* ----- solid things and the world ----- */
   // (SOLIDS moving solid things at most: more are left out)
@@ -693,10 +699,14 @@ export class Gas {
   /* ----- questions ----- */
   // the field the answers come from: the grid itself, or the coarser copy last read back from the graphics chip
   get ans() { return this.mode === 'cpu' ? this.sim : this.field || (this.field = emptyField(this.sim)); }
-  at(x, y, z) { const f = this.ans; return sample(f.S, f, (x - f.ox) / f.h, (y - f.oy) / f.h, (z - f.oz) / f.h, T4); }
+  at(x, y, z, f = this.ans) { return sample(f.S, f, (x - f.ox) / f.h, (y - f.oy) / f.h, (z - f.oz) / f.h, T4); }
   inBox(x, y, z) { const b = this.bounds; return x >= b[0] && x <= b[3] && y >= b[1] && y <= b[4] && z >= b[2] && z <= b[5]; }
   /** How thick the smoke is at a place: 0 clear air, about 1 thick smoke. */
-  smokeAt(x, y, z) { return this.inBox(x, y, z) ? this.at(x, y, z)[0] : 0; }
+  smokeAt(x, y, z) {
+    if (!this.inBox(x, y, z)) return 0;
+    const f = this.ans;
+    return this.at(x, y, z, f.smoke || f)[0];
+  }
   /** How hot the gas is at a place: 0 cool, up to .4 warm smoke, over .45 flame, 1 and more the heart of a fire. */
   heatAt(x, y, z) { return this.inBox(x, y, z) ? this.at(x, y, z)[1] : 0; }
   /** Which way and how fast the gas moves at a place (units a second), into out ({ x, y, z }). */
@@ -706,8 +716,8 @@ export class Gas {
   }
   /** How much can be seen through the smoke from one point to another: 1 clear, 0 nothing. */
   sees(ax, ay, az, bx, by, bz) {
-    const f = this.ans, len = Math.hypot(bx - ax, by - ay, bz - az), n = Math.max(1, Math.min(96, Math.ceil(len / (f.h * .7)))); let sum = 0;
-    for (let i = 0; i < n; i++) { const t = (i + .5) / n, x = ax + (bx - ax) * t, y = ay + (by - ay) * t, z = az + (bz - az) * t; if (this.inBox(x, y, z)) sum += sample(f.S, f, (x - f.ox) / f.h, (y - f.oy) / f.h, (z - f.oz) / f.h, T4)[0]; }
+    const a = this.ans, f = a.smoke || a, len = Math.hypot(bx - ax, by - ay, bz - az), n = Math.max(1, Math.min(96, Math.ceil(len / (f.h * .7)))); let sum = 0;
+    for (let i = 0; i < n; i++) { const t = (i + .5) / n, x = ax + (bx - ax) * t, y = ay + (by - ay) * t, z = az + (bz - az) * t; if (this.inBox(x, y, z)) sum += this.at(x, y, z, f)[0]; }
     return Math.exp(-sum * len / n * this.look.thick);
   }
   /** How smoky a box of the world is, [x0, y0, z0, x1, y1, z1] (the whole gas if you don't say): the smoke in it, evened out over it. */
@@ -764,7 +774,7 @@ export class Gas {
     this.packed.length = this.solids.length; for (let i = 0; i < this.solids.length; i++) this.packed[i] = this.solids[i].pack(S);
     if (!big) this.puffs.clear();
   }
-  // the gas copied back from the graphics chip, four cells to one (gas-gpu.js), for the questions
+  // gas-gpu.js supplies block averages and a finer smoke field for point and sight queries.
   read(field) { if (this.mode !== 'gpu') return; field.stamp = (this.field?.stamp || 0) + 1; this.field = field; }
   /** Takes the gas out of the view and frees what it holds. */
   dispose() {

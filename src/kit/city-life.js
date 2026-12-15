@@ -10,6 +10,8 @@
 // in the World3D after city.solid(world)) when they are hit; anyone knocked over near the camera is promoted first.
 // Kit use only: city.js's People calls these.
 
+import { ActorBudget } from './actor-budget.js';
+import { currentLifetime } from './cleanup.js';
 import { POSES } from './poses.js';
 import { Reactions } from './reactions.js';
 import { temperOf } from './manner.js';
@@ -353,7 +355,7 @@ export function promote(L, p) {
   body.scale.setScalar(L.sizes[p.kind] * p.h); body.position.set(p.x, L.yOf(p), p.z); body.rotation.y = p.heading;
   L.city.group.add(body);
   const react = new Reactions(body, { rest: 1.1 + L.R() * .8 });
-  p.full = { body, react, move: null, speed: 0, look: 0, rigTick: 0, rigDt: 0, habits: kitOut(body, p), stance: null }; m.hide = true;
+  p.full = { body, react, move: null, speed: 0, look: 0, rigTick: 0, rigDt: 0, poseDt: 0, habits: kitOut(body, p), stance: null }; m.hide = true;
   L.city.weather?.()?.watch(body);   // (the rain splashes off them: gs.sky Weather)
   L.fulls.add(p);
   return p.full;
@@ -370,6 +372,79 @@ const WALK_BLEND = { idle: 0, walk: 1.4, run: 4 };
 /** How tall a calm full person must stand on the screen (a share of the picture's height) to be posed every frame, and every other frame. */
 export const POSE_EVERY = [1 / 8, 1 / 20];
 const _rigOpts = { speed: 0, toward: null }, _toward = { x: 0, z: 0 };
+function pose(p, rdt, walk = false) {
+  const f = p.full, B = f.body, move = !walk && p.act ? p.act.move : null;
+  if (move) { if (f.move !== move) { B.rig.play(move); f.move = move; } }
+  else { f.move = null; B.rig.blend(WALK_BLEND, f.speed); }
+  // (how they hold themselves: standing about or walking, each their own way; nothing over a pose of its own, a phone call, filming)
+  if (B.idle) {
+    const H = f.habits, want = move && move !== 'idle' ? null : f.speed < .35 ? H.stand : f.speed < 2.2 ? H.walk : null;
+    if (want !== f.stance) { B.idle.gesture(want ? want.name : null, want ? { side: want.side } : undefined); f.stance = want; }
+  }
+  if (!walk && p.free) { _toward.x = p.free.x; _toward.z = p.free.z; _rigOpts.toward = _toward; } else _rigOpts.toward = null;
+  _rigOpts.speed = f.speed;
+  B.rig.update(rdt, _rigOpts);
+}
+
+function fullLimit(L) {
+  const k = phoneClass(), big = k === 'top' && (speed.desktop || speed.handheld);
+  return Math.round((L.fullMax ?? (big ? FULL.big : FULL[k] ?? 2)) * (L.fullK ?? 1));
+}
+
+// Leave a four metre margin beyond the picture on both sides. Use the
+// camera at the last draw to choose work, then check again before rendering
+// with the final camera, including cuts and changes of aspect ratio.
+function outside(L, C, p) {
+  const focus = L.city.focus;
+  if (!focus || !C?.isPerspectiveCamera || C.view?.enabled || C.filmOffset) return false;
+  const e = C.matrixWorld.elements, dx = p.x - e[12], dz = p.z - e[14];
+  if (dx * dx + dz * dz <= DEMOTE * DEMOTE || (p.x - focus.x) ** 2 + (p.z - focus.z) ** 2 <= DEMOTE * DEMOTE) return false;
+  const dy = p.full.body.position.y + 1 - e[13];
+  const back = dx * e[8] + dy * e[9] + dz * e[10];
+  const side = Math.abs(dx * e[0] + dy * e[1] + dz * e[2]);
+  return back > 4 || (side - 4) * C.projectionMatrix.elements[0] > 4 - back;
+}
+
+function finishWalk(p) {
+  pose(p, p.full.poseDt, true);
+  p.full.poseDt = 0;
+}
+const poseJobs = {
+  near: () => false,   // the queue contains only distant, off-camera people
+  show(p) {
+    const f = p.full, dt = f.poseDt;
+    finishWalk(p); f.react.update(dt);
+    return f.speed < .35 ? 'stand' : 'walk';
+  },
+};
+export function resetPoses(L) {
+  if (L._poses) { L._poses.budget.clear(); L._poses.queue.length = 0; return; }
+  if (!L.crowd || !L.city.opts.farPoses || fullLimit(L) <= 3) return;
+  // The city may be disposed before its card, or kept for the next round.
+  // Give this round's inspector entry and pre-draw check the same lifetime.
+  const scope = currentLifetime()?.child();
+  const make = () => new ActorBudget({ name: 'Street poses', distant: 1, every: 1 });
+  const budget = scope ? scope.run(make) : make();
+  function reveal(cam) {
+    let pending = false;
+    for (const p of L.fulls) {
+      const f = p.full;
+      if (!f.poseDt || f.react.busy) continue;
+      if (outside(L, cam, p)) pending = true;
+      else {
+        // The reaction and the game clock already advanced in fullStep.
+        finishWalk(p);
+      }
+    }
+    if (!pending) L.city.view._cityPoses.delete(reveal);
+  }
+  function detach() {
+    L.city.view._cityPoses?.delete(reveal); L._poses = null;
+  }
+  L._poses = { budget, reveal, queue: [], close: scope ? () => scope.release() : detach };
+  scope?.onRelease(detach);
+}
+
 /** Each frame: who is promoted (the nearest few to the camera), and the full people posed from what they are doing. */
 export function fullStep(L, dt) {
   if (!L.crowd || !L.folk) return;
@@ -377,18 +452,23 @@ export function fullStep(L, dt) {
   L.fullPx = C?.fov ? (C.zoom || 1) / (2 * Math.tan(C.fov * Math.PI / 360)) : 1;   // (the share of the picture's height one metre takes, one metre off)
   if ((L.pickT -= dt) <= 0 && cam) {
     L.pickT = .3;
-    const k = phoneClass(), big = k === 'top' && (speed.desktop || speed.handheld), max = Math.round((L.fullMax ?? (big ? FULL.big : FULL[k] ?? 2)) * (L.fullK ?? 1)), reach = PROMOTE * Math.max(1, Math.sqrt(max / 3)), drop = reach + DEMOTE - PROMOTE;
+    const max = fullLimit(L), reach = PROMOTE * Math.max(1, Math.sqrt(max / 3)), drop = reach + DEMOTE - PROMOTE;
     for (const p of [...L.fulls]) if (!p.full.react.busy && p.down <= 0 && (Math.hypot(p.x - cx, p.z - cz) > drop || L.fulls.size > max)) demote(L, p);
     const near = L.list.filter(p => !p.full && p.down <= 0 && Math.abs(p.x - cx) < reach && Math.abs(p.z - cz) < reach).sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz));
     for (const p of near) { if (L.fulls.size >= max || Math.hypot(p.x - cx, p.z - cz) > reach) break; promote(L, p); }
   }
+  const jobs = L._poses, batch = jobs && dt > 0 && L.fulls.size > 3 ? jobs.queue : null;
+  if (batch) batch.length = 0;
   for (const p of L.fulls) {
     const f = p.full, B = f.body, R = f.react;
     if (R.busy) {   // stumbling or down: the body says where they are
       p.x = B.position.x; p.z = B.position.z; p.down = Math.max(p.down, .3); p.cross = null; p.act = null; p.free = null;
-      R.update(dt); f.wasBusy = true; continue;
+      f.poseDt = 0; R.update(dt); f.wasBusy = true; continue;
     }
     if (f.wasBusy) { f.wasBusy = false; p.down = 0; p.fall = 0; p.panic = 3; p.heading = B.rotation.y; toRing(L, p); }
+    // Settle the old walk before a new action can inherit its elapsed time.
+    // Still use the previous position and speed for that old sample.
+    if (f.poseDt && (!batch || p.act || p.free || p.panic > 0 || R.own || R.guardT > 0 || R.ik > 0 || !outside(L, C, p))) finishWalk(p);
     const ox = B.position.x, oz = B.position.z, y = L.yOf(p);
     B.position.set(p.x, y, p.z);
     const sp = dt > 0 ? Math.hypot(p.x - ox, p.z - oz) / dt : 0; f.speed += (Math.min(sp, 7) - f.speed) * Math.min(1, dt * 8);
@@ -404,19 +484,26 @@ export function fullStep(L, dt) {
     f.rigDt = (f.rigDt || 0) + dt;
     if (every === 1 || (f.rigTick = ((f.rigTick || 0) + 1) % every) === 0) {
       const rdt = f.rigDt; f.rigDt = 0;
-      if (move) { if (f.move !== move) { B.rig.play(move); f.move = move; } }
-      else { f.move = null; B.rig.blend(WALK_BLEND, f.speed); }
-      // (how they hold themselves: standing about or walking, each their own way; nothing over a pose of its own, a phone call, filming)
-      if (B.idle) {
-        const H = f.habits, want = move && move !== 'idle' ? null : f.speed < .35 ? H.stand : f.speed < 2.2 ? H.walk : null;
-        if (want !== f.stance) { B.idle.gesture(want ? want.name : null, want ? { side: want.side } : undefined); f.stance = want; }
+      // Only defer a calm, distant walk. The next scheduled sample always pays
+      // for any missed time, regardless of the queue, tier or camera.
+      if (batch && !f.poseDt && rdt <= .05 && calm && R.t > 0 && !R.guard && !R.wall &&
+          !p.act && !p.free && !f.move && p.panic <= 0 && outside(L, C, p)) {
+        f.poseDt = rdt; batch.push(p);
+      } else {
+        pose(p, rdt + (f.poseDt || 0)); f.poseDt = 0;
+        R.update(rdt);
       }
-      if (p.free) { _toward.x = p.free.x; _toward.z = p.free.z; _rigOpts.toward = _toward; } else _rigOpts.toward = null;
-      _rigOpts.speed = f.speed;
-      B.rig.update(rdt, _rigOpts);
-      R.update(rdt);
     }
     // eyes on the camera when it is close (not while on the phone)
     if (B.face && (f.look -= dt) <= 0) { f.look = .5; const d = Math.hypot(p.x - cx, p.z - cz); B.face.look(d < 4 && move !== 'phone' && cam ? cam : null); }
+  }
+  if (jobs && dt > 0) {
+    const { queue, budget, reveal } = jobs;
+    try {
+      budget.update(dt, queue, poseJobs);
+      // Reactions still run on the original schedule for everyone skipped.
+      for (const p of queue) if (p.full.poseDt) p.full.react.update(p.full.poseDt);
+      if (budget.counts.distantQueue) (L.city.view._cityPoses ||= new Set()).add(reveal);
+    } finally { queue.length = 0; }
   }
 }

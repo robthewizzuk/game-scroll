@@ -52,9 +52,9 @@ feel.score(x, y, 50); feel.win(x, y); feel.lose(); feel.click(); feel.play(zzfxN
 
 ## In real games
 
-203 games use it (`node scripts/examples.mjs gs.effects` lists them). The shortest:
+206 games use it (`node scripts/examples.mjs gs.effects` lists them). The shortest:
 
-`src/games/colour-flood.js` (Colour Flood, Pocket · Puzzle, 47 lines):
+`src/games/colour-flood.js` (Colour Flood, Pocket · Puzzle, 53 lines):
 
 ```js
 const { PAL } = gs.palettes;
@@ -64,33 +64,40 @@ function make(api) {
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
 // …
   return {
-    reset() { score = 0; boards = 0; t = 0; dead = 0; feel.clear(); build(); },
+    reset() { score = 0; boards = 0; t = 0; feel.clear(); build(); },
     update(dt) { feel.update(dt); t += dt; if (win) { win += dt; if (win > .6) { boards++; build(); } } },
-    fx(dt) { dead += dt; feel.update(dt); },
+    fx(dt) { feel.update(dt); },
 // …
-      c.fillStyle = R[3]; c.fillRect(0, 0, W, H); const mine = region(g);
+      c.fillStyle = R[3]; c.fillRect(0, 0, W, H);
       feel.begin(c);
 // …
-      for (let col = 0; col < K; col++) { const X = 20 + col * 32, Y = 140; c.fillStyle = R[0]; c.fillRect(X - 1, Y - 1, 26, 16); tile(c, X, Y, col, 2
+      for (let col = 0; col < K; col++) { const X = 20 + col * 32, Y = 140; c.fillStyle = R[0]; c.fillRect(X - 1, Y - 1, 26, 18); c.fillStyle = R[col]
       feel.end(c, W, H);
+// …
+      const before = mineSize; g = apply(g, col); moves++; refresh(); const after = mineSize; score += after - before; api.score(score); haptic(after
+      if (after === N * N) { win = .001; score += (limit - moves) * 20 + KN.winBonus; api.score(score); haptic('success'); sfx(880, .3, 'square', .05,
 ```
 
-`src/games/merge-ten.js` (Merge Ten, Casual · Merge, 53 lines):
+`src/games/untangle.js` (Untangle, Casual · Puzzle, 61 lines):
 
 ```js
-const { haptic } = gs.device;
+const { rnd } = gs.util;
 const { Feel } = gs.effects;
 // …
-function make(api) {
+  const ready = new Ready({ eat: false });   // the round starts on the first touch
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
 // …
-  return {
-    reset() { best = 3; g = Array.from({ length: N * N }, () => 1 + (Math.random() * 3 | 0)); while (stuck()) g[Math.random() * N * N | 0] = g[0]; sco
-    update(dt) { feel.update(dt); t += dt; for (const p of pops) p.l -= dt; pops = pops.filter(p => p.l > 0); fallY = fallY.map(v => Math.max(0, v - d
+    resize(w) { const dx = (w - W) / 2; W = w; if (pts) for (const p of pts) p.x = Math.max(14, Math.min(W - 14, p.x + dx)); },   // the web stays in
+    reset() { n = 6; time = K.seconds; score = 0; t = 0; drag = null; ready.reset(); feel.clear(); build(); },
 // …
-      c.fillStyle = '#ffffffcc'; c.font = '700 16px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText(`Highest: ${best}`, W / 2, 120);
+    update(dt) {
+      feel.update(dt); t += dt; if (ready.playing && !solvedT) time -= dt;   // the clock waits for the first drag
+      if (time <= 0) { haptic('warning'); feel.juice.shake(5); return api.over(); }
+      if (solvedT) { solvedT += dt; if (solvedT > .7) { score++; api.score(score); time += 20; feel.juice.pop(W / 2, 130, '+20s', { color: '#3ddc97',
+// …
+    },
+    fx(dt) { feel.update(dt); },
+// …
+      c.fillStyle = '#10161f'; c.fillRect(0, 0, W, H);
       feel.begin(c);
-// …
-      for (const p of pops) { c.strokeStyle = `rgba(255,255,255,${p.l * 2})`; c.lineWidth = 3; c.beginPath(); c.roundRect(p.x + 4 - (1 - p.l * 2) * 8,
-      feel.end(c, W, H);
 ```

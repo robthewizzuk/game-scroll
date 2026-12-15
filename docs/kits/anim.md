@@ -1,6 +1,9 @@
 # gs.anim
 
-Sprite animation states with frame events and one-shots.
+Sprite animation states with frame events, one-shots and timed markers.
+
+Use [`Cues`](../animation-cues.md) for sounds, caption ranges and optional motion. Attach a track to
+a state as `cues`. The animator advances it, including markers crossed between updates.
 
 `gs.anim.Animator`: sprite animation states with frame events (`on('step')`), one-shots with `then`.
 
@@ -10,7 +13,27 @@ Sprite animation states with frame events and one-shots.
 
 From `src/gamescroll.d.ts` (`AnimPart`), where every option and field is described.
 
-- `Animator: new (states: Record<string, AnimState>, start?: string) => { readonly state: string; readonly frame: number; readonly progress: number; done: boolean; prev?:…`
+- `Cues: typeof Cues` Timed markers and ranges for sprites, bone clips, pose clips and cutscenes.
+  - `constructor(markers?: CueMarker[], options?: { length?: number; loop?: boolean })`
+  - `readonly time: number`
+  - `readonly cycle: number`
+  - `readonly length: number`
+  - `readonly loop: boolean`
+  - `readonly done: boolean`
+  - `readonly paused: boolean`
+  - `readonly caption: string`
+  - `on(id: string, fn: CueHandler): this`
+  - `off(id: string, fn: CueHandler): this`
+  - `reset(options?: { length?: number; loop?: boolean; from?: number }): this`
+  - `update(dt: number): this` Advance standalone tracks only.
+  - `pause(): this`
+  - `resume(): this`
+  - `stop(): this`
+  - `skip(): this`
+  - `seek(seconds: number): this` Reposition without replaying sounds.
+  - `active(id: string): boolean`
+  - `free(): void`
+- `Animator: new (states: Record<string, AnimState>, start?: string) => { readonly cues?: Cues; readonly state: string; readonly frame: number; readonly progress: number;…`
 
 ## From the maker kit
 
@@ -19,6 +42,11 @@ From [Animation, dialogue and replays](../maker-kit.md#animation-dialogue-and-re
 `gs.anim.Animator` keeps track of which frame to draw: states with `frames`, `fps`, `loop`, `then`
 (where a one-shot goes next) and `events` on frames (`on('step', ...)`). Pick the state each frame
 with `anim.update(dt, 'run')` or play one with `anim.play('punch')`.
+
+Use [`gs.anim.Cues`](animation-cues.md) to attach timed markers to a sprite state, a bone clip, a pose
+or a cutscene. Supply the track as `cues` and the clip advances it for you. A marker has an `id`
+and an `at` time in seconds. Add `until` to make a range. For an optional sound caption, add
+`caption` to that range and call `hud.caption(c, cues, box)` in your draw function.
 
 `gs.story.Story(script)` runs a conversation written in ink (inklestudios.com/ink): `next()` gives
 `{ text, tags, choices }`, `choose(i)`, `vars` for ink variables, `ended`. `Typewriter` reveals the
@@ -56,4 +84,14 @@ functions out of anything that decides what happens (use them for drawing), use 
 
 ## In real games
 
-No game uses `gs.anim` yet: the examples above are what there is.
+1 game uses it (`node scripts/examples.mjs gs.anim` lists them). The shortest:
+
+`src/games/mancala.js` (Mancala, Board · Strategy, 269 lines):
+
+```js
+  const { Hud = null } = gs.ui;
+  const { Cues = null } = gs.anim;
+// …
+  const hud = Hud ? new Hud(api, { name: 'Mancala', messages: COPY }) : null;
+  const chime = Cues ? new Cues([{ id: 'stones', at: 0, until: 1.4, caption: 'Stones clink' }]) : null;
+```

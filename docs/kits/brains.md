@@ -248,9 +248,9 @@ More in docs/maker-kit.md: "Tiny Brains", "The player, fun, personalities and te
 
 ## In real games
 
-21 games use it (`node scripts/examples.mjs gs.brains` lists them). The shortest:
+22 games use it (`node scripts/examples.mjs gs.brains` lists them). The shortest:
 
-`src/games/rock-paper.js` (Rock Paper Duel, Pocket · Strategy, 89 lines):
+`src/games/rock-paper.js` (Rock Paper Duel, Pocket · Strategy, 93 lines):
 
 ```js
 const { Feel } = gs.effects;
@@ -260,7 +260,7 @@ const { Predict, Dial } = gs.brains;
   const habits = new Predict(api, { name: 'rock-paper-you', moves: 3 }), dial = new Dial(api, { name: 'rock-paper-owl' });
 // …
   // OWL plays what beats your likely next move, when it trusts its read (else anything)
-  const OWL = { name: 'OWL', pick: () => { const g = habits.guess(); return g != null && habits.sure > .3 && Math.random() < .45 + .5 * dial ? beats(g
+  const OWL = { name: 'OWL', pick: () => { const g = habits.guess(); return g != null && habits.sure > .3 && Math.random() < K.trust + .5 * dial ? bea
 // …
     if (show) return;
     const o = style.pick(me, op, res); me.push(m); op.push(o); habits.see(m);
@@ -269,7 +269,7 @@ const { Predict, Dial } = gs.brains;
       if (show) { show.l -= dt; if (show.l <= 0) { show = null; if (lives <= 0) { if (style === OWL) dial.result(false); return api.over(); } if (wins
 ```
 
-`src/games/thumb-duel.js` (Thumb Duel, Casual · Party, 125 lines):
+`src/games/thumb-duel.js` (Thumb Duel, Casual · Party, 135 lines):
 
 ```js
 const { rnd, clamp } = gs.util;

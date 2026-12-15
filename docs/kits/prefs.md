@@ -17,25 +17,18 @@ From `src/gamescroll.d.ts` (`PrefsPart`), where every option and field is descri
 
 ## In real games
 
-2 games use it (`node scripts/examples.mjs gs.prefs` lists them). The shortest:
+3 games use it (`node scripts/examples.mjs gs.prefs` lists them). The shortest:
 
-`src/games/kit-hunt.js` (Kit Hunt, Bricks · Phone, 160 lines):
+`src/games/haptic-morse.js` (Buzz Code, Casual · Haptics, 79 lines):
 
 ```js
-    draw(c) {
-      const sx = shake ? Math.round(rnd(-2, 2) * gs.prefs.motion) : 0;
+      // hand / phone icon
+      c.save(); c.translate(W / 2, 170); const shake = playing > 0 && feel ? Math.sin(t * 90) * 3 * gs.prefs.motion : 0; c.translate(shake, 0);
 ```
 
-`src/games/long-shadow.js` (Long Shadow, village, 4148 lines):
+`src/games/tag-team.js` (Tag Team, Bricks · Runner, 148 lines):
 
 ```js
-    // bullet cam for good long shots (worked out ahead from where things are heading)
-    if (!gs.prefs.reduceMotion) {
-// …
-    // goes with it, the first time one is asked for, and that used to be the flyover's first frame, which drew without what was still being made)
-    const first = !camWas.blurred && gs.prefs.motion > 0; camWas.blurred = true;
-    v.motionBlur = blur && gs.prefs.motion > 0 ? (MBLUR.amount = .5 * gs.prefs.motion, MBLUR) : first ? (MBLUR.amount = 0, MBLUR) : null;
-// …
-    c.fillStyle = '#050505'; c.beginPath(); c.rect(0, 0, W, H); c.arc(cx, cy, R, 0, TAU, true); c.fill('evenodd');
-    const g = c.createRadialGradient(cx, cy, R * (.7 - beat * .08 * gs.prefs.motion), cx, cy, R); g.addColorStop(0, '#0000'); g.addColorStop(1, '#000d
+  function hurt(txt) { if (inv > 0) return; hp--; inv = 1.4; haptic('heavy'); sfx(140, .3, 'sawtooth', .05, -60); msg = { txt, l: 1 }; if (hp <= 0) {
+  function burst(x, y, col, n = 10) { const m = Math.round(n * (gs.prefs?.motion ?? 1)); for (let i = 0; i < m; i++) parts.push({ x, y, vx: rnd(-60, 6
 ```

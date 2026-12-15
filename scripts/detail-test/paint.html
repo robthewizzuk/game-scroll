@@ -1,0 +1,80 @@
+<!doctype html><meta charset="utf-8"><title>Game Scroll · street paint</title>
+<script type="module">
+// CHANNEL=chrome node scripts/detail-test.cjs --webgpu --page paint
+// A shared shader must still see each ground mesh's colour and kind. Read
+// both maps before any lighting or tone mapping, including the roughness.
+import { Mesh, MeshStandardMaterial, PlaneGeometry, Vector3 } from 'three';
+import { loadParts } from '../../src/gamescroll.js';
+import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
+import { GroundPaint, PAINT_KINDS, STAMP_KINDS } from '../../src/kit/ground-paint.js';
+
+const checks = [], info = {}, out = {};
+const check = (name, ok, note) => checks.push({ name, ok: !!ok, note: JSON.stringify(note) });
+const sig = async d => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', d))).map(c => c.toString(16).padStart(2, '0')).join('');
+const same = (a, b) => a.length === b.length && a.every((c, i) => c === b[i]);
+try {
+  setGpuPick('webgpu'); await loadParts();
+  const G = await prepareGPU();
+  if (!G) throw Error('Requires WebGPU');
+  const r = G.r, N = 256, here = new Vector3(0, 2, 0);
+  const build = reverse => {
+    const gp = new GroundPaint({ _onGpu:true }, { levels:[[16, N], [32, N]], perFrame:32 });
+    const geo = new PlaneGeometry(2, 80).rotateX(-Math.PI / 2);
+    const colours = ['#f01f20', '#15c91a', '#1e3ff7', '#b7b7b7', '#444444', '#ff9944', '#02bbaa', '#db77c0'];
+    const kinds = Object.keys(PAINT_KINDS);
+    const list = colours.map((color, i) => {
+      const mesh = new Mesh(geo, new MeshStandardMaterial({ color }));
+      mesh.position.x = 2 * i - 7;
+      return { mesh, kind:kinds[i % kinds.length] };
+    });
+    if (reverse) list.reverse();
+    for (const { mesh, kind } of list) gp.add(mesh, kind);
+    return gp;
+  };
+  const take = async gp => Promise.all(gp.levels.map(l => r.readRenderTargetPixelsAsync(l.rt, 0, 0, N, N)));
+  const free = gp => {
+    const g = gp.surfaces[0].mesh.geometry;
+    for (const s of gp.surfaces) s.mesh.material.dispose();
+    gp.dispose(); g.dispose();
+  };
+  const stamps = gp => Object.keys(STAMP_KINDS).forEach((kind, i) => {
+    gp.stamp(i - 3, i - 2, kind, { size:6, seed:i + .7, angle:.21, width:.5 });
+  });
+  const gp = build(false), p0 = r.info.memory.programs, t = performance.now();
+  gp.update(here);
+  const raw = await take(gp);
+  info.initialMs = +(performance.now() - t).toFixed(1);
+  info.programs = r.info.memory.programs - p0;
+  const brushes = new Set(gp.surfaces.map(({ p }) => p.material));
+  check('all street colours use one paint material', brushes.size === 1, { materials: brushes.size, programs: info.programs });
+  const means = [];
+  for (let i = 0; i < 8; i++) {
+    const a = [0, 0, 0, 0];
+    for (let j = 0; j < N; j++) {
+      const p = (j * N + ((i * 32 + N / 2 + 16) % N)) * 4;
+      for (let k = 0; k < 4; k++) a[k] += raw[0][p + k];
+    }
+    means.push(a.map(c => Math.round(c / N)));
+  }
+  check('adjacent strips keep their own red, green and blue', means.slice(0,3).every((a,i) =>
+    a[i] - Math.max(a[(i+1)%3], a[(i+2)%3]) > 35), means.slice(0,3));
+  check('different surfaces keep their own roughness', new Set(means.map(a=>a[3])).size >= 3, means);
+  stamps(gp); gp.update(here);
+  const changed = await take(gp);
+  check('fresh lane and scorch marks reach both maps', !gp.busy && changed.every((d,i)=> !same(d,raw[i])), gp.info);
+  gp.update(new Vector3(60, 2, 0)); gp.update(here);
+  const back = await take(gp);
+  // Compare deterministic *full* paints. Dirty rectangles also align
+  // to texel borders, but may split a stamp across multiple pieces.
+  info.hashes = await Promise.all([...raw, ...changed, ...back].map(sig));
+  let disposed = 0;
+  for (const m of brushes) m.addEventListener('dispose', () => disposed++);
+  free(gp);
+  check('the brush was released once', disposed === 1, disposed);
+  const other = build(true); stamps(other); other.update(here);
+  const fromOpposite = await take(other);
+  check('after a jump and a reset draw order does not change a strip', same(back[0],fromOpposite[0]), await sig(fromOpposite[0]));
+  free(other);
+} catch (e) { window.result = { error:e.stack || String(e) }; }
+window.result ||= { checks, info, out };
+</script>

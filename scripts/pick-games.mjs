@@ -6,7 +6,8 @@
 //        node scripts/pick-games.mjs --deal <shards> <id> ...   deals the games out to that many PR check jobs,
 //        one line of ids a job, so each job takes about as long (--why prints each job's rough seconds).
 import { readFileSync, existsSync } from 'node:fs';
-import { reached, gameUses, gameFiles, partMap } from './lib/game-reach.mjs';
+import { reached, gameUses, gameFiles, partMap, partsOfGame } from './lib/game-reach.mjs';
+import { inspectGame } from './lib/game-source.mjs';
 const N = +process.argv[2] || 3, dir = new URL('../src/games/', import.meta.url), WHY = process.argv.includes('--why');
 // How long a game takes in the play checks, in rough seconds: smoke, streamed and fold each play it once (a
 // 3D style costs more than a flat one, a big file more than a small one, and the kits that build a lot as a round
@@ -15,10 +16,20 @@ const N = +process.argv[2] || 3, dir = new URL('../src/games/', import.meta.url)
 // ~55 s a Console game.
 const ERA = { nextgen: 8, ar: 4, board: 4, console: 4 }, SWEPT = { console: 55 };
 const SAMPLE_MAX = 600;
+const sources = new Map();
+function source(id) {
+  if (!sources.has(id)) {
+    const src = readFileSync(new URL(id + '.js', dir), 'utf8');
+    const info = inspectGame(src, 'src/games/' + id + '.js');
+    const era = (src.match(/\bera:\s*'(\w+)'/) || [])[1] || (/\bretro:\s*true/.test(src) ? 'pocket' : 'phone');
+    sources.set(id, { era, info, size: src.length, kits: partsOfGame(info) });
+  }
+  return sources.get(id);
+}
 const weight = (id, edited = false) => {
-  const f = new URL(id + '.js', dir); if (!existsSync(f)) return 6;
-  const src = readFileSync(f, 'utf8'), era = (src.match(/\bera:\s*'(\w+)'/) || [])[1];
-  const step = (ERA[era] || 2) + src.length / 10000 + 10 * ['city', 'models', 'regions', 'outdoors'].filter(k => new RegExp(`\\bgs\\.${k}\\b`).test(src)).length;
+  if (!existsSync(new URL(id + '.js', dir))) return 6;
+  const { era, size, kits } = source(id);
+  const step = (ERA[era] || 2) + size / 10000 + 10 * ['city', 'models', 'regions', 'outdoors'].filter(k => kits.has(k)).length;
   // Changed games also get budget, AI and lazy-play tests. Next Gen and
   // Board changes add a long sweep, which shared samples don't run.
   const sweep = edited && (era === 'nextgen' || era === 'board') ? 100 : SWEPT[era] || 0;
@@ -48,15 +59,13 @@ if (process.argv[2] === '--deal') {
 const at = process.argv.indexOf('--changed'), changed = at < 0 ? null : process.argv.slice(at + 1).filter(a => !a.startsWith('--'));
 const reach = changed && reached(changed);
 if (WHY && reach) console.error(reach.all ? `every game: ${reach.all}` : `only the games that use ${[...reach.parts, ...[...reach.groups].map(g => `the ${g} group`)].join(', ') || 'nothing changed in play'}`);
-const by = {}, sources = {};
+const by = {};
 for (const f of gameFiles()) {
-  const id = f.slice(0, -3), src = sources[id] = readFileSync(new URL(f, dir), 'utf8');
+  const id = f.slice(0, -3);
   if (weight(id) > SAMPLE_MAX) continue;
-  const era = (src.match(/\bera:\s*'(\w+)'/) || [])[1] || (/\bretro:\s*true/.test(src) ? 'pocket' : 'phone');
-  // Parts used: gs.<part> plus what is pulled out of them (const { Feel } = gs.effects).
-  const parts = new Set([...src.matchAll(/\bgs\.(\w+)(?:\.(\w+))?/g)].flatMap(m => m[2] ? [m[1], m[1] + '.' + m[2]] : [m[1]]));
-  for (const m of src.matchAll(/\{([^}]*)\}\s*=\s*gs\.(\w+)/g)) for (const k of m[1].split(',')) { const n = k.trim().split(/[:\s]/)[0]; if (n) parts.add(m[2] + '.' + n); }
-  (by[era] ||= []).push({ id, n: parts.size, mine: !reach || reach.all || gameUses(src, reach) });
+  const { era, info, kits } = source(id);
+  const parts = new Set([...kits, ...(info.needs['gamescroll.js'] || [])]);
+  (by[era] ||= []).push({ id, n: parts.size, mine: !reach || reach.all || gameUses(info, reach) });
 }
 const top = only => Object.keys(by).sort().flatMap(e => by[e].filter(g => !only || g.mine).sort((a, b) => b.n - a.n).slice(0, N));
 let picked = top(true);
@@ -64,7 +73,7 @@ let picked = top(true);
 // that loads it shows the app still starts with it.
 if (reach && !reach.all && !picked.length && (reach.parts.size || reach.groups.size)) {
   const { group } = partMap(), groups = new Set([...reach.groups, ...[...reach.parts].map(p => group[p])]);
-  const loads = g => groups.has('core') || gameUses(sources[g.id], { parts: new Set(), groups });
+  const loads = g => groups.has('core') || gameUses(source(g.id).info, { parts: new Set(), groups });
   picked = top(false).filter(loads).sort((a, b) => weight(a.id) - weight(b.id)).slice(0, 1);
 }
 console.log(picked.map(g => g.id).join(' '));

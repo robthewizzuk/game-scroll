@@ -14,37 +14,143 @@ export const pauseAll = () => run('pause');
 export const resumeAll = () => run('resume');
 export const registered = () => [...kits.keys()];
 
-// Owners: things a card made that hold memory outside JavaScript (a physics world lives in the
-// physics engine's WebAssembly memory). The app makes and resets each card's game inside
-// ownedBy(card, fn), and calls release(card) when the card leaves the feed, so those are freed at
-// once instead of whenever the garbage collector gets to them. Held weakly: anything the game
-// dropped earlier can still be collected as usual.
-let owner = null;
-const owned = new WeakMap();
-/** Run fn with `o` as the owner of whatever it makes. */
-export function ownedBy(o, fn) { const prev = owner; owner = o; try { return fn(); } finally { owner = prev; } }
-/** The card being made or reset right now (null outside make() / reset()). */
-export const currentOwner = () => owner;
-/** Kits call this for something that needs freeing: obj.free() runs when its owner is released. */
-export function own(obj) {
-  if (!owner) return;
-  let l = owned.get(owner); if (!l) owned.set(owner, l = []);
-  l.push(typeof WeakRef === 'function' ? new WeakRef(obj) : { deref: () => obj });
+// A card survives interrupted make() passes. The current pass owns the reusable world and a
+// replaceable round. A region or an optional task can own a child of any of these lifetimes.
+// Keep the synchronous make/reset marker separate. Entering an async continuation must not
+// turn a call during play into a request to restart the whole game.
+const cards = new WeakMap();
+// Studio can sample the live Rapier worlds without importing either physics engine.
+// Use the same weak handles and lifetime as own(), even for a failed make pass.
+const observed = import.meta.env && import.meta.env.MODE === 'bundled' ? new WeakMap() : null;
+export const ownedResources = card => [...(observed?.get(card) || [])].map(ref => ref.deref()).filter(Boolean);
+let owner = null, active = null;
+function within(card, scope, fn) {
+  const before = owner, previous = active;
+  owner = card; active = scope;
+  try { return fn(); } finally { owner = before; active = previous; }
 }
-/**
- * Kits call this for something to undo when the card being made leaves the feed (a sensor
- * subscription, a listener). Unlike own(), fn is held until then. Returns fn, or null outside make()
- * / reset(), when there is no card to tie it to.
- */
+function dispose(fn) {
+  try { fn(); } catch (e) { console.warn('[cleanup] free', e); }
+}
+
+class Lifetime {
+  constructor(card) {
+    this.card = card;
+    this.alive = true;
+    this.drops = new Set();
+  }
+  get signal() {
+    if (!this.controller) {
+      this.controller = new AbortController();
+      if (!this.alive) this.controller.abort();
+    }
+    return this.controller.signal;
+  }
+  child() {
+    const child = new Lifetime(this.card);
+    child.detach = this.onRelease(() => child.release());
+    return child;
+  }
+  /** Returns an unsubscribe function. An operation finishing late is cleaned up immediately. */
+  onRelease(fn) {
+    if (!this.alive) { dispose(fn); return () => {}; }
+    this.drops.add(fn);
+    return () => this.drops.delete(fn);
+  }
+  run(fn) { if (this.alive) return within(!this.card || owner === this.card ? owner : null, this, fn); }
+  guard(fn) { return (...args) => this.run(() => fn(...args)); }
+  release() {
+    if (!this.alive) return;
+    this.alive = false;
+    this.detach?.(); this.detach = null;
+    this.controller?.abort();
+    // Last made, first freed. A region can still remove bodies before its world is released.
+    for (const fn of [...this.drops].reverse()) if (this.drops.delete(fn)) dispose(fn);
+    this.card = this.pass = null;
+  }
+}
+
+/** Capture this handle before starting asynchronous work. Passing no card creates an independent root. */
+export function lifetime(card = null) {
+  if (!card) return new Lifetime(null);
+  if (!cards.has(card)) cards.set(card, new Lifetime(card));
+  return cards.get(card);
+}
+export const currentLifetime = () => active;
+export const currentOwner = () => owner;
+export const roundLifetime = card => cards.get(card)?.pass?.round ?? null;
+// Existing games often create an HD view or physics world only on their first reset, then keep it.
+// Such resources follow the make pass. New per-round work can attach to currentLifetime() instead.
+export const passLifetime = () => active?.parentPass ?? active;
+const passFor = card => lifetime(card).pass ||= lifetime(card).child();
+
+// Some games reuse a view created by an earlier make, or first render a cached
+// world after that card has gone. Track each drawing pass just once. Entering
+// draw must never enable the make/reset lazy-loader or change its active scope.
+const viewOwners = new WeakMap();
+const weak = obj => typeof WeakRef === 'function' ? new WeakRef(obj) : { deref: () => obj };
+let drawing = null;
+export function drawGame(card, ctx, alpha) {
+  const previous = drawing;
+  drawing = card;
+  try { return card.game.draw(ctx, alpha); }
+  finally { drawing = previous; }
+}
+export function ownOnDraw(view) {
+  const scope = passLifetime() ?? (drawing && passFor(drawing));
+  if (!scope?.alive) return;
+  let entry = viewOwners.get(view);
+  if (!entry) viewOwners.set(view, entry = { scopes: new WeakSet(), count: 0 });
+  if (entry.scopes.has(scope)) return;
+  entry.scopes.add(scope);
+  entry.count++;
+  const ref = weak(view);
+  scope.onRelease(() => {
+    entry.scopes.delete(scope);
+    if (--entry.count === 0) ref.deref()?.free();
+  });
+}
+
+export function ownedBy(card, fn) {
+  return within(card, card ? passFor(card) : null, fn);
+}
+/** A reset replaces the previous round. A failed reset has no surviving round callbacks. */
+export function ownedRound(card, fn) {
+  const pass = passFor(card);
+  pass.round?.release();
+  const round = pass.round = pass.child();
+  round.parentPass = pass;
+  round.onRelease(() => { round.parentPass = pass.round = null; });
+  try { return within(card, round, fn); }
+  catch (e) { round.release(); throw e; }
+}
+
+/** Existing kits register weakly, so objects dropped before card disposal can be collected. */
+export function own(obj) {
+  const scope = passLifetime();
+  if (!scope) return;
+  const ref = weak(obj);
+  if (observed && scope.card && obj.world?.contactPairsWith) {
+    let set = observed.get(scope.card);
+    if (!set) observed.set(scope.card, set = new Set());
+    set.add(ref);
+    scope.onRelease(() => set.delete(ref));
+  }
+  scope.onRelease(() => ref.deref()?.free());
+}
+/** Retain a disposer for the active lifetime. Keep the original callback return convention. */
 export function onRelease(fn) {
-  if (!owner) return null;
-  let l = owned.get(owner); if (!l) owned.set(owner, l = []);
-  const ref = { free: fn }; l.push({ deref: () => ref });
+  if (!active) return null;
+  active.onRelease(fn);
   return fn;
 }
-/** Free everything `o` owns. */
-export function release(o) {
-  const l = owned.get(o); if (!l) return;
-  owned.delete(o);
-  for (const r of l) { const x = r.deref(); if (x) try { x.free(); } catch (e) { console.warn('[cleanup] free', e); } }
+export function releasePass(card) {
+  const root = cards.get(card);
+  if (root?.pass) { root.pass.release(); root.pass = null; }
+}
+export function release(card) {
+  const root = cards.get(card);
+  if (!root) return;
+  cards.delete(card);
+  root.release();
 }

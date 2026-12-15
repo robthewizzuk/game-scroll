@@ -14,6 +14,48 @@ import assert from 'node:assert/strict';
   ORIGIN_SET.at = null; ORIGIN_SET.far = 0; follow(at, { x: 9e4, z: 0 }); assert.ok(!at.x && !at.z, 'HD.origin = 0: never moves');
   Object.assign(ORIGIN_SET, was);
 
+  // Key/rim lights and a flash without a lamp list use the same game positions before, during
+  // and after a shift. Cover an actor parented to the scene, a detached actor and a bare point.
+  {
+    const { HDView } = await import('../../src/kit/hd3d.js');
+    const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(), cast = new THREE.Group();
+    const actor = new THREE.Object3D(), detached = new THREE.Object3D();
+    scene.add(cast); cast.add(actor); cast.position.set(9, 0, 8); actor.position.set(1, 1, 2);
+    detached.position.set(10, 1, 10); cam.position.set(10, 3, 15);
+    const frames = [], centres = [];
+    const v = Object.assign(Object.create(HDView.prototype), {
+      scene, cam, lamps: [], t: 0, resumeResources() {},
+      draw3d() { centres.push(this.origin.x); this.flashFrame(0); },
+      putLamps(spots, x, y, z) { frames.push({ eye: [x, y, z], spots: spots.map(s => [s.x, s.y, s.z]) }); },
+    });
+    v.keyLight([actor, detached, { x: 10, y: 1, z: 10 }]);
+    try {
+      for (const x of [0, 768, 0]) { ORIGIN_SET.at = { x, z: x ? -512 : 0 }; v.render(null, 200, 300, true); }
+    } finally { Object.assign(ORIGIN_SET, was); }
+    assert.deepEqual(frames[0].eye, [10, 3, 15]);
+    assert.equal(frames[0].spots.length, 6);
+    assert.deepEqual(frames[0].spots.slice(0, 2), frames[0].spots.slice(2, 4));
+    assert.deepEqual(frames[0].spots.slice(0, 2), frames[0].spots.slice(4));
+    assert.deepEqual(frames[1], frames[0]); assert.deepEqual(frames[2], frames[0]);
+    assert.deepEqual(centres, [0, 768, 0]);
+    assert.equal(cam.parent, null);
+
+    // Capture the face light at the end of aiming, before the renderer is needed.
+    delete v.draw3d; v.fit = () => {};
+    const head = new THREE.Bone(); head.name = 'head'; actor.add(head);
+    const light = v.faceLight(actor), eyes = [], stop = Error('aimed');
+    Object.defineProperty(light, 'intensity', { set(i) { eyes.push([...light.position.toArray(), ...light.target.position.toArray(), i]); throw stop; } });
+    try {
+      for (const x of [0, 768, 0]) {
+        ORIGIN_SET.at = { x, z: x ? -512 : 0 };
+        assert.throws(() => v.render(null, 200, 300, true), e => e === stop);
+      }
+    } finally { Object.assign(ORIGIN_SET, was); }
+    assert.ok(eyes[1].every((n, i) => Math.abs(n - eyes[0][i]) < 1e-9), 'the fill light and its target stay on the face');
+    assert.deepEqual(eyes[2], eyes[0]);
+    assert.equal(cam.parent, null);
+  }
+
   const { World3D, loadPhysics3D } = await import('../../src/kit/physics3d.js'); await loadPhysics3D();
   // a ball rolling down a slope and a person walking across it, for two and a half seconds: at the world's centre, 20 km out, and
   // 20 km out with the world's centre there (shifted once on the way, too)

@@ -10,6 +10,24 @@ import assert from 'node:assert/strict';
   const { World3D, loadPhysics3D } = await import('../../src/kit/physics3d.js'); await loadPhysics3D();
   const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(60, 1, .1, 1000); scene.add(cam);
   const view = { scene, cam }, world = new World3D();
+  // A player can already be moving when a distant part first adds bodies.
+  // The part may own character controllers of its own as well.
+  const player = world.mover(new THREE.Group());
+  const test = new Regions(view, { world, budget: 20, keep: 0 });
+  let extra, moving, riding;
+  test.part('late', () => {
+    extra = world.box(null, 1, 1, 1, { fixed: true });
+    moving = world.mover(new THREE.Group());
+    riding = world.rider();
+  });
+  test.want('late').update();
+  const taken = test.parts.get('late').piece.bodies;
+  assert.ok(taken.length === 3 && taken[0] === extra && taken[1] === moving && taken[2] === riding, 'region took the wrong bodies');
+  test.want();
+  assert.ok(!player.dead && world.movers.includes(player), 'unloading must not remove the player');
+  assert.ok(extra.dead && moving.dead && riding.dead && !moving.ctl && !riding.ctl);
+  test.dispose();
+  player.remove();
   const shared = new THREE.BoxGeometry(1, 1, 1), mat = new THREE.MeshStandardMaterial();
   const keep = new THREE.Mesh(shared, mat); scene.add(keep);   // the game's own, outside any part: never freed
   let stopped = 0, own = null, ownTex = null, crateBody = null;
@@ -93,4 +111,89 @@ import assert from 'node:assert/strict';
   for (const X of [R, slow, C, D, G]) X.dispose();
   forceMemory(null);
   console.log('gs.regions: parts made over frames, waits, kept for later, freed short of memory, made at once in reset(), budgets, squares round the player, detail levels, land tiles that meet and stand solid ok');
+}
+
+// A shared world lives until its last card leaves. Reuse its definitions on a later card.
+// A cancelled wait cannot continue the generator or publish late objects.
+{
+  const THREE = await import('three');
+  const { Regions } = await import('../../src/kit/regions.js');
+  const { ownedBy, ownedRound, release, currentLifetime } = await import('../../src/kit/cleanup.js');
+  const a = {}, b = {}, scene = new THREE.Scene(), view = { scene };
+  const R = ownedBy(a, () => new Regions(view, { keep: 0, budget: 10 }));
+  let builder, geometry, freed = 0, later = 0, close = 0;
+  R.part('first', r => {
+    builder = r;
+    geometry = new THREE.BoxGeometry(1, 1, 1);
+    geometry.addEventListener('dispose', () => freed++);
+    r.add(new THREE.Mesh(geometry));
+    currentLifetime().onRelease(() => close++);
+  });
+  R.part('other', r => r.add(new THREE.Mesh(geometry)));
+  ownedRound(a, () => R.want('first', 'other'));
+  ownedRound(a, () => R.want('first', 'other'));
+  ownedBy(b, () => R.want('first', 'other'));
+  release(a);
+  assert.equal(scene.children.length, 2);
+  R.want('other');
+  assert.equal(freed, 0);
+  assert.equal(close, 1);
+  assert(builder.signal.aborted);
+  release(b);
+  assert.equal(freed, 1);
+  assert.equal(scene.children.length, 0);
+  ownedBy(a, () => R.want('first'));
+  assert(R.has('first'));
+  let complete;
+  R.part('slow', function* (r) {
+    builder = r;
+    try {
+      yield r.wait(new Promise(done => { complete = done; }));
+      later++;
+    } finally { close++; }
+  });
+  R.want('slow'); R.update(0);
+  const signal = builder.signal;
+  release(a);
+  assert(signal.aborted);
+  complete('late'); await Promise.resolve();
+  builder.add(new THREE.Group());
+  builder.keep(() => close++);
+  R.update(0);
+  assert.equal(later, 0);
+  assert.equal(close, 4);
+  assert.equal(scene.children.length, 0);
+  console.log('regions: two cards share one world, delayed returns cancelled, last geometry owner disposes once');
+}
+
+// The optional whole pass affects play only. A part cannot finish early when r.wait and
+// surface work overlap, and a plain callback is never re-run just to mark the part ready.
+{
+  const { Regions } = await import('../../src/kit/regions.js');
+  const { ownedBy } = await import('../../src/kit/cleanup.js');
+  const { loading, later } = await import('../../src/kit/slices.js');
+  const { currentJobOptions } = await import('../../src/kit/jobs.js');
+  const scene = new (await import('three')).Scene();
+  const r = new Regions({ scene }, { workers: true, keep: 0 });
+  let finish, answer, made = 0, setup;
+  r.part('setup', () => { setup = loading(); });
+  ownedBy({}, () => r.want('setup'));
+  assert.equal(setup, false);
+  r.part('play', function* (b) {
+    assert.equal(currentJobOptions().priority, 'optional');
+    later(new Promise(resolve => { finish = resolve; }));
+    answer = yield b.wait(Promise.resolve(42));
+  });
+  r.want('play').update();
+  assert.equal(loading(), false);
+  assert.equal(answer, undefined);
+  const queued = r.parts.get('play').piece.waiting;
+  finish(); await queued; r.update();
+  assert.equal(answer, 42);
+  r.part('plain', () => { made++; later(Promise.resolve()); });
+  r.want('plain').update();
+  assert(!r.ready);
+  await r.parts.get('plain').piece.waiting; r.update();
+  assert(r.ready && made === 1);
+  r.dispose();
 }

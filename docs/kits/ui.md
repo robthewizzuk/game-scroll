@@ -1,6 +1,11 @@
 # gs.ui
 
-Flexbox layout and input for menus, with no look of its own.
+Flexbox layout, keyboard input, accessible canvas controls and localised text.
+
+Use [`Hud`](../accessible-hud.md) for named actions, reading order and status announcements.
+`hud.safeBox(w, h)` leaves room for the app's score. `hud.label` respects the game text size in Settings
+and the direction of the selected language. A HUD works with or without a Yoga layout.
+Use [`hud.caption(c, cues, box)`](../animation-cues.md) for an opt-in description of a sound.
 
 `gs.ui` (lazy: `UI` flexbox layout and input with no look; you draw it. `Keyboard`, an on-screen keyboard, is ready at once).
 
@@ -17,6 +22,22 @@ What to know about the keyboard:
 
 From `src/gamescroll.d.ts` (`UIPart`), where every option and field is described.
 
+- `Hud: new (api: GameApi, options?: HudOptions) => Hud` Accessible controls and localised canvas labels.
+  - `readonly locale: string`
+  - `readonly dir: 'ltr' | 'rtl'`
+  - `readonly scale: number`
+  - `readonly captions: boolean` The player's sound caption setting.
+  - `caption(c: Ctx, source: string | Cues | null | undefined, box: HudBox): boolean`
+  - `text(key: string, fields?: Record<string, string | number>): string` Format a local message, substituting {key} fields and formatting numbers.
+  - `number(value: number): string`
+  - `size(base: number, cap?: number): number` Apply Settings' game text size to a font size, optionally capped at the available height.
+  - `safeBox(w: number, h: number, padding?: number): HudBox` Space below the app score badge, in game units.
+  - `wrap(c: Ctx, text: string, width: number): string[]` Keep line breaks, joined emoji and logical text order.
+  - `label(c: Ctx, text: string, box: HudBox, options?: { size?: number; weight?: string | number; font?: string; align?: 'start' | 'center' | 'end'; dir?: 'ltr' | 'rtl'; l…` Draw localised text with the current fill colour.
+  - `set(regions?: HudRegion[], status?: string): this` Replace controls in reading order, with a single polite status announcement when it changes.
+  - `add(region: HudRegion): this`
+  - `activate(id: string): boolean`
+  - `hit(x: number, y: number): boolean`
 - `UI: new (w: number, h: number, tree?: Loose) => On<UINode> & { root: UINode | null; w: number; h: number; readonly focusable: UINode[]; readonly focused: UINode | null…` Flexbox layout (Yoga) and input with no look: your game draws every box.
 - `wrap(c: CanvasRenderingContext2D, text: string, width: number): string[]` Splits text into lines that fit width (with c's current font).
 - `Keyboard: KeyboardClass` An on-screen keyboard for typing in a game (a name, a word, a prompt for gs.models.generate), in game units, with no look unless you want draw()'s: letters, a page of numbers and marks, shift (twice: caps lock),…
@@ -43,6 +64,13 @@ and `back` events. `ui.each((node, box) => ...)` hands you every visible box wit
 (`pressed`, `focused`, `press` for a bounce, your own `data`) and you paint it however your game
 looks. `wrap(c, text, width)` splits text into lines.
 
+For [accessible canvas controls and translated labels](accessible-hud.md), make a `gs.ui.Hud(api, { messages })`
+and return it as `hud` on the game. Use `hud.safeBox(W, H)` to keep clear of the score. Draw with
+`hud.label(c, hud.text('hint'), box)` to respect the player's text size. Call `hud.set(regions, status)`
+when a control or the game state changes. Each region has an id, a name, a game-space box and a callback
+for the same move a touch would make. The list order is the focus order. The host exposes only the playing
+card's controls. These helpers work independently of Yoga.
+
 **An on-screen keyboard** (`gs.ui.Keyboard`, ready at once): for a game where the player types a name, a word or a
 prompt for `gs.models.generate`. Give it a box in game units (`Keyboard.height(w)` is a good height for a width) and
 pass it your touches; it says which key a finger is on (the nearest one in its row when a fat finger lands between
@@ -61,4 +89,22 @@ down(x, y, id) { kb.down(x, y, id); } move(x, y, p, id) { kb.move(x, y, id); } u
 
 ## In real games
 
-No game uses `gs.ui` yet: the examples above are what there is.
+2 games use it (`node scripts/examples.mjs gs.ui` lists them). The shortest:
+
+`src/games/word-ladder.js` (Word Ladder, Casual · Words, 261 lines):
+
+```js
+function make(api) {
+  const { Hud = null } = gs.ui;
+  const hud = Hud ? new Hud(api, { name: 'Word Ladder', messages: COPY }) : null;
+```
+
+`src/games/mancala.js` (Mancala, Board · Strategy, 269 lines):
+
+```js
+function make(api) {
+  const { Hud = null } = gs.ui;
+// …
+  const { Cues = null } = gs.anim;
+  const hud = Hud ? new Hud(api, { name: 'Mancala', messages: COPY }) : null;
+```

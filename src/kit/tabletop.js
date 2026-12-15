@@ -28,11 +28,13 @@
 // The kit gives the table, the camera, AR, picking, moves, dice, a few pieces and sounds. The rules,
 // the board's look and the HUD are the game's.
 import { timed } from './prof.js';
+import { trackControl } from './control-owner.js';
 import { CanvasTexture, CircleGeometry, Color, CylinderGeometry, DoubleSide, ExtrudeGeometry, Group, IcosahedronGeometry, LatheGeometry, Matrix4, Mesh, MeshBasicMaterial, Plane, PlaneGeometry, Quaternion, Ray, Raycaster, ShadowMaterial, Shape, SphereGeometry, SRGBColorSpace, TorusGeometry, Vector2, Vector3, BackSide, BoxGeometry } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { HDView, Particles, pbr, rbox, surface, speckle, spot } from './hd3d.js';
 import { pause, built, later } from './slices.js';
 import { ARView, arNote, FLOOR } from './ar3d.js';
+import { currentOwner } from './cleanup.js';
 import { material } from './models/materials.js';
 import { World3D } from './physics3d.js';
 import { faceUp, FACES } from './dice.js';
@@ -108,7 +110,7 @@ export function wood(colour = '#7a4c2a', { repeat = [1, 1], clear = .25 } = {}) 
       col.globalAlpha = 1;
       for (let i = 0; i < 120; i++) { h.strokeStyle = Math.random() < .5 ? '#767676' : '#8a8a8a'; h.lineWidth = 1; const y = Math.random() * Z; h.beginPath(); h.moveTo(0, y); h.lineTo(Z, y); h.stroke(); }
       r.fillStyle = '#8c8c8c'; r.fillRect(0, 0, Z, Z);
-    }, { strength: .8 });
+    }, { strength: .8, pixelsOnly: true });
     woods.set(colour, set); built();
   } else if (set.core.wait) later(set.core.wait);   // (still with a worker: this card waits for it too)
   return pbr('#ffffff', { tex: set.repeat(repeat[0], repeat[1]), rough: 1, clear });
@@ -134,7 +136,7 @@ function latheMesh(pts, mat, seg = 40) {
 }
 
 /* ---------- the table ---------- */
-const _v = new Vector3(), _v2 = new Vector2(), _ray = new Raycaster(), _m = new Matrix4(), _q = new Quaternion(), _pl = new Plane(new Vector3(0, 1, 0), 0), _r = new Ray();
+const _v = new Vector3(), _v2 = new Vector2(), _m = new Matrix4(), _q = new Quaternion(), _pl = new Plane(new Vector3(0, 1, 0), 0), _r = new Ray();
 
 /**
  * Milliseconds a frame a computer player may think (Table.think's slice): a share of the frame, smaller on
@@ -159,6 +161,8 @@ export class Table {
    */
   constructor(api, o = {}) {
     this.api = api;
+    this._ray = new Raycaster();   // setFromCamera retains the camera and thus the entire board
+    this.labels = o.hud;
     this.span = o.span ?? 10; this.real = o.real ?? .5; this.base = o.base ?? .3;
     this.K = this.span / this.real;   // board units in a metre
     this.look = roomLook(o.room);
@@ -166,9 +170,11 @@ export class Table {
     this.minPitch = (o.minPitch ?? 14) * DEG; this.maxPitch = (o.maxPitch ?? 88) * DEG;
     this.cam = { yaw: this.home.yaw, pitch: this.home.pitch, zoom: this.home.zoom, at: this.home.at.clone() };
     this.goal = { yaw: this.home.yaw, pitch: this.home.pitch, zoom: this.home.zoom, at: this.home.at.clone() };
-    this.arOk = o.ar !== false && !WEB;   // (the web version plays board games in 3D only: src/web.js)
+    // A synthetic replay owner never opens the camera. A live card's replay recorder is an object.
+    this.arOk = o.ar !== false && !WEB && currentOwner()?.replay !== true;
     this.arSize = o.arSize ?? .9; this.blur = !!o.blur;
     this.mode = '3d'; this.t = 0; this.gen = 0; this.flows = 0; this.fault = null; this.tweens = []; this.ptrs = new Map(); this.claimed = new Set();
+    trackControl(this);
     this.msg = null; this.chips = []; this.shakeAmt = 0; this.rubble = []; this.W = 300; this.H = 460; this.userView = false; this.dice_ = [];
     this.fitW = o.frame?.[0] ?? this.span; this.fitD = o.frame?.[1] ?? this.span;
     this.board = new Group(); this.board.name = 'board';
@@ -397,7 +403,8 @@ export class Table {
     // Far enough back that the framed area (span x span, or what frame() set) fits across the screen and
     // between the HUD at the top and the chips at the bottom, whichever way the camera has been turned.
     const vf = fov * DEG / 2, hf = Math.atan(Math.tan(vf) * this.W / this.H), cp = Math.cos(c.pitch), sp = Math.max(.25, Math.sin(c.pitch)), sy = Math.sin(c.yaw), cy = Math.cos(c.yaw);
-    const top = (this.api?.scoreArea?.().bottom ?? 40) + 62, bot = 44, th = Math.tan(hf) * .95, tv = Math.tan(vf) * Math.max(.4, 1 - (top + bot) / this.H);
+    const extra = this.labels ? this.labels.size(14, 24) - 14 : 0;
+    const top = (this.api?.scoreArea?.().bottom ?? 40) + 62 + extra * 2, bot = 44 + extra, th = Math.tan(hf) * .95, tv = Math.tan(vf) * Math.max(.4, 1 - (top + bot) / this.H);
     let d = 0;
     for (const px of [-this.fitW / 2, this.fitW / 2]) for (const pz of [-this.fitD / 2, this.fitD / 2]) {
       const x = px * cy - pz * sy, g = px * sy + pz * cy;        // across the screen, and towards the camera along the table
@@ -480,24 +487,36 @@ export class Table {
    * (T.up() returns { chip: id } when one is tapped).
    */
   hud(c, W, H, extra = []) {
-    const chips = [];
+    const chips = [], labels = this.labels, bump = labels ? labels.size(14, 24) - 14 : 0;
     if (this.arOk) chips.push({ id: '_mode', label: this.mode === 'ar' ? '3D' : 'AR', on: this.mode === 'ar' });
     if (this.mode === 'ar' && this.ar.placed) chips.push({ id: '_move', label: 'Move', on: this.ar.placing });
     if (this.mode === '3d' && this.userView) chips.push({ id: '_view', label: 'View' });
     chips.push(...extra);
-    c.save(); c.font = '700 11px Rubik, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.save(); c.font = '700 ' + (11 + bump) + 'px Rubik, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    if (labels) c.direction = labels.dir;
     let x = W - 8; this.chips = [];
     for (const k of chips) {
-      const w = Math.max(40, c.measureText(k.label).width + 20), b = { id: k.id, x: x - w, y: H - 36, w, h: 26 }; x -= w + 6; this.chips.push(b);
+      const builtin = k.id === '_mode' || k.id === '_view' || k.id === '_move';
+      const text = labels && builtin ? labels.text(k.label) : k.label;
+      const w = Math.max(40, c.measureText(text).width + 20), b = { id: k.id, x: x - w, y: H - 36 - bump, w, h: 26 + bump }; x -= w + 6; this.chips.push(b);
       c.fillStyle = k.on ? '#f2f5fbee' : '#0a0e14cc'; c.strokeStyle = k.on ? '#ffffff' : '#ffffff55'; c.lineWidth = 1;
       c.beginPath(); c.roundRect(b.x, b.y, b.w, b.h, 13); c.fill(); c.stroke();
-      c.fillStyle = k.on ? '#0a0e14' : '#f2f5fb'; c.fillText(k.label, b.x + w / 2, b.y + 13.5);
+      c.fillStyle = k.on ? '#0a0e14' : '#f2f5fb'; c.fillText(text, b.x + w / 2, b.y + b.h / 2 + .5);
+      if (labels && builtin) {
+        const name = k.id === '_mode' ? (k.on ? 'Switch to 3D' : 'Use augmented reality') : k.id === '_view' ? 'Reset view' : 'Move board';
+        labels.add({ ...b, id: 'table' + k.id, name: labels.text(name), pressed: k.id === '_move' ? k.on : undefined, action: () => {
+          if (this.ptrs.size || !this.chips.includes(b)) return false;
+          if (k.id === '_mode' && this.mode === '3d') want('motion');
+          this._chip(k.id);
+        } });
+      }
     }
     const m = this.msg || (this.mode === 'ar' && this.ar.placing ? { text: 'Tap where the board should go', t: 1 } : this.mode === 'ar' && !this.ar.placed && !this.va.calibrating ? { text: 'Starting the camera…', t: 1 } : null);
     if (m) {
-      c.font = '600 12px Rubik, sans-serif'; const w = Math.min(W - 24, c.measureText(m.text).width + 24);
-      c.globalAlpha = Math.min(1, m.t * 3); c.fillStyle = '#0a0e14dd'; c.beginPath(); c.roundRect(W / 2 - w / 2, H - 74, w, 26, 13); c.fill();
-      c.fillStyle = '#fff'; c.fillText(m.text, W / 2, H - 60.5, W - 40); c.globalAlpha = 1;
+      const text = labels ? labels.text(m.text) : m.text;
+      c.font = '600 ' + (12 + bump) + 'px Rubik, sans-serif'; const w = Math.min(W - 24, c.measureText(text).width + 24);
+      c.globalAlpha = Math.min(1, m.t * 3); c.fillStyle = '#0a0e14dd'; c.beginPath(); c.roundRect(W / 2 - w / 2, H - 74 - 2 * bump, w, 26 + bump, 13); c.fill();
+      c.fillStyle = '#fff'; c.fillText(text, W / 2, H - 60.5 - bump * 1.5, W - 40); c.globalAlpha = 1;
     }
     c.restore();
     if (this.mode === 'ar') arNote(c, this.va, W, H);
@@ -509,27 +528,33 @@ export class Table {
    * of whose go it is. Optional: games can draw their own. Returns the y just below it.
    */
   strip(c, W, list, turn = -1, { y = null } = {}) {
-    const top = y ?? (this.api?.scoreArea?.().bottom ?? 40) + 5; if (this.hidden) return top + 28;
-    const n = list.length, gap = 5, w = Math.min(92, (W - 16 - gap * (n - 1)) / n), x0 = W / 2 - (n * w + (n - 1) * gap) / 2;
+    const bump = this.labels ? this.labels.size(14, 24) - 14 : 0, mid = 12 + bump / 2;
+    const top = y ?? (this.api?.scoreArea?.().bottom ?? 40) + 5; if (this.hidden) return top + 28 + bump;
+    const n = list.length, gap = 5, w = Math.min(92 + 5 * bump, (W - 16 - gap * (n - 1)) / n), x0 = W / 2 - (n * w + (n - 1) * gap) / 2;
     c.save(); c.textBaseline = 'middle';
     list.forEach((p, i) => {
       const x = x0 + i * (w + gap), on = i === turn, pulse = on ? .5 + .5 * Math.sin(this.t * 5) : 0;
-      c.fillStyle = on ? '#f2f5fbf0' : '#0a0e14b8'; c.beginPath(); c.roundRect(x, top, w, 24, 12); c.fill();
+      c.fillStyle = on ? '#f2f5fbf0' : '#0a0e14b8'; c.beginPath(); c.roundRect(x, top, w, 24 + bump, 12); c.fill();
       if (on) { c.strokeStyle = p.col || '#fff'; c.globalAlpha = .5 + pulse * .5; c.lineWidth = 2; c.stroke(); c.globalAlpha = 1; }
-      c.fillStyle = p.col || '#fff'; c.beginPath(); c.arc(x + 12, top + 12, 6, 0, TAU); c.fill(); c.strokeStyle = on ? '#0a0e14' : '#ffffff88'; c.lineWidth = 1; c.stroke();
-      c.fillStyle = on ? '#0a0e14' : '#f2f5fb'; c.font = '700 10px Rubik, sans-serif'; c.textAlign = 'left'; c.fillText(p.name, x + 22, top + 12.5, w - (p.score != null ? 48 : 28));
-      if (p.score != null) { c.textAlign = 'right'; c.font = '800 11px Rubik, sans-serif'; c.fillText(String(p.score), x + w - 8, top + 12.5); }
+      c.fillStyle = p.col || '#fff'; c.beginPath(); c.arc(x + 12, top + mid, 6, 0, TAU); c.fill(); c.strokeStyle = on ? '#0a0e14' : '#ffffff88'; c.lineWidth = 1; c.stroke();
+      c.fillStyle = on ? '#0a0e14' : '#f2f5fb'; c.font = '700 ' + (10 + bump) + 'px Rubik, sans-serif'; c.textAlign = 'left'; c.fillText(p.name, x + 22, top + mid + .5, w - (p.score != null ? 48 + bump : 28));
+      if (p.score != null) {
+        const score = this.labels && typeof p.score === 'number' ? this.labels.number(p.score) : String(p.score);
+        c.textAlign = 'right'; c.font = '800 ' + (11 + bump) + 'px Rubik, sans-serif'; c.fillText(score, x + w - 8, top + mid + .5);
+      }
     });
     c.restore();
-    return top + 28;
+    return top + 28 + bump;
   }
   /** One line of status text ("Your move", "Mira is thinking…") centred at y. */
   status(c, W, y, text, col = '#fff') {
     if (this.hidden || !text) return y + 26;
-    c.save(); c.font = '700 12px Rubik, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-    const w = c.measureText(text).width + 22; c.fillStyle = '#0a0e14b8'; c.beginPath(); c.roundRect(W / 2 - w / 2, y, w, 22, 11); c.fill();
-    c.fillStyle = col; c.fillText(text, W / 2, y + 11.5); c.restore();
-    return y + 26;
+    const bump = this.labels ? this.labels.size(14, 24) - 14 : 0;
+    c.save(); c.font = '700 ' + (12 + bump) + 'px Rubik, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    if (this.labels) c.direction = this.labels.dir;
+    const w = Math.min(W - 12, c.measureText(text).width + 22); c.fillStyle = '#0a0e14b8'; c.beginPath(); c.roundRect(W / 2 - w / 2, y, w, 22 + bump, 11); c.fill();
+    c.fillStyle = col; c.fillText(text, W / 2, y + 11.5 + bump / 2, w - 20); c.restore();
+    return y + 26 + bump;
   }
 
   /* ----- input ----- */
@@ -544,6 +569,22 @@ export class Table {
   }
   /** The game is dragging something itself with this touch (a piece, a flick): the kit won't turn the view with it. */
   claim(id = 0) { this.claimed.add(id); return this; }
+  _chip(id) {
+    haptic('light'); sounds.tick();
+    if (id === '_mode') this.setMode(this.mode === 'ar' ? '3d' : 'ar');
+    else if (id === '_view') this.lookHome();
+    else if (id === '_move') this.ar.placing = !this.ar.placing;
+    else return false;
+    return true;
+  }
+  /** Forget a grab or a camera gesture without turning it into a tap on the board or an AR chip. */
+  cancel(id) {
+    if (id == null) { this.ptrs.clear(); this.claimed.clear(); }
+    else { this.ptrs.delete(id); this.claimed.delete(id); }
+    if (this.ptrs.size < 2) this.pinch = null;
+    const cal = this.va?.cal;
+    if (cal?.drag && (id == null || cal.drag.id === id)) cal.drag = null;
+  }
   /** Returns true when the kit used the movement (turning the view, pinching): the game should ignore it. */
   move(x, y, pressed = true, id = 0) {
     if (this.mode === 'ar' && this.va.input('move', x, y, id, pressed)) return true;
@@ -574,10 +615,7 @@ export class Table {
     if (p.chip) {
       const b = this.chips.find(k => k.id === p.chip);
       if (!b || !(x > b.x - 8 && x < b.x + b.w + 8 && y > b.y - 10 && y < b.y + b.h + 10)) return null;
-      haptic('light'); sounds.tick();
-      if (p.chip === '_mode') { this.setMode(this.mode === 'ar' ? '3d' : 'ar'); return null; }
-      if (p.chip === '_view') { this.lookHome(); return null; }
-      if (p.chip === '_move') { this.ar.placing = !this.ar.placing; return null; }
+      if (this._chip(p.chip)) return null;
       return { chip: p.chip, x, y };
     }
     if (mine || p.moved >= 9) return null;
@@ -586,7 +624,7 @@ export class Table {
   }
 
   /* ----- picking ----- */
-  ray(x, y) { const v = this.v; v.cam.updateMatrixWorld(); _ray.setFromCamera(_v2.set(x / this.W * 2 - 1, 1 - y / this.H * 2), v.cam); return _ray.ray; }
+  ray(x, y) { const v = this.v; v.cam.updateMatrixWorld(); this._ray.setFromCamera(_v2.set(x / this.W * 2 - 1, 1 - y / this.H * 2), v.cam); return this._ray.ray; }
   /** Where screen point (x, y) meets the board's plane, in board units (a Vector3; y = h), or null. */
   pick(x, y, h = 0) {
     this.board.updateWorldMatrix(true, false);
@@ -597,7 +635,7 @@ export class Table {
   /** The one of `objects` (each with whatever is inside it) under screen point (x, y), nearest first; null if none. */
   over(x, y, objects) {
     this.ray(x, y); this.board.updateWorldMatrix(true, true);
-    const hit = _ray.intersectObjects(objects, true)[0]; if (!hit) return null;
+    const hit = this._ray.intersectObjects(objects, true)[0]; if (!hit) return null;
     let o = hit.object; while (o && !objects.includes(o)) o = o.parent;
     return o || null;
   }

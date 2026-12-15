@@ -16,6 +16,9 @@
 import { generateKeyPairSync, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { loadEnv } from 'vite';
+import { checkCatalogue } from './lib/release-catalogue.mjs';
+import { validCatalogue } from '../src/catalogue.js';
 
 if (process.argv[2] === '--new-key') {
   const out = resolve('catalogue-signing-key.pem');
@@ -31,20 +34,31 @@ if (process.argv[2] === '--new-key') {
 
 const dir = resolve(process.argv[2] || 'dist-games');
 const pem = process.env.CATALOGUE_SIGNING_KEY;
+let expected = process.env.EXPECT_PUBKEY;
+if (process.argv.includes('--release')) {
+  const env = loadEnv('production', process.cwd(), ['VITE_', 'GS_CATALOGUE_MODE']);
+  const { mode } = checkCatalogue(env);
+  if (mode === 'legacy') {
+    if (existsSync(join(dir, 'catalogue.json'))) throw new Error('Stale signed catalogue in legacy build');
+    console.log('::warning::Explicit legacy release. Configure both keys and signed mode before shipping signed clients.');
+    process.exit(0);
+  }
+  expected = env.VITE_CATALOGUE_KEY;
+}
 if (!pem) { console.error('CATALOGUE_SIGNING_KEY is not set'); process.exit(1); }
 const key = createPrivateKey(pem.includes('BEGIN') ? pem : `-----BEGIN PRIVATE KEY-----\n${pem.trim()}\n-----END PRIVATE KEY-----\n`);
 
 const data = readFileSync(join(dir, 'manifest.json'), 'utf8');
 const m = JSON.parse(data);
-if (m.v !== 1 || !Array.isArray(m.games) || m.games.some(g => !/^[0-9a-f]{64}$/.test(g.sha256 || '')))
-  throw new Error('manifest.json is missing the full sha256 of a game; rebuild it with scripts/build-games.mjs');
+if (!validCatalogue(m, true))
+  throw new Error('manifest.json is invalid for a signed reader. Rebuild it with scripts/build-games.mjs.');
 
 const sig = sign('sha256', Buffer.from(data), { key, dsaEncoding: 'ieee-p1363' });
 // Check it the same way the app will, with the public half of the key.
 if (!verify('sha256', Buffer.from(data), { key: createPublicKey(key), dsaEncoding: 'ieee-p1363' }, sig)) throw new Error('signature check failed');
-writeFileSync(join(dir, 'catalogue.json'), JSON.stringify({ v: 2, data, sig: sig.toString('base64') }));
 const pub = createPublicKey(key).export({ type: 'spki', format: 'der' }).toString('base64');
 // CI passes the app's public key (from .env): a key mix-up would make every phone reject the catalogue.
-if (process.env.EXPECT_PUBKEY && process.env.EXPECT_PUBKEY.trim() !== pub)
+if (expected && expected.trim() !== pub)
   throw new Error('CATALOGUE_SIGNING_KEY does not match VITE_CATALOGUE_KEY in .env; phones would reject this catalogue');
+writeFileSync(join(dir, 'catalogue.json'), JSON.stringify({ v: 2, data, sig: sig.toString('base64') }));
 console.log(`Signed ${m.games.length} games -> ${join(dir, 'catalogue.json')} (public key ${pub.slice(-16)})`);

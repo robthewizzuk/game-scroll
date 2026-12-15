@@ -1,0 +1,125 @@
+<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><title>Traffic body buffers</title>
+<script type="module">
+// Draw the driving and parked bodies of each car against independent
+// copies. Dispose one body while the other remains on screen, then reuse
+// the same cached geometry as a second card would. No temporal effects.
+import * as T from 'three';
+import { CITY_CARS, carKit, parkKit, parkKinds } from '../../src/kit/city-cars.js';
+import { Props, simplifyReady } from '../../src/kit/props.js';
+const gpu = new URLSearchParams(location.search).has('gpu');
+const checks = [], info = {}, out = {};
+const check = (name, ok) => checks.push({ name, ok });
+try {
+  const W = gpu && await import('three/webgpu');
+  const renderer = gpu ? new W.WebGPURenderer() : new T.WebGLRenderer();
+  if (gpu) {
+    await renderer.init();
+    if (!renderer.backend.isWebGPUBackend) throw Error('WebGPU required');
+  }
+  const width = 896, height = 288;
+  const target = new T.WebGLRenderTarget(width, height);
+  const scene = new T.Scene(), camera = new T.OrthographicCamera(-20, 20, 6.5, -6.5, .1, 50);
+  scene.background = new T.Color(0x000000);
+  camera.position.z = 25;
+  const material = new T.MeshNormalMaterial({ side: T.DoubleSide });
+  await simplifyReady;
+  const styles = [...new Set([...Object.values(CITY_CARS).flat(), 'police'])];
+  const cars = styles.flatMap((style, col) => {
+    const kit = carKit(style);
+    return [kit.rest, parkKit(style).rest[0], kit.far.rest].map((geometry, row) => {
+      const mesh = new T.Mesh(geometry, material);
+      mesh.position.set((col - (styles.length - 1) / 2) * 5.65, 3.5 - row * 4.2, 0);
+      mesh.rotation.set(.4, .8, 0);
+      scene.add(mesh);
+      return { mesh, row, geometry, copy: geometry.clone() };
+    });
+  });
+  async function draw(copies, hidden) {
+    for (const car of cars) {
+      car.mesh.geometry = copies ? car.copy : car.geometry;
+      car.mesh.visible = car.row !== hidden;
+    }
+    renderer.setRenderTarget(target);
+    renderer.render(scene, camera);
+    if (gpu) return renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height);
+    const data = new Uint8Array(width * height * 4);
+    renderer.readRenderTargetPixels(target, 0, 0, width, height, data);
+    return data;
+  }
+  const compare = async (label, hidden = -1) => {
+    const expected = await draw(true, hidden), pixels = await draw(false, hidden);
+    let changed = 0;
+    for (let i = 0; i < pixels.length; i++) {
+      if (pixels[i] !== expected[i]) changed++;
+    }
+    const lit = Array(3 * styles.length).fill(0);
+    const picture = new Uint8ClampedArray(pixels.length);
+    for (let y = 0; y < height; y++) {
+      const start = (gpu ? y : height - 1 - y) * width * 4;
+      picture.set(pixels.subarray(start, start + width * 4), y * width * 4);
+      for (let x = 0; x < width; x++) {
+        const i = start + 4 * x;
+        if (pixels[i] || pixels[i + 1] || pixels[i + 2]) {
+          lit[Math.floor(y * 3 / height) * styles.length + Math.floor(x * styles.length / width)]++;
+        }
+      }
+    }
+    if (!out.traffic) {
+      const canvas = document.createElement('canvas');
+      canvas.width = width; canvas.height = height;
+      canvas.getContext('2d').putImageData(new ImageData(picture, width, height), 0, 0);
+      out.traffic = canvas.toDataURL();
+    }
+    info[label] = { changed, lit };
+    check(label, changed === 0 && lit.every((n, i) => Math.floor(i / styles.length) === hidden ? n < 100 : n > 300));
+  };
+  await compare('moving and parked');
+  for (const car of cars) if (car.row === 0) car.geometry.dispose();
+  await compare('parked after moving disposal', 0);
+  await compare('reused driving bodies');
+  for (const car of cars) if (car.row === 1) car.geometry.dispose();
+  await compare('driving after parked disposal', 1);
+  await compare('reused both bodies');
+  for (const car of cars) { car.geometry.dispose(); car.copy.dispose(); }
+  if (!gpu) {
+    // The two districts can be created before the first draw of either. InstancedMesh2 installs
+    // its WebGL visibility list at that draw. A six-entry list used to replace the other's seven.
+    const city = new T.Scene(), gl = renderer.getContext();
+    city.background = scene.background; city.add(new T.HemisphereLight(0xffffff, 0xffffff, 2));
+    function district(n, y) {
+      const group = new T.Group(); city.add(group);
+      const props = new Props(group);
+      const [keys] = parkKinds(props, ['saloon'], Array.from({ length: n }, () => ({ style: 0 })), { near: 1, mid: 2, far: 3 });
+      for (let i = 0; i < n; i++) for (const name of Object.values(keys)) props.add(name, (i - (n - 1) / 2) * 5, y, 0);
+      props.done();
+      return { group, props, levels: Object.values(keys).map(name => props.mesh(name).LODinfo.render.levels.at(-1).object) };
+    }
+    const a = district(7, 1.5), b = district(6, -3.5), error = [];
+    function blocks(first, second) {
+      a.group.visible = first; b.group.visible = second;
+      for (let i = 0; i < 3; i++) renderer.render(city, camera);
+      const px = new Uint8Array(width * height * 4);
+      renderer.readRenderTargetPixels(target, 0, 0, width, height, px);
+      error.push(gl.getError());
+      return px;
+    }
+    const one = blocks(true, false), two = blocks(false, true), both = blocks(true, true);
+    const visible = (d, n) => d.levels.every(o => o.count === n && o.geometry.attributes.instanceIndex === o.instanceIndex && o.instanceIndex.count === n);
+    check('both districts use their own visibility lists', visible(a, 7) && visible(b, 6));
+    b.props.clear();
+    const left = blocks(true, false);
+    const middle = both.length / 2;
+    const top = both.subarray(middle), bottom = both.subarray(0, middle);
+    const lit = row => row.reduce((n, value, i) => n + (i % 4 === 0 && value > 0 ? 1 : 0), 0);
+    info.districts = { top: lit(top), bottom: lit(bottom), error };
+    check('all parked bodies stay visible together', info.districts.top > 7 * 100 && info.districts.bottom > 6 * 100 &&
+      top.every((v, i) => v === one[i + middle]) && bottom.every((v, i) => v === two[i]));
+    check('disposing a neighbouring district preserves the surviving pixels and buffers',
+      error.every(e => e === gl.NO_ERROR) && left.every((v, i) => v === one[i]) && visible(a, 7));
+    a.props.clear();
+  }
+  renderer.setRenderTarget(null);
+  target.dispose(); material.dispose(); renderer.dispose();
+  window.result = { checks, info, out };
+} catch (e) { window.result = { error: e.stack || String(e) }; }
+</script>

@@ -67,24 +67,49 @@ From [Props that feel alive, mirrors and a room's light](../maker-kit.md#props-t
 
 ## In real games
 
-1 game uses it (`node scripts/examples.mjs gs.rhythm` lists them). The shortest:
+2 games use it (`node scripts/examples.mjs gs.rhythm` lists them). The shortest:
 
-`src/games/beat-crypt.js` (Beat Crypt, Pocket · Rhythm, 719 lines):
+`src/games/rhythm-drums.js` (Rhythm Drums, Casual · Music, 112 lines):
 
 ```js
 const { Ready } = gs.rounds;
-const { Beat } = gs.rhythm;
+const { Beat, Chart } = gs.rhythm;
+// …
+  const ready = new Ready({ eat: false });                // the beat waits for the first tap
+  const beat = new Beat({ bpm: K.startBpm, steps: 2 });
+// …
+    const combo = chart ? chart.combo : 0;
+    chart = new Chart(lanes.join('\n'), { bpm, per: 2, lead: 2, windows: { perfect: K.perfect, good: K.good, miss: K.good } });
+// …
+    resize(w) { SW = w; },
+    reset() { bpm = K.startBpm; stretch = 0; chart = null; score = 0; groove = 1; flash = [0, 0, 0]; started = false; beat.stop(); feel.clear(); ready
+// …
+      if (!ready.update(dt)) return;
+      if (!started) { started = true; beat.start(); chartStart = beat.time; }
+      beat.update(dt);
+// …
+      if (beat.onBeat) play(0, K.backing); else if (beat.onStep) play(2, K.backing);
+      for (const n of chart.missed(localT())) { groove -= .16; haptic('warning'); feel.juice.pop((n.lane + .5) * LW, HITY - 30, 'MISS', { color: '#ff6
+// …
+      c.fillStyle = '#ffffffcc'; c.fillRect(0, HITY - 2, W, 4);
+      for (const n of chart.near(t, 2, .2)) {
+```
+
+`src/games/beat-crypt.js` (Beat Crypt, Pocket · Rhythm, 722 lines):
+
+```js
+const { Ready } = gs.rounds;
+const { Beat, lag = () => 0 } = gs.rhythm;
 // …
   const ready = new Ready({ eat: true });
   const beat = new Beat({ bpm: 108, steps: 2 });
 // …
     beat.bpm = K.bpm;
-    if (!beat.running) beat.start();
+    if (!beat.running) { tapLag = lag(); beat.start(); }
 // …
       for (const k in keysDown) delete keysDown[k];
       beat.stop();
 // …
-      beat.bpm = K.bpm;
-      if (!beat.running) beat.start();
+      startBeat();
       beat.update(dt);
 ```

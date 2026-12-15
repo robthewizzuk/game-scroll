@@ -3,17 +3,23 @@ export const rnd = (a, b) => a + Math.random() * (b - a);
 
 export const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage unavailable */ } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
 };
 
+let temporary;
+const fresh = () => globalThis.crypto?.randomUUID?.() || Array.from({ length: 32 }, () => (Math.random() * 16 | 0).toString(16)).join('');
+export const validDevice = id => typeof id === 'string' && /^[A-Za-z0-9-]{16,64}$/.test(id);
 /** This install's random anonymous id (cloud-save counters, hearts, play stats). One maker for all of
  *  them, so they always agree: an id the API wouldn't accept is replaced once, here. */
 export function deviceId() {
-  let id = store.get('gs_device', null);
-  if (typeof id !== 'string' || !/^[A-Za-z0-9-]{16,64}$/.test(id)) {
-    id = globalThis.crypto?.randomUUID?.() || Array.from({ length: 32 }, () => (Math.random() * 16 | 0).toString(16)).join('');
-    store.set('gs_device', id);
-  }
+  let raw, id;
+  // A failed read may be hiding a valid identifier. Never replace it.
+  try { raw = localStorage.getItem('gs_device'); } catch { return temporary ||= fresh(); }
+  try { id = JSON.parse(raw); } catch {}
+  if (!validDevice(id)) {
+    id = temporary ||= fresh();
+    if (store.set('gs_device', id)) temporary = null;
+  } else temporary = null;
   return id;
 }
 

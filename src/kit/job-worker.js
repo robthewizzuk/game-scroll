@@ -16,14 +16,16 @@ import { gridPartOfPlan, thinReady as creatureReady } from './models/creature-sh
 import { Shape, Path, ExtrudeGeometry, ShapeGeometry } from 'three';
 import { normals8 } from './slim-core.js';
 import { bakeArrays, bakeReady } from './city-wares-bake.js';
+import { cutFoliage } from './models/solid-cards.js';
 
 const JOBS = {
+  foliage: cutFoliage,
   // a city chunk's meshes slimmed (slim.js slimLists / slimPut): each one's normals in 8 bits, its colours as half floats
   slim: ({ list }) => list.map(({ n, normal, color }) => ({ normal: normal ? normals8(normal, n) : null, color: color && typeof Float16Array !== 'undefined' ? new Float16Array(color) : null })),
   // a surface's normal map and rougher small copies, from its height and roughness layers (gs.hd.surface)
-  surface: ({ hd, rd, size, strength }) => surfaceMath(hd, rd, size, strength),
+  surface: ({ hd, rd, size, strength, pixelsOnly }) => surfaceMath(hd, rd, size, strength, pixelsOnly),
   // a recipe material or blend graph painted off-thread (gs.models.material / materialGraph)
-  recipe({ name, graph, K, size, seed, strength }) { const layers = paintRecipe(graph || name, K, size, seed); return { ...surfaceMath(layers.h, layers.r, size, strength), layers }; },
+  recipe({ name, graph, K, size, seed, strength, pixelsOnly }) { const layers = paintRecipe(graph || name, K, size, seed); return { ...surfaceMath(layers.h, layers.r, size, strength, pixelsOnly), layers }; },
   // a sculpted mesh's (or multi-slot Group's) arrays (gs.models.sculpt)
   sculpt: ({ shapes, o }) => o?.simplify ? simplifierReady.then(() => sculptAnyArrays(shapes, o), () => sculptAnyArrays(shapes, o)) : sculptAnyArrays(shapes, o),
   // a land's rock: cliffs, caves and shapes as triangles, and the spans of solid height (gs.outdoors land.rocks())
@@ -60,9 +62,15 @@ function buffers(v, out = new Set()) {
   else for (const k in v) buffers(v[k], out);
   return out;
 }
-self.onmessage = e => {
+self.onmessageerror = () => self.postMessage({ error: 'worker could not read job' });
+self.onmessage = async e => {
   const { id, kind, data } = e.data;
-  const fail = err => self.postMessage({ id, error: String(err && err.message || err) });
-  try { Promise.resolve(JOBS[kind](data)).then(r => self.postMessage({ id, r }, [...buffers(r)]), fail); }   // (a job may wait: a sculpt for the simplifier)
-  catch (err) { fail(err); }
+  try {
+    const r = await JOBS[kind](data);   // a sculpt can wait for the simplifier
+    self.postMessage({ id, r }, [...buffers(r)]);
+  } catch (err) {
+    // Transferring the result can itself throw. Send a plain failure so
+    // the caller can release its slot and use the main-thread fallback.
+    self.postMessage({ id, error: String(err && err.message || err) });
+  }
 };

@@ -417,10 +417,31 @@ function make(api) {
     patrol.result(won);
   }
   const pad = new gs.controls.Stick({ floating: true, color: '#8aceff', dead: .13 });
+  // One set of keys for the action map and older streamed clients.
+  const walkKeys = { up: ['w', 'ArrowUp'], down: ['s', 'ArrowDown'] };
+  const strafeKeys = { left: ['q', 'a'], right: ['e', 'd'] };
+  const turnKeys = { left: 'ArrowLeft', right: 'ArrowRight' };
+  const primaryKey = ' ';
+  const keyName = k => k.length === 1 ? k.toLowerCase() : k;
+  const legacyKey = k => keys.has(keyName(k));
+  const legacyHeld = names => Array.isArray(names) ? names.some(legacyKey) : legacyKey(names);
+  const { ActionMap = null } = gs.controls;
+  const actions = ActionMap ? new ActionMap({
+    walk: { touch: pad, keys: walkKeys, pad: 'leftStick' },
+    strafe: { keys: strafeKeys },
+    turn: { keys: turnKeys, pad: 'rightStick' },
+    look: {},
+    primary: { keys: primaryKey, pad: 'rt' },
+  }, { onReset: dropFingers }) : null;
+  const mirrored = () => !!gs.controls.leftHanded?.();
   let solo = api.load()?.solo === true, hintUntil = 6;
+  function dropFingers(id) {
+    if (id == null || stick?.id === id) { pad.release(); stick = null; }
+    if (id == null || look?.id === id) look = null;
+  }
   function releaseControls() {
-    stick = look = null;
-    pad.release();
+    actions?.reset();
+    dropFingers();
     keys?.clear();
   }
 
@@ -853,12 +874,18 @@ function make(api) {
     if (state === 'in') { stT += dt; fade = Math.max(0, 1 - stT / .5); if (stT > .5) state = 'play'; }
     if (pl.dead) { pl.dead += dt; fade = Math.min(.85, pl.dead / 1.6); if (pl.dead > 1.8 && state !== 'over') { state = 'over'; api.over(); } return; }
     // Each pointer keeps its axis assignment until release, even across the centre line.
-    let fwd = -pad.y, strafe = solo ? 0 : pad.x;
-    let turn = solo ? Math.sign(pad.x) * Math.abs(pad.x) ** 1.4 : 0;
+    const walk = actions?.read('walk') ?? pad;
+    let fwd = -walk.y, strafe = solo ? 0 : walk.x;
+    let turn = solo ? Math.sign(walk.x) * Math.abs(walk.x) ** 1.4 : 0;
     if (look) look.hold = t - look.t0 > .25 && look.moved < 10;
-    if (keys.has('ArrowUp') || keys.has('w')) fwd = 1; if (keys.has('ArrowDown') || keys.has('s')) fwd = -1;
-    if (keys.has('ArrowLeft')) turn = -1; if (keys.has('ArrowRight')) turn = 1;
-    if (keys.has('q') || keys.has('a')) strafe = -1; if (keys.has('e') || keys.has('d')) strafe = 1;
+    if (actions) {
+      turn = actions.read('turn').x || turn;
+      strafe = actions.read('strafe').x || strafe;
+    } else {
+      if (legacyHeld(walkKeys.up)) fwd = 1; if (legacyHeld(walkKeys.down)) fwd = -1;
+      if (legacyHeld(turnKeys.left)) turn = -1; if (legacyHeld(turnKeys.right)) turn = 1;
+      if (legacyHeld(strafeKeys.left)) strafe = -1; if (legacyHeld(strafeKeys.right)) strafe = 1;
+    }
     const length = Math.max(1, Math.hypot(fwd, strafe));
     fwd /= length; strafe /= length;
     pl.a -= turn * K.turnSpeed * dt;
@@ -878,7 +905,7 @@ function make(api) {
     // firing: automatic when a guard is lined up, plus taps / space
     fireCD -= dt;
     auto = target(.03);
-    if (fireCD <= 0 && ((auto && auto.kind) || keys.has(' ') || (look && look.hold))) fire(false);
+    if (fireCD <= 0 && ((auto && auto.kind) || (actions ? actions.held('primary') : legacyHeld(primaryKey)) || (look && look.hold))) fire(false);
     // pickups
     for (const p of pickups) {
       if (p.got || Math.hypot(p.x - pl.x, p.z - pl.z) > .8) continue;
@@ -1068,7 +1095,7 @@ function make(api) {
     if (pad.active) pad.draw(c);
     else if (t < hintUntil && state === 'play') {
       c.globalAlpha = .9 * Math.min(1, hintUntil - t); c.fillStyle = '#f2f5fb'; c.font = _fontHint;
-      c.fillText(solo ? 'Drag to walk and turn · tap SOLO for two thumbs' : 'Left moves · right turns · tap DUAL for one thumb', cx, H - 42 * u);
+      c.fillText(solo ? 'Drag to walk and turn · tap SOLO for two thumbs' : mirrored() ? 'Right moves · left turns · tap DUAL for one thumb' : 'Left moves · right turns · tap DUAL for one thumb', cx, H - 42 * u);
       c.globalAlpha = 1;
     }
     if (fade > 0) { c.fillStyle = pl.dead ? `rgba(40,0,0,${fade})` : `rgba(0,0,0,${fade})`; c.fillRect(0, 0, W, H); }
@@ -1097,14 +1124,27 @@ function make(api) {
   let hasSMG, shadersReady = true, waitT = 0;
   const waiting = () => !shadersReady && waitT < 1.5;   // (never more than a second and a half)
   return {
+    actions,
+    inspect() { return pl ? { x: pl.x, z: pl.z, yaw: pl.a } : {}; },
     reset() { if (foes) for (const f of foes) f.mind.done(); timers.clear(); hintUntil = 6;
       score = 0; floorN = 0; t = 0; feed = []; stick = null; look = null; keys = new Set(); fireCD = 0; auto = null; kick = 0; shake = 0; hurtT = 0; hurtDir = null; hitT = 0; fade = 0;
       state = 'play'; stT = 0; weapon = 'pistol'; ammo = 0; hasSMG = false; pl = null;
+      actions?.setContext('game');
       buildFloor(); pl.hp = 100;
     },
     resize(w, h) { if (W !== w || H !== h) releaseControls(); W = w; H = h; },
-    pause: releaseControls,
-    update(dt) { timers.update(dt); step(dt); fxTick(dt); },
+    pause() { releaseControls(); actions?.setContext('pause'); },
+    resume() { actions?.setContext('game'); },
+    cancel(id) {
+      actions?.cancel(id);
+      dropFingers(id);
+      if (id == null) keys?.clear();
+    },
+    update(dt) {
+      actions?.setContext(state === 'play' && !pl.dead ? 'game' : 'menu');
+      actions?.update(dt, gs.pad.pad());
+      timers.update(dt); step(dt); fxTick(dt);
+    },
     fx(dt) { t += dt; fxTick(dt); },
     draw(c) {
       // between floors, while the new one's shaders compile: a black screen (drawing would compile them all at once)
@@ -1114,33 +1154,44 @@ function make(api) {
       hud(c);
     },
     down(x, y, id = 0) {
-      if (state !== 'play' || pl.dead) return;
+      if (state !== 'play' || pl.dead) return false;
       const u = Math.min(W, H) / 300;
       if (Math.abs(x - W / 2) <= 28 * u && y >= H - 34 * u) {
-        releaseControls(); solo = !solo; api.save({ solo }); hintUntil = t + 4; haptic('light'); return;
+        releaseControls(); solo = !solo; api.save({ solo }); hintUntil = t + 4; haptic('light'); return true;
       }
       const f = { id, ax: x, ay: y, x, y, lx: x, t0: t, moved: 0, hold: false };
-      if (solo || x < W / 2) {
+      if (solo || (x < W / 2) !== mirrored()) {
+        if (stick) return false;
         pad.r = 38 * u;
         pad.place(x, y);
-        if (pad.down(x, y, id)) stick = f;
-      } else if (!look) look = f;
+        if (!(actions ? actions.down(x, y, id) : pad.down(x, y, id))) return false;
+        stick = f;
+      } else {
+        if (look || (actions && !actions.claim('look', id))) return false;
+        look = f;
+      }
+      return true;
     },
     move(x, y, p, id = 0) {
       if (!p) return;
       const f = stick && stick.id === id ? stick : look && look.id === id ? look : null; if (!f) return;
       f.moved = Math.max(f.moved, Math.hypot(x - f.ax, y - f.ay)); f.x = x; f.y = y;
-      if (f === stick) pad.move(x, y, p, id);
-      else { pl.a -= (x - f.lx) * Math.PI / W * K.swipe; f.lx = x; }
+      if (f === stick) { if (actions) actions.move(x, y, p, id); else pad.move(x, y, p, id); }
+      else { actions?.setAxis(id, (x - f.ax) / W, (y - f.ay) / H); pl.a -= (x - f.lx) * Math.PI / W * K.swipe; f.lx = x; }
     },
     up(x, y, id = 0) {
-      const f = stick && stick.id === id ? stick : look && look.id === id ? look : null; if (!f) return;
+      const f = stick && stick.id === id ? stick : look && look.id === id ? look : null; if (!f) return false;
+      if (actions && !actions.up(x, y, id)) return false;
       const quick = t - f.t0 < .26 && f.moved < 8;
       if (f === stick) { pad.release(); stick = null; } else look = null;
       if (quick && state === 'play' && !pl.dead && fireCD <= .15) fire(true);
+      return true;
     },
     get dbg() { return { pl, foes, L, barrels, pickups }; },   // for test scripts
-    key(k, d) { const kk = k.length === 1 ? k.toLowerCase() : k; if (d) keys.add(kk); else keys.delete(kk); },
+    key(k, d) {
+      if (actions) return actions.key(k, d);
+      const kk = keyName(k); if (d) keys.add(kk); else keys.delete(kk);
+    },
   };
 }
 
@@ -1151,7 +1202,7 @@ export default {
   retro: true, era: 'nextgen', pal: 'grape',
   w: 300, h: 300, maxW: 600, maxH: 420,
   goal: 1500, reward: 25, music: 'tense',
-  hint: 'Move on the left, swipe on the right to turn, and follow the green arrows to the lift (tap DUAL for one-thumb play).',
+  hint: 'Move with one thumb, swipe with the other to turn, and follow the green arrows to the lift (tap DUAL for one-thumb play).',
   traits: ['theme:military', 'genre:fps'],
   make,
 };

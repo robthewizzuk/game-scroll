@@ -23,7 +23,8 @@ on:
   # in android-apk.yml: this is the same project, built the stricter way.)
   pull_request:
     paths: ['android/**', 'plugins/**', 'capacitor.config.json', 'package.json', 'package-lock.json', 'resources/**',
-            'ml-models/**', 'src/kit/npu-files.js', 'scripts/qnn-pin.mjs', '.nvmrc', '.github/workflows/android-play.yml']
+            'ml-models/**', 'src/kit/npu-files.js', 'scripts/qnn-pin.mjs', 'scripts/release-status.mjs',
+            'scripts/game-services.mjs', 'src/kit/platform-ids.js', '.nvmrc', '.github/workflows/android-play.yml']
   workflow_dispatch:
     inputs:
       track:
@@ -76,6 +77,8 @@ jobs:
         run: node scripts/qnn-pin.mjs --check
 
       - name: Build the web app
+        env:
+          GS_RELEASE: '1'
         run: npm run build
 
       - name: Copy it into the Android project
@@ -116,7 +119,10 @@ jobs:
           cp android/app/build/outputs/mapping/release/mapping.txt mapping.txt
           ls -l game-scroll.aab
           echo "### App bundle" >> "$GITHUB_STEP_SUMMARY"
-          echo "Version code **${GITHUB_RUN_NUMBER}**, $(du -m game-scroll.aab | cut -f1) MB, signed: **${{ steps.key.outputs.signed || 'false' }}**" >> "$GITHUB_STEP_SUMMARY"
+          echo "Version code **${GITHUB_RUN_NUMBER}**, $(du -m game-scroll.aab | cut -f1) MB. AAB upload key configured **${{ steps.key.outputs.signed || 'false' }}**." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the packaged catalogue reader and Play Games configuration
+        run: node scripts/release-status.mjs game-scroll.aab ${{ github.ref == 'refs/heads/main' && steps.key.outputs.signed == 'true' && '--publishing' || '' }}
 
       # Qualcomm's NPU libraries (QNN) are only in the on-demand module android/qnn (as files the app copies
       # out and checks), which Play sends to a phone only when the app asks (plugins/npu QnnRuntime.java),
@@ -192,8 +198,14 @@ jobs:
           # A merge whose commit message says [urgent update] goes out at priority 5 (src/update.js).
           URGENT: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[urgent update]') }}
         run: |
-          if [ "$SIGNED" != true ]; then echo "::notice::Bundle is unsigned (no upload key yet): not uploading. Setup: docs/google-play.md"; exit 0; fi
-          if [ -z "$PLAY_SERVICE_ACCOUNT_JSON" ]; then echo "::notice::No PLAY_SERVICE_ACCOUNT_JSON secret yet: download game-scroll.aab from this run and upload it by hand. Setup: docs/google-play.md"; exit 0; fi
+          if [ "$SIGNED" != true ]; then
+            echo "Google Play upload skipped. AAB signing key missing. See docs/google-play.md." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -z "$PLAY_SERVICE_ACCOUNT_JSON" ]; then
+            echo "Google Play upload skipped. Publisher authentication missing. The signed AAB is available to download. See docs/google-play.md." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [ "$URGENT" = true ]; then PRIORITY=5; fi
           node scripts/play-upload.mjs game-scroll.aab --track "$TRACK" --status "$STATUS" --priority "$PRIORITY" \
             --mapping mapping.txt --name "1.0.${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})"

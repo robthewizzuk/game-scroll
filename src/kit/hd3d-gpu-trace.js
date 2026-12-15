@@ -1058,7 +1058,7 @@ export function traceFrame(ch, w, h, scale, { cut = false, f = null, ref = false
   }
   const e = ch.scene.environment; if (e) for (const n of ch.trEnvs || []) if (n.value !== e) n.value = e;
 }
-export function traceDispose(ch) { ch.trH?.renderTarget?.dispose(); if (ch.trG) ch.trG.dispose(); else ch.trT?.renderTarget?.dispose(); ch.trH = ch.trT = ch.trG = ch.trU = ch.trEnvs = null; }
+export function traceDispose(ch) { ch.trH?.dispose(); if (ch.trG) ch.trG.dispose(); else ch.trT?.dispose(); ch.trH = ch.trT = ch.trG = ch.trU = ch.trEnvs = null; }
 // bounce light from the same rays (v.liveBounce = 'traced'), in this part with them
 export { TracedBounce } from './hd3d-gpu-bounce.js';
 // the light cache for the whole world (computers), read by the reflections and the bounce light above

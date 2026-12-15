@@ -8,6 +8,11 @@ Without WebGPU the liquid runs on the CPU with 300 (low), 800 (mid) or 1,400 (to
 game's `update()` inside its budget on a phone of that class (`Fluid.max()` is this phone's number). Its
 foam colours and shader are made with it, so the first splash builds nothing.
 
+To light a flat floor from shallow lava, use `const light = v.surfaceBounce?.({ spacing: .4, bounces: 0 })`
+and `light?.add(floor).fromFluid(floor, fluid, { intensity: 6, height: .3, reach: 1.6 })` before drawing.
+Use a horizontal plane with its own standard material. The glow follows the existing drop positions,
+including drops off screen, on either renderer. See [Light on fixed surfaces](../nextgen-3d.md#light-on-fixed-surfaces).
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
@@ -93,7 +98,7 @@ From [Water you can disturb](../maker-kit.md#water-you-can-disturb):
 
 1 game uses it (`node scripts/examples.mjs gs.fluid` lists them). The shortest:
 
-`src/games/lava-gate.js` (Lava Gate, Next Gen · Strategy, 799 lines):
+`src/games/lava-gate.js` (Lava Gate, Next Gen · Strategy, 821 lines):
 
 ```js
 const { Keys } = gs.controls;
@@ -102,6 +107,8 @@ const { Fluid } = gs.fluid;
   // Fluid simulation + solids + drains (all created ONCE).
   fluid = new Fluid(v, { box: BOX, volume: 3.6, kind: 'lava', shadows: false, drops: Fluid.max() > 3000 ? undefined : 175 });
   fluid.ground(groundHeight);
+// …
+  bounce?.add(terrain).fromFluid(terrain, fluid, { intensity: 56, height: .35, reach: 1.55 });
   tap = fluid.pour({ x: 0, y: 2.35, z: -2.55, dir: [0, -0.72, 0.69], rate: 0.95, speed: 3.1, spread: 0.08, r: 0.24, on: false });
 // …
 

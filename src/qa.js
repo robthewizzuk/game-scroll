@@ -13,8 +13,7 @@
 //   phone's frame times): never other players' views, skips, stutters or crashes. Those are on the report page
 //   (docs/crash-reports.md), and the feed's ranking reads everyone's plays without showing them (src/feedsignals.js).
 // - BENCHED games are hidden for everyone (still in the code, waiting for a fix or a delete).
-import { store } from './util.js';
-import { progress } from './kit/progress.js';
+import { progress, entryKey, saveMap, localSection, editTime, rebaseTime } from './kit/progress.js';
 import { perf } from './perf.js';
 import { STEER } from './kit/steering.js';
 import { steerState } from './steer.js';
@@ -26,31 +25,59 @@ import { hitches, hitchLine } from './hitches.js';
 export const BENCHED = new Set(['ar-lab']);
 
 const K = 'gs_qa';
-let db = store.get(K, {});            // { [id]: { r: 1|-1|0, t: when r last changed, plays, secs } }
-const save = () => store.set(K, db);
-const row = id => (db[id] ||= { r: 0, t: 0, plays: 0, secs: 0 });
+// Early installs kept exactly r, plays and secs. They can still turn up in a
+// cloud copy. A missing rating time means "before any dated rating".
+const ratings = localSection(K, {}, rows => Object.values(rows).every(row => saveMap(row)
+  && Object.keys(row).length === (Object.hasOwn(row, 't') ? 4 : 3)
+  && [-1, 0, 1].includes(row.r) && [row.t === undefined ? 0 : row.t, row.plays, row.secs].every(n => Number.isSafeInteger(n) && n >= 0)),
+  foldRatings, () => revision);
+const db = ratings.value, edits = new Map();
+let revision = 0;
+const save = () => ratings.save(db);
+const blank = () => ({ r: 0, t: 0, plays: 0, secs: 0 });
+for (const [id, x] of Object.entries(db)) if (x.t === undefined) db[id] = { ...blank(), ...x };
+const row = id => (db[id] ||= blank());
 
-export const rating = id => db[id]?.r || 0;
-export const stats = id => db[id] || { r: 0, t: 0, plays: 0, secs: 0 };
-export function setRating(id, r) { const x = row(id); x.r = r; x.t = Date.now(); save(); }
+export const rating = id => entryKey(id) && db[id]?.r || 0;
+export const stats = id => entryKey(id) && db[id] || blank();
+export function setRating(id, r) {
+  if (!entryKey(id) || ![-1, 0, 1].includes(r)) return;
+  if (ratings.refresh() === false) return;
+  const x = row(id), t = editTime(x.t);
+  if (t === null) return;
+  x.r = r; x.t = t;
+  edits.set(id, ++revision); save(); progress.dirty();
+}
 
 /* ---------- sync without a server ----------
    ratingsSnapshot() is a small JSON-able object to put inside the player's cloud save
    (Game Center / Play Games saved games). mergeRatings() folds in a snapshot from another
    device: the newer rating per game wins, play counts take the max. Safe to call repeatedly. */
 export const ratingsSnapshot = () => JSON.parse(JSON.stringify(db));
-export function mergeRatings(other) {
-  if (!other || typeof other !== 'object') return;
+export const mergeRatings = ratings.merge;
+function foldRatings(other, mark) {
+  if (!other || typeof other !== 'object') return db;
   for (const [id, o] of Object.entries(other)) {
+    if (!entryKey(id) || !o || typeof o !== 'object') continue;
     const x = row(id);
-    if ((o.t || 0) > (x.t || 0)) { x.r = o.r || 0; x.t = o.t; }
+    if ((o.t || 0) > x.t || (!x.t && !x.r && o.r)) {
+      if (edits.get(id) > mark) x.t = rebaseTime(o.t);
+      else { x.r = o.r || 0; x.t = o.t || 0; }
+    }
     x.plays = Math.max(x.plays, o.plays || 0); x.secs = Math.max(x.secs, o.secs || 0);
   }
-  save();
+  return db;
 }
 // (a game the phone and driver steering list hides on this device, src/steer.js: it misbehaves here)
 export const isHidden = id => BENCHED.has(id) || rating(id) === -1 || STEER.games.get(id)?.hide === true;
-export function logRound(id, ms) { const x = row(id); x.plays++; x.secs = Math.round(x.secs + ms / 1000); save(); }
+export function logRound(id, ms) {
+  if (!entryKey(id) || !Number.isFinite(ms)) return;
+  if (ratings.refresh() === false) return;
+  const x = row(id);
+  x.plays = Math.min(Number.MAX_SAFE_INTEGER, x.plays + 1);
+  x.secs = Math.min(Number.MAX_SAFE_INTEGER, Math.round(x.secs + Math.max(0, ms) / 1000));
+  save(); progress.dirty();
+}
 
 /* ---------- toast with undo ---------- */
 let toastEl, toastT;
@@ -132,4 +159,4 @@ export function openPanel(games, best, onChange) {
 }
 
 // Ride along in the Game Center / Play Games cloud save so hearts and Meh follow you between devices.
-progress.section('ratings', { snapshot: ratingsSnapshot, merge: mergeRatings });
+progress.section('ratings', ratings);

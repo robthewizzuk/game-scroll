@@ -1,0 +1,95 @@
+<!doctype html><meta charset="utf-8"><title>Game Scroll · Surface light</title>
+<script type="module">
+// WebGL and WebGPU. Pixel probes use the world positions they measure.
+// Keep the liquid itself out of the picture so only transferred light can change it.
+import gs, { loadParts } from '../../src/gamescroll.js';
+import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
+import { bounceRoom } from './bounce-room.js';
+
+const Q = new URLSearchParams(location.search), gpu = Q.has('gpu');
+const W = +(Q.get('w') || 240), H = +(Q.get('h') || 320);
+const checks = [], info = {}, out = {};
+const check = (name, ok, note) => checks.push({ name, ok: !!ok, note: JSON.stringify(note) });
+const frame = () => new Promise(r => requestAnimationFrame(r));
+try {
+  const backend = gpu ? 'webgpu' : 'webgl';
+  setGpuPick(backend);
+  await loadParts();
+  if (gpu && !await prepareGPU()) throw Error('No WebGPU adapter');
+  const T = gs.THREE, HD = window.__hd, { room, draw, at, px, lum, SPOTS } = bounceRoom(gs, W, H, Q);
+  HD.force = 2; HD.upscale = false; HD.grain = 0; HD.still = false; HD.hold = false; HD.traced = false;
+  const read = (s, p, world) => {
+    const [x,y] = at(s,world);
+    if (x < 3 || y < 3 || x >= W-3 || y >= H-3) throw Error('Probe outside the image ' + world);
+    return px(p,[x,y]);
+  };
+  async function sample(s, name, frames = 2) {
+    let d;
+    for (let i=0; i<frames; i++) { d = draw(s); await frame(); }
+    out[name] = s.c.toDataURL();
+    return d;
+  }
+  const S = room('surfaces'), v = S.v, L = v._surfaceLight, I = L.info;
+  const brightness = pixels => Math.round(lum(read(S,pixels,SPOTS.ceiling)));
+  v.cam.position.set(0,1.5,6.3); v.cam.lookAt(0,1.5,0);
+  v.cam.fov = 360 / Math.PI * Math.atan(.435 * H / W);
+  v.cam.updateProjectionMatrix();
+  const wide = brightness(await sample(S,'wide',12));
+  info.backend = HD.info.backend;
+  check('one light map per receiver, no screen or traced lighting', info.backend === backend && !HD.info.ssgi &&
+    !HD.info.bounce?.on && !HD.info.trace?.on && I.uploads === 5 && I.patches <= 320 && I.bytes < 1600, I);
+  v.cam.fov = 360 / Math.PI * Math.atan(.22 * H / W);
+  v.cam.updateProjectionMatrix(); v.cut();
+  const crop = await sample(S,'cropped',4), narrow = brightness(crop);
+  check('camera cut has no relight work or history loss', I.builds === 1 && I.updates === 1 && Math.abs(narrow-wide) < 10,[wide,narrow,I.updates]);
+  const wall = v.scene.children.find(m => m.material?.name === 'red wall'), saved = wall.material.color.clone();
+  const left = [-1.1,1.6,-1.94], tint = d => { const c = read(S,d,left); return c[0] - c[2]; };
+  wall.material.color.set('#105aff');
+  const blue = await sample(S,'blue');
+  check('the wall outside the field of view changes reflected colour', at(S,[-1.94,1.5,-1.94])[0]<0 && tint(crop)>tint(blue)+8,
+    [read(S,crop,left),read(S,blue,left)]);
+  wall.material.color.copy(saved);
+  const strength = S.sun.intensity;
+  S.sun.intensity = 0;
+  const dark = brightness(await sample(S,'dark'));
+  S.sun.intensity = strength;
+  const restored = brightness(await sample(S,'restored'));
+  check('switching the sun off and on takes no convergence time', dark+30 < narrow && Math.abs(restored-narrow)<3 &&
+    I.builds===1 && I.updates===4,[narrow,dark,restored,I.updates]);
+  L.strength=0;
+  const plain = brightness(await sample(S,'direct'));
+  check('an unlit ceiling gains indirect light', plain + 40 < narrow && narrow < 235, [plain,narrow]);
+  info.set = { ...I };
+  const receivers = L.panels.map(p=>p.mesh);
+  L.remove();
+  const removed = brightness(await sample(S,'removed',12));
+  check('removal releases the lighting and UV channel', Math.abs(removed-plain)<3 &&
+    receivers.every(m=>!m.material.lightMap && !m.geometry.attributes.uv1),[plain,removed]);
+  v.free();
+
+  const flat = new gs.hd.HDView({ bg:'#101422', fog:0, env:0, amb:.04 });
+  flat.cam.position.set(0,5,1); flat.cam.lookAt(0,0,0); flat.cam.fov=60;
+  flat.cam.updateProjectionMatrix();
+  const mesh = new T.Mesh(new T.PlaneGeometry(4,4,8,8).rotateX(-Math.PI/2),gs.hd.pbr('#999999',{ rough:.9 }));
+  flat.scene.add(mesh);
+  const fluid = new gs.fluid.Fluid(null,{ box:[-2,0,-2,2,2,2], kind:'lava', seed:7, drops:300, volume:.6, gpu:false });
+  const glow = flat.surfaceBounce({ spacing:.25, bounces:0 }).add(mesh).fromFluid(mesh,fluid,{ reach:1.25,intensity:8 });
+  const c = document.createElement('canvas'); c.width=W; c.height=H;
+  const F = { v:flat,c,x:c.getContext('2d',{ willReadFrequently:true }) };
+  const probe = d => [-1,1].map(x => read(F,d,[x,0,0])[0]);
+  const before = probe(await sample(F,'dry',12));
+  fluid.splash(-1,.3,0,{ amount:.3 });
+  const a = probe(await sample(F,'left'));
+  fluid.clear().splash(1,.3,0,{ amount:.3 });
+  const b = probe(await sample(F,'right'));
+  fluid.clear();
+  const after = probe(await sample(F,'empty'));
+  check('only the bank near the hot fluid lights up', a[0]>a[1]+40 && b[1]>b[0]+40, [before,a,b]);
+  check('a drain leaves no glow, even at the same game time', before.every((x,i)=>Math.abs(x-after[i])<2) &&
+    glow.info.builds===1 && glow.info.updates===4, [before,after,glow.info]);
+  info.fluid = { ...glow.info };
+  flat.free(); fluid.free();
+  check('closing the view releases the floor map', mesh.material.lightMap == null);
+} catch (e) { window.result = { error:e.stack || String(e) }; }
+window.result ||= { checks,info,out };
+</script>

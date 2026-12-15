@@ -16,7 +16,7 @@ import { material } from './materials.js';
 import { looks } from '../looks.js';
 import { pbr } from '../hd3d.js';
 import { pause, built, loading } from '../slices.js';
-import { solidify, solidPicture, SOLID_LEAVES } from './solid-cards.js';
+import { solidify, solidLevels, solidPicture, SOLID_LEAVES } from './solid-cards.js';
 
 const TAU = Math.PI * 2, GOLD = 2.39996323, UP = new Vector3(0, 1, 0);
 const rand = seed => { let s = (Math.imul(seed + 1, 2654435761) >>> 0) % 2147483647 || 7; return () => (s = (s * 16807) % 2147483647) / 2147483647; };
@@ -332,7 +332,12 @@ function leafMat(pic, colour, wind, clock, sway, part, solid = false) {
 }
 const plainMats = new Map();
 // a part's leaves as solid shapes (made once and kept with it, at part[2]; null: its picture stays a cut-out, or SOLID_LEAVES is off)
-const solidOf = (part, pic) => { if (!SOLID_LEAVES.on) return null; if (part[2] === undefined) part[2] = solidify(part[0], plantTexture(pic), pic); return part[2]; };
+function solidOf(part, pic, cityLod = false) {
+  if (!SOLID_LEAVES.on) return null;
+  if (part[2] === undefined) part[2] = solidify(part[0], plantTexture(pic), pic, 0, true);
+  if (part[2] && !cityLod) solidLevels(part[2]);   // including a cached plant first made for city props
+  return part[2];
+}
 const plain = (c, rough = .7) => { const k = c + rough; if (!plainMats.has(k)) { const m = pbr(c, { rough }); m.vertexColors = true; plainMats.set(k, m); } return plainMats.get(k); };
 
 /**
@@ -343,7 +348,7 @@ const plain = (c, rough = .7) => { const k = c + rough; if (!plainMats.has(k)) {
  * a colour), reeds (blades, cattails), flowers (stems, petals), lily (pads, blooms, petals, spread).
  * clock: the shared sway clock ({ lkTime, lkWind }), tick: the onBeforeRender that moves it (trees.js).
  */
-export function plant(kind, o, clock, tick) {
+export function plant(kind, o, clock, tick, prepare = null) {
   const K = KIND[kind], { seed = 0, height = K.height, leaves = K.leaves, bark = K.bark, wind, bend } = o, part = fieldOf(bend);
   const key = JSON.stringify([kind, seed, height, leaves, bark, o.lean, o.fronds, o.dead, o.fruit, o.skirt, o.trunk, o.branches, o.knees, o.moss, o.blades, o.cattails, o.stems, o.petals, o.pads, o.blooms, o.spread]);
   let parts = made.get(key);
@@ -363,11 +368,15 @@ export function plant(kind, o, clock, tick) {
     if (made.size >= 48 && !loading()) made.delete(made.keys().next().value);
     made.set(key, parts); built();
   }
+  if (prepare) {
+    if (parts.leaves[2] === undefined) prepare(parts.leaves[0], plantTexture(K.pic), K.pic);
+    return;
+  }
   const out = new Group(); out.name = 'tree:' + kind; out.userData.tree = kind; out.userData.fronds = parts.list;
   for (const [name, part] of [['branches', parts.trunk], ['leaves', parts.leaves], ['fruit', parts.fruit], ['flowers', parts.flowers], ['moss', parts.moss]]) {
     if (!part) continue;
     // (leaves, petals and moss as solid shapes where their picture allows, solid-cards.js: made once, part[0] stays the cards)
-    const pic = name === 'leaves' ? K.pic : name === 'flowers' ? 'petals' : name === 'moss' ? 'moss' : null, solid = pic ? solidOf(part, pic) : null;
+    const pic = name === 'leaves' ? K.pic : name === 'flowers' ? 'petals' : name === 'moss' ? 'moss' : null, solid = pic ? solidOf(part, pic, o.cityLod) : null;
     const mat = name === 'leaves' ? leafMat(K.pic, leaves, wind, clock, K.sway, fieldOf(bend), !!solid) : name === 'flowers' ? leafMat('petals', '#ffffff', wind, clock, K.sway, fieldOf(bend), !!solid) : name === 'moss' ? leafMat('moss', typeof o.moss === 'string' ? o.moss : '#9aa684', wind, clock, .12, fieldOf(bend), !!solid) : part[1];
     const m = new Mesh(solid || part[0], mat); m.name = name; m.castShadow = kind !== 'lily'; m.receiveShadow = true; if (solid) m.userData.noAO = true;   // (no shade from the screen, as cut-outs: solid-cards.js)
     if (name !== 'branches' && name !== 'fruit') m.onBeforeRender = tick;

@@ -8,6 +8,7 @@
 import { Loft, ready, smin, smax, lumps, ss, bump } from './field.js';
 import { GROOMS, groomOf, groomBody, groomKeep, GROOM_STAMP } from './human-groom.js';
 import { R as REC, T as KT } from './sculpt-core.js';
+import { sculptAtan2, sculptHypot2 } from './sculpt-math.js';
 import { fitAt, FIT_MAX, FIT_DATA, FIT_KIN, kinTable } from './human-fit.js';
 import { row as slice, shoulderRows, neckRows, neckOpening, EGG } from './human-body.js';
 import { gnmHead, gnmAged, gnmLean, LEAN0, gnmMarks, EYE_LONG, EYE_UP, meshField, GNM_HASH } from './human-gnm.js';
@@ -559,7 +560,7 @@ export const outside = L => {
   const HL = [], HH = [];
   for (let j = 0; j < n; j++) { let l = 1e9, hh = -1e9; for (let i = mx(0, j - 16), e = Math.min(n, j + 17); i <= e; i++) { l = Math.min(l, Q[i][1]); hh = mx(hh, Q[i][1]); } HL.push(l); HH.push(hh); }
   const m = (x, y, z) => {
-    const deg = Math.atan2(abs(x), z - z0) * 180 / PI, h = y - y0, s = deg * R, j = Math.min(n - 1, Math.floor(deg / STEP)), i0 = mx(0, j - 16), i1 = Math.min(n, j + 17); let best = 9e-4;
+    const deg = sculptAtan2(abs(x), z - z0) * 180 / PI, h = y - y0, s = deg * R, j = Math.min(n - 1, Math.floor(deg / STEP)), i0 = mx(0, j - 16), i1 = Math.min(n, j + 17); let best = 9e-4;
     const off = mx(h - HH[j], HL[j] - h);
     if (off > 0 && off * off > best * (1 + 1e-9)) { const a = Q[j], b = Q[j + 1]; return h > a[1] + (b[1] - a[1]) * (s - a[0]) / (b[0] - a[0]) ? -Math.sqrt(best) : Math.sqrt(best); }
     // (the nearest of the line's pieces within 16 either side: out from the piece the point is level with, each way, until a piece is
@@ -597,8 +598,8 @@ function hairShape(base, th, fem, soft = false, big = false, onto = null, wob = 
       // out from the crown on top and down the sides and the back, as the strands painted on it do: human.js)
       // (soft: a real face's, whose hair has strips over it, human-hair.js: it thins out to nothing at the hairline, as hair does, with no
       // ledge for the strips to stand on; else it ends a few millimetres thick, the edge of a clean sculpted shape)
-      const hy = y - y0, top = ss(-.01, .1, hy), tk = ss(.05, .09, hy), deg = Math.atan2(abs(x), z - z0) * 180 / PI, inn = ss(0, soft ? -.025 : -.02, e);
-      const lock = (tk * (lumps(deg * .4, 3.1, 5.5) * .0019 + lumps(deg * .14, 6.1, 2.2) * .0015) * ss(.012, .045, hyp(x, z - z0)) + (1 - tk) * lumps(deg * .45, y * 12, 7.5) * .0011);
+      const hy = y - y0, top = ss(-.01, .1, hy), tk = ss(.05, .09, hy), deg = sculptAtan2(abs(x), z - z0) * 180 / PI, inn = ss(0, soft ? -.025 : -.02, e);
+      const lock = (tk * (lumps(deg * .4, 3.1, 5.5) * .0019 + lumps(deg * .14, 6.1, 2.2) * .0015) * ss(.012, .045, sculptHypot2(x, z - z0)) + (1 - tk) * lumps(deg * .45, y * 12, 7.5) * .0011);
       const T0 = (th[1] + (th[0] - th[1]) * top) * (1 - .4 * ss(-.02, -.06, hy)), T = T0 * inn + (soft ? .0006 : mx(.45 * T0, Math.min(T0, .0032))) * (1 - inn) + lock * (.3 + .7 * inn) * Math.min(1, th[0] / .008);
       return smax(d - T, e, .0035);
     },

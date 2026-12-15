@@ -38,20 +38,23 @@ form a row you reorder by dragging.
 
 1 game uses it (`node scripts/examples.mjs gs.drag` lists them). The shortest:
 
-`src/games/hand-sort.js` (Hand Sort, Casual · Cards, 101 lines):
+`src/games/hand-sort.js` (Hand Sort, Casual · Cards, 110 lines):
 
 ```js
 const { sfx, notes } = gs.sound;
 const { Drag } = gs.drag;
+// …
+  let drag, rule, hand, drags, round, score, time, tmax, t, banner;
+  const ordered = () => { const o = drag.order; return o.every((p, i) => i === 0 || rule.cmp(o[i - 1], p) <= 0); };
 // …
     const ch = (H - 210) / n - 6, cw = Math.min(W - 80, 230);
     drag = new Drag({ list: { x: W / 2, y: 150, gap: 6, axis: 'y' } });
 // …
     hand = shuffle(hand);
     for (const c of hand) drag.piece({ ...c, x: W / 2, y: 150, w: cw, h: ch });
-    if (ordered()) { const ps = drag.order; [ps[0].index, ps[1].index] = [ps[1].index, ps[0].index]; drag.layout(); }
+    for (let tries = 0; ordered() && tries < 20; tries++) { const ps = drag.order, a = Math.random() * ps.length | 0; let b = Math.random() * ps.lengt
 // …
-    drags = 0; tmax = time = 8 + n * 2.4;
+    drags = 0; tmax = time = K.baseSecs + n * K.secsPerCard;
     drag.on('drop', () => { drags++; sfx(400 + drags * 20, .04, 'triangle', .03); haptic('tick'); check(); }).on('pick', () => { sfx(700, .02, 'square
 // …
         drag.list.x += dx; for (const p of drag.pieces) { p.x += dx; p.home.x += dx; p.h = ch; }
@@ -59,7 +62,4 @@ const { Drag } = gs.drag;
 // …
       feel.update(dt); if (feel.frozen) return;
       t += dt; drag.update(dt);
-// …
-    },
-    down(x, y, id) { if (!banner) drag.down(x, y, id); },
 ```

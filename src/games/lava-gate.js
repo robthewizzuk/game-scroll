@@ -73,6 +73,9 @@ const lamps = [
 
 function setup() {
   v = new HDView({ bg: '#0c080e', fog: 0.032, env: 0.45, amb: 0.35 });
+  // The liquid is the light source. Its own cells follow the flow round
+  // the dividers even on WebGL. Readers without the helper keep the lamps.
+  const bounce = v.surfaceBounce?.({ spacing: .4, bounces: 0 });
   v.wantFlashes();
   v.lampLights(12);
   // a forge: halation round the molten glow, grain, and heat-warm flare
@@ -128,7 +131,7 @@ function setup() {
   }
   floorGeo.computeVertexNormals();
   const basaltMat = pbr('#b9adbd', { tex: basaltTex, rep: [3, 3], rough: 0.78, metal: 0.14 });
-  const terrain = new THREE.Mesh(floorGeo, basaltMat);
+  const terrain = new THREE.Mesh(floorGeo, bounce ? basaltMat.clone() : basaltMat);
   terrain.receiveShadow = true;
   v.scene.add(terrain);
 
@@ -148,6 +151,7 @@ function setup() {
     wall.position.set(sx, 0.96, 1.02);
     wall.castShadow = wall.receiveShadow = true;
     v.scene.add(wall);
+    bounce?.block(wall);
     const cap = new THREE.Mesh(capGeo, bronzeMat);
     cap.position.set(sx, 1.50, 1.02);
     cap.castShadow = true;
@@ -264,6 +268,7 @@ function setup() {
   // Fluid simulation + solids + drains (all created ONCE).
   fluid = new Fluid(v, { box: BOX, volume: 3.6, kind: 'lava', shadows: false, drops: Fluid.max() > 3000 ? undefined : 175 });
   fluid.ground(groundHeight);
+  bounce?.add(terrain).fromFluid(terrain, fluid, { intensity: 56, height: .35, reach: 1.55 });
   tap = fluid.pour({ x: 0, y: 2.35, z: -2.55, dir: [0, -0.72, 0.69], rate: 0.95, speed: 3.1, spread: 0.08, r: 0.24, on: false });
 
   fluid.box({ x: -1.04, y: 0.96, z: 1.02, w: 0.34, h: 1.25, d: 1.78 });

@@ -69,15 +69,27 @@ export function skin8(index, weight, n = weight.length / 4 | 0, wide = false) {
   if (most > 255) wide = true;
   const top = wide ? 65535 : 255, out = wide ? new Uint16Array(n * 8) : new Uint8Array(n * 8), w = [0, 0, 0, 0], q = [0, 0, 0, 0], ord = [0, 1, 2, 3];
   for (let i = 0; i < n; i++) {
+    // Rigid points already have the right order and unit sum.
+    const at = i * 4;
+    if (weight[at] === 1 && weight[at + 1] === 0 && weight[at + 2] === 0 && weight[at + 3] === 0) {
+      out[i * 8] = index[at]; out[i * 8 + 4] = top;
+      continue;
+    }
     let sum = 0; for (let j = 0; j < 4; j++) { const v = weight[i * 4 + j]; w[j] = v > 0 ? v : 0; sum += w[j]; }
     const o = i * 8;
     if (!(sum > 0)) { out[o] = index[i * 4]; out[o + 4] = top; continue; }   // (a point no bone holds follows its first)
     // each weight rounded down, then the 255ths left over given to the ones that lost most by it
     let used = 0; for (let j = 0; j < 4; j++) { w[j] = w[j] / sum * top; q[j] = Math.floor(w[j]); used += q[j]; }
     for (let left = top - used; left > 0; left--) { let b = 0, bd = -1; for (let j = 0; j < 4; j++) { const d = w[j] - q[j]; if (d > bd) { bd = d; b = j; } } q[b]++; w[b] = q[b] - 1; }
-    ord.sort((a, b) => q[b] - q[a] || a - b);
+    // Four influences, usually already ordered. Stable insertion keeps
+    // equal quantized weights in the original joint order.
+    for (let j = 1; j < 4; j++) {
+      let k = j;
+      while (k && q[j] > q[ord[k - 1]]) { ord[k] = ord[k - 1]; k--; }
+      ord[k] = j;
+    }
     for (let j = 0; j < 4; j++) { const k = ord[j]; out[o + j] = q[k] ? index[i * 4 + k] : 0; out[o + 4 + j] = q[k]; }
-    ord[0] = 0; ord[1] = 1; ord[2] = 2; ord[3] = 3;
+    ord[0] = 0;
   }
   return { array: out, top };
 }

@@ -5,18 +5,13 @@
 // and in tests there is no stamp and nothing is kept (a file edited there must never be drawn from a mesh made before).
 // Kit use only.
 
-const DB = 'gs-sculpts', BYTES = 32 << 20;
+import { cacheStore } from '../cache-store.js';
+import { CACHE_BYTES, cachePut } from '../cache-budget.js';
+const DB = 'gs-sculpts', BYTES = CACHE_BYTES.sculpts;
 let VERSION = typeof __GS_SCULPT_MESH__ === 'string' ? __GS_SCULPT_MESH__ : null;   // eslint-disable-line no-undef
-let dbp = null, index = null, warming = null;   // index: id -> { t, bytes } of what is kept (read once, at warm())
+let index = null, warming = null;   // index: id -> { t, bytes } of what is kept (read once, at warm())
 
-const open = () => dbp ||= new Promise(res => {
-  try {
-    const rq = indexedDB.open(DB, 1);
-    rq.onupgradeneeded = () => { rq.result.createObjectStore('shapes'); rq.result.createObjectStore('when'); };
-    rq.onsuccess = () => res(rq.result); rq.onerror = rq.onblocked = () => res(null);
-  } catch (e) { res(null); }
-});
-const tx = (db, mode, fn) => new Promise(res => { try { const t = db.transaction(['shapes', 'when'], mode), r = fn(t.objectStore('shapes'), t.objectStore('when')); t.oncomplete = () => res(r?.result); t.onerror = t.onabort = () => res(null); } catch (e) { res(null); } });
+const { open, tx } = cacheStore(DB, ['shapes', 'when']);
 
 // a key (all a shape depends on, as JSON) to a short id: two 32-bit FNV-1a hashes and its length
 function idOf(key) {
@@ -30,11 +25,13 @@ const good = a => !!a && arraysOf(a).every(p => p && p.P?.length > 0 && p.P.leng
 
 /** Reads which shapes are kept (the 3D parts wait for this while loading; never rejects). */
 export function warm() {
-  if (!VERSION || typeof indexedDB === 'undefined') return Promise.resolve();
+  if (!VERSION) return Promise.resolve();
   return warming ||= (async () => {
     const db = await open(); if (!db) return;
-    const keys = await tx(db, 'readonly', (s, w) => w.getAllKeys()), when = await tx(db, 'readonly', (s, w) => w.getAll());
-    if (!keys || !when) return;
+    // Another tab may be writing. Read keys and sizes from the same snapshot.
+    const rows = await tx(db, 'readonly', (s, w) => ({ result: [w.getAllKeys(), w.getAll()] }));
+    if (!rows) return;
+    const [keys, when] = rows.map(r => r.result);
     const own = new Map(), old = [];
     keys.forEach((k, i) => (String(k).startsWith(VERSION + ':') && when[i]?.bytes ? own.set(k, when[i]) : old.push(k)));
     if (old.length) tx(db, 'readwrite', (s, w) => { for (const k of old) { s.delete(k); w.delete(k); } });   // made by other workings: never used again
@@ -48,6 +45,7 @@ export async function get(key) {
   if (!has(key)) return null;
   const db = await open(), id = idOf(key); if (!db) return null;
   const a = await tx(db, 'readonly', s => s.get(id));
+  if (a === null) return null;   // A timed-out or aborted read tells us nothing about the saved mesh.
   if (!good(a)) { index.delete(id); tx(db, 'readwrite', (s, w) => { s.delete(id); w.delete(id); }); return null; }
   const e = index.get(id); if (e) { e.t = Date.now(); tx(db, 'readwrite', (s, w) => w.put(e, id)); }   // used just now: the last to be thrown away
   return a;
@@ -58,13 +56,8 @@ export async function put(key, a) {
   const db = await open(); if (!db) return;
   const id = idOf(key), e = { t: Date.now(), bytes: sizeOf(a) };
   if (e.bytes > BYTES / 4) return;
-  index.set(id, e);
-  await tx(db, 'readwrite', (s, w) => { s.put(a, id); w.put(e, id); });
-  let total = 0; for (const v of index.values()) total += v.bytes;
-  if (total <= BYTES) return;
-  const drop = [];
-  for (const [k, v] of [...index].sort((x, y) => x[1].t - y[1].t)) { if (total <= BYTES * .85) break; if (k === id) continue; total -= v.bytes; drop.push(k); index.delete(k); }
-  tx(db, 'readwrite', (s, w) => { for (const k of drop) { s.delete(k); w.delete(k); } });
+  const dropped = keys => { for (const k of keys) index.delete(k); };
+  if (await cachePut(db, 'sculpts', id, a, e.bytes, { dropped })) index.set(id, e);
 }
 /** What is kept: { shapes, bytes } (for the second-start check and tests). */
 export const kept = () => { let bytes = 0; for (const v of index?.values() || []) bytes += v.bytes; return { shapes: index?.size || 0, bytes }; };

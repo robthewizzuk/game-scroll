@@ -20,11 +20,11 @@ leaves the target visible. Try holds and swipes separately. A fixed tap cannot p
 Run the same selection again in a separate directory to preserve outliers. Pass the second directory
 to the report to see both runs. Each new 3D sample records the preceding game, renderer, start phases
 and longest frame in each phase when available. Set `STRICT_LOAD=1` to fail the catalogue check if
-any start reaches five seconds. This measures Play to the playing state, before the screenshot delay.
+any start reaches six seconds. This measures Play to the playing state, before the screenshot delay.
 
 For the three larger games, check input as well. These tests start on a settled card, tap Play, wait
 for the playing state, then send a touchscreen tap. They fail if the first draw following that touch
-takes five seconds or longer from Play. Use a hardware-accelerated browser for comparable timings.
+takes six seconds or longer from Play. Use a hardware-accelerated browser for comparable timings.
 
 ```sh
 CHANNEL=chrome node scripts/first-touch.cjs

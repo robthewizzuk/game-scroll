@@ -26,6 +26,52 @@ import assert from 'node:assert/strict';
   console.log('occlusion culling: behind, front, beside, over the top, camera in a box ok');
 }
 
+// A camera in another district can have exactly the same drawing coordinates.
+// Only buildings at its current world location may occlude a mesh.
+{
+  const { Occlusion } = await import('../../src/kit/occlusion.js');
+  const { occludeFrame, occludeDrop, depthBack } = await import('../../src/kit/occlude.js');
+  const { ORIGIN } = await import('../../src/kit/origin.js');
+  const { Scene, PerspectiveCamera, Mesh, BoxGeometry, WebGPUCoordinateSystem } = await import('three');
+  const old = ORIGIN.clone();
+  const scene = new Scene(), cam = new PerspectiveCamera(60, 1, .1, 500);
+  cam.position.set(0, 1.6, 10);
+  const behind = new Mesh(new BoxGeometry(1, 1, 1));
+  behind.position.set(0, 1.5, -5);
+  scene.add(behind);
+  const wall = { x0: -5, x1: 5, y0: 0, y1: 4, z0: -.5, z1: .5 };
+  const occlusion = new Occlusion().set([wall]), view = { scene, occlusion };
+  const frame = () => occludeFrame(view, cam, { W: 320, H: 320, on: true, depth: true, sleep: false });
+  try {
+    for (const gpu of [false, true]) {
+      if (gpu) { cam.coordinateSystem = WebGPUCoordinateSystem; cam.updateProjectionMatrix(); }
+      ORIGIN.set(0, 0, 0);
+      const first = frame();
+      assert.ok(view.occAuto.hide.includes(behind), 'a local wall occludes the mesh');
+      ORIGIN.set(1536, 0, -768);
+      frame();
+      assert.equal(view.occAuto.hide.length, 0, 'the wall at the old origin does not hide this district');
+      depthBack(first, new Uint8Array(first.w * first.h * 4));
+      assert.equal(occlusion.src, null, 'a readback from before a move is stale');
+      occlusion.set([{ ...wall, x0: 1531, x1: 1541, z0: -768.5, z1: -767.5 }]);
+      const local = frame();
+      assert.ok(view.occAuto.hide.includes(behind), 'a wall at the new origin occludes the local mesh');
+      assert.equal(occlusion.boxes[0].min.x, 1531, 'listed boxes stay in world coordinates');
+      depthBack(local, new Uint8Array(local.w * local.h * 4));
+      assert.ok(occlusion.src, 'current readback accepted');
+      ORIGIN.set(0, 0, 0);
+      frame();
+      assert.equal(occlusion.src, null, 'the previous depth picture cannot survive a rebase');
+      assert.equal(view.occAuto.hide.length, 0, 'a return trip clears the hidden list');
+      occlusion.set([wall]);
+    }
+  } finally {
+    ORIGIN.copy(old);
+    occludeDrop(view);
+    behind.geometry.dispose(); behind.material.dispose();
+  }
+}
+
 // occlusion culling from the last frame's depth: never hides what can be seen, through camera moves, things moving and things going
 {
   const { Occlusion } = await import('../../src/kit/occlusion.js');

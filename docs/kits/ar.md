@@ -24,54 +24,58 @@ From `src/gamescroll.d.ts` (`ArPart`), where every option and field is described
 
 16 games use it (`node scripts/examples.mjs gs.ar` lists them). The shortest:
 
-`src/games/echo-drums.js` (Echo Drums, AR · Memory, 130 lines):
-
-```js
-const { Particles, pbr, rbox, THREE } = gs.hd;
-const { ARView, arNote, FLOOR } = gs.ar;
-// …
-  function setup() {
-    v = new ARView();
-// …
-    let best = null, bd = 60;
-    for (const d of drums) { const p = d.grp.position, [sx, sy, z] = v.toScreen(p.x, p.y + .25, p.z); const dist = Math.hypot(sx - x, sy - y); if (z <
-// …
-      sticks--; haptic('error'); fx.flash('#ff4060', .3).shake(4); sfx(110, .4, 'sawtooth', .05);
-      if (sticks <= 0) { ended = true; v.off(); sounds.lose(); msg = 'OUT OF STICKS'; ml = 2; api.over(); return; }
-// …
-      if (!v) setup();
-      v.off(); v.recenter(); layout();
-// …
-    update(dt) {
-      v.live(); if (v.calibrating) return;   // finding or lining up the floor: the round waits
-// …
-    draw(c) {
-      v.look();
-      v.draw(c, W, H);
-```
-
-`src/games/ghost-torch.js` (Ghost Torch, AR · Spooky, 138 lines):
+`src/games/ghost-torch.js` (Ghost Torch, AR · Spooky, 169 lines):
 
 ```js
 const { Particles, pbr, THREE } = gs.hd;
 const { ARView, arNote } = gs.ar;
 // …
+    tap: () => { if (ready.go()) { sounds.click(); haptic('light'); } },
+    drag: (x, y, dx, dy) => { ready.go(); v?.drag(-dx, -dy); },
+// …
   function setup() {
     v = new ARView();
+// …
+    m.userData = { mat, eyeMat, arms, mouth, free: false };
+    v.scene.add(m); return m;
 // …
       if (!v) setup();
       v.off(); v.recenter();
 // …
-    update(dt) {
+      if (ended) return;
       v.live(); if (v.calibrating) return;   // finding or lining up the floor: the round waits
 // …
         place(gh);
         const [sx, sy, z] = v.toScreen(gh.m.position.x, gh.m.position.y, gh.m.position.z);
 // …
           drop(gh); ghosts.splice(i, 1);
-          if (candles <= 0) { ended = true; v.off(); sounds.lose(); api.over(); }
+          if (candles <= 0) { ended = true; v.off(); sounds.lose(); return api.over(); }
+```
+
+`src/games/bubble-garden.js` (Bubble Garden, AR · Gentle, 180 lines):
+
+```js
+const { Particles, pbr, THREE } = gs.hd;
+const { ARView, arNote, FLOOR } = gs.ar;
 // …
-    draw(c) {
-      v.look();
-      v.draw(c, W, H);
+  const inBtn = (x, y) => { const b = BTN(); return x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h; };
+  const g = new Gestures({ drag: (x, y, dx, dy) => { if (holding == null) v?.drag(-dx, -dy); } });
+// …
+  function setup() {
+    v = new ARView({ light: 'real' }); _f = new THREE.Vector3();
+// …
+    bubbleMat = pbr('#e8f6ff', { rough: .05, clear: 1, transparent: true, opacity: .4, depthWrite: false, iridescence: 1 });
+    pool = []; for (let i = 0; i < 40; i++) { const m = new THREE.Mesh(bubbleGeo, bubbleMat); m.visible = false; v.scene.add(m); pool.push(m); }
+// …
+      grp.add(pot, rim, dirt, stem, leaf, left, head, petals); grp.traverse(o => { o.castShadow = true; });
+      v.scene.add(grp); buds.push({ grp, head, petals, pointer: { p: grp.position, col: PETAL[i] }, bloom: 0, a: 0, d: 0 });
+// …
+    const m = pool.find(p => !p.visible); if (!m) return;
+    const f = v.forward(_f), e = v.eyePos;
+// …
+      if (!v) setup();
+      v.off(); v.recenter(); stopMic(); mic = null; asked = denied = false; micGen++;
+// …
+      if (ended) return;
+      v.live(); v.look(dt); if (v.calibrating) return;   // finding or lining up the floor: the round waits
 ```

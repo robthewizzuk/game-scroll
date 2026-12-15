@@ -335,7 +335,7 @@ const pickSlot = (routine, h) => routine.find(s => between(h, s.from, s.to)) || 
  * 30 m of where, else { ok: true, done: promise }. pack() / unpack(d): who is held, nothing else (the clock is the rest).
  */
 export class Folk {
-  constructor(town, { count, clock, seed = 1, speed = 1.3, crowd = null, moves = {}, night, routines = {}, ground = null, link } = {}) {
+  constructor(town, { count, clock, seed = 1, speed = 1.3, crowd = null, moves = {}, night, routines = {}, ground = null, link, budget, near } = {}) {
     this.town = town; this.ground = ground; this.speed = speed; this.crowd = crowd; this.moves = { walk: 'walk', idle: 'idle', ...moves };
     this.routines = { ...ROUTINES, ...routines }; this.handlers = {};
     this.links = linksFor(null, link); this.givenClock = clock; this.givenNight = night;
@@ -352,6 +352,16 @@ export class Folk {
     }
     this.people = people;
     if (crowd) for (const p of people) p.member = crowd.add({ x: 0, z: 0, kind: p.id % Math.max(1, crowd.kinds?.length || 1), move: this.moves.idle });
+    // Only drawing may be spread out. The clock, positions, shop arrivals and conversations
+    // still run on every tick. A change of visibility must reach the renderer immediately.
+    this.budget = budget;
+    if (budget) this.jobs = {
+      near: p => p.held > 0 || (p.member && !!p.member.hide !== (p.inside >= 0)) || !near || near(p),
+      show: (p, elapsed) => {
+        this.draw(p, elapsed);
+        if (budget.trace) return { decision: p.doing, route: p.path };
+      },
+    };
     this.settle();
   }
   get clock() { return linked(this.givenClock, this.links, 'clock'); }
@@ -391,6 +401,7 @@ export class Folk {
   }
   /** Everyone where the clock says, at once (after a wait or a load). */
   settle() {
+    this.budget?.clear();
     const h = this.clock?.hour ?? 12;
     for (const p of this.people) {
       const s = this.slotOf(p, h), at = this.place(p, s);
@@ -405,7 +416,7 @@ export class Folk {
     if (this.wasWaiting) { this.wasWaiting = false; this.settle(); }
     const h = C?.hour ?? 12;
     for (const p of this.people) {
-      if (p.held > 0) { p.held -= dt; p.doing = 'talk'; p.moving = false; if (p.face) p.turn = turnTo(p.turn, Math.atan2(p.face.x - p.x, p.face.z - p.z), dt * 5); this.draw(p, dt); if (p.held <= 0) { p.doing = p.slot.do; p.face = null; } continue; }
+      if (p.held > 0) { p.held -= dt; p.doing = 'talk'; p.moving = false; if (p.face) p.turn = turnTo(p.turn, Math.atan2(p.face.x - p.x, p.face.z - p.z), dt * 5); if (!this.budget) this.draw(p, dt); if (p.held <= 0) { p.doing = p.slot.do; p.face = null; } continue; }
       const s = this.slotOf(p, h), changed = s.do !== p.slot?.do || s.at !== p.slot?.at || s.from !== p.slot?.from;
       const patrol = s.at === 'patrol' ? this.patrolSpot(p) : null;
       if (changed || (patrol && patrol.patrol !== p.target?.patrol)) {
@@ -431,8 +442,9 @@ export class Folk {
           p.doing = p.slot.do; this.emit('arrive', p);
         }
       }
-      this.draw(p, dt);
+      if (!this.budget) this.draw(p, dt);
     }
+    this.budget?.update(dt, this.people, this.jobs);
     return this;
   }
   draw(p, dt) {

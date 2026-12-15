@@ -103,6 +103,17 @@ export function sendPyramid(oc) {
 }
 // (a stand-in until the first picture: a set's pass is made before occlusion has one)
 let NO_PYR = null;
+// r187 tracks a binding on every sampled texture it has used, but
+// unlinks just the current one on disposal. A group that switched
+// from the placeholder to a real pyramid can otherwise pin a city.
+export function releasePyramid(r) {
+  if (!r?._bindings?.has || !r._textures?.has) return;
+  for (const tex of [NO_PYR, PYR?.tex]) {
+    if (!tex || !r._textures.has(tex)) continue;
+    const groups = r._textures.get(tex).bindGroups;
+    if (groups) for (const group of groups) if (!r._bindings.has(group)) groups.delete(group);
+  }
+}
 export const pyrTex = () => pyramid().tex || (NO_PYR ||= Object.assign(new DataTexture(new Float32Array(1), 1, 1, RedFormat, FloatType), { minFilter: NearestFilter, magFilter: NearestFilter, generateMipmaps: false, needsUpdate: true }));
 
 // (Pz: the pyramid's texture node, PU: its uniforms; props-merge.js asks it too)
@@ -164,8 +175,18 @@ export function gpuCull(im, levels, group, pad = 0) {
     for (let k = 1; k < L; k++) { const g = levels[k].obj.geometry; if (!g.boundingSphere) g.computeBoundingSphere(); r = Math.max(r, g.boundingSphere.center.distanceTo(c) + g.boundingSphere.radius); }
     U.bc.value.copy(c); U.r0.value = r;
   };
-  const build = r => {
+  const drop = () => {
+    if (nodes) {
+      // runs references these same nodes, once for each culling variant.
+      const { reset, pick, clampF, camLists, mid, otherLists, fading } = nodes;
+      for (const n of [reset, pick, clampF, ...camLists, mid, ...otherLists, ...fading]) n.dispose();
+      nodes = null;
+    }
     for (const m of [...meshes, ...fades]) { m.removeFromParent(); m.dispose(); }
+    meshes = []; fades = [];
+  };
+  const build = r => {
+    drop();
     const sg = subgroupsWanted(r), P = pyramid();
     key = sg ? 's' : 'p';
     cap = Math.max(64, im._capacity || im._instancesArrayCount || 64); fcap = Math.min(cap, FADE_COPIES);
@@ -367,6 +388,6 @@ export function gpuCull(im, levels, group, pad = 0) {
       return { cam: levels.map((_, k) => d[k * 10 + 1]), all: levels.map((_, k) => d[k * 10 + 6]), hidden: levels.map((_, k) => d[HID + k]), fading: levels.map((_, k) => d[FB + k * 5 + 1]) };
     },
     get lastHidden() { return lastHidden; },
-    dispose() { for (const m of [...meshes, ...fades]) { m.removeFromParent(); m.dispose(); } meshes = []; fades = []; for (const u of undo) u(); undo.length = 0; },
+    dispose() { drop(); for (const u of undo) u(); undo.length = 0; },
   };
 }

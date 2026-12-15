@@ -207,9 +207,16 @@ export function mergedProps(scene, material) {
     mesh.userData.gsMergedSets = members.map(mb => mb.im);   // (occlude.js follows the sets themselves)
   };
   // the buffers at the room's sizes, the shaders that read them and the mesh that draws them
+  const drop = () => {
+    // A texture shared by all groups retains the bindings of each live
+    // compute node. Dispose those nodes too, including when the pool grows.
+    if (nodes) for (const n of Object.values(nodes)) n.dispose();
+    nodes = null;
+    if (mesh) { mesh.removeFromParent(); mesh.geometry.dispose(); mesh.material.dispose(); mesh = null; }
+  };
   const alloc = () => {
     seen.asking = false; seen.every = 0;   // (a count asked of the old lists may never come back: ask the new ones on the next frame)
-    if (mesh) { mesh.removeFromParent(); mesh.geometry.dispose(); mesh.material.dispose(); }
+    drop();
     const R = room;
     src = new StorageBufferAttribute(new Float32Array(R.copies * 16), 4);
     col = new StorageBufferAttribute(new Float32Array(R.copies * 4), 4);
@@ -304,6 +311,9 @@ export function mergedProps(scene, material) {
     g.boundingSphere = new Sphere(new Vector3(), 1e9); g.setIndirect(draw, 0);
     mesh = new Mesh(g, makeMaterial(PT, NR, S, C, STr, Er));
     mesh.frustumCulled = false; mesh.castShadow = members[0]?.im.castShadow ?? false; mesh.receiveShadow = members[0]?.im.receiveShadow ?? false;
+    // send() already folds each set's matrixWorld into every copy, including the drawing centre.
+    // Keep this carrier's transform at identity so moving the scene doesn't shift the copies twice.
+    mesh.matrixWorldAutoUpdate = false;
     mesh.name = 'gs-merged ' + (material.name || 'props');
     Object.assign(mesh.userData, { gsTwin: true, gsMerged: true, noLod: true, detail: false, noOcclude: true, noBatch: true, noBake: true, noTrace: true, gsMoved: moved, gsBall: false });
     mesh.onBeforeRender = (rr, sc, camera, geo) => { const main = camera === mainCam; geo.indirectOffset = main ? 0 : 16; if (main) seen.main++; else seen.other++; };
@@ -402,6 +412,6 @@ export function mergedProps(scene, material) {
     async counts(r, who = false) { const d = new Uint32Array(await r.getArrayBufferAsync(draw)), o = { cam: d[1], all: d[5], clusters: pool?.clusters ?? 0, copies, room: ecap };
       if (who) { const st = new Float32Array(await r.getArrayBufferAsync(state)), h = [0, 0, 0]; for (let i = 0; i < copies; i++) h[Math.round(st[i * 4 + 3])]++; o.who = h; o.lv = Array.from(st.slice(0, 16)); }
       return o; },
-    dispose() { for (const mb of members) unwatch(mb); members = []; key = ''; if (mesh) { mesh.removeFromParent(); mesh.geometry.dispose(); mesh.material.dispose(); mesh = null; } nodes = null; room = null; },
+    dispose() { for (const mb of members) unwatch(mb); members = []; key = ''; drop(); room = null; },
   };
 }

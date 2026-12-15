@@ -101,10 +101,10 @@ draw(c) { dg.drawMap(c, 250, 10, 100, 80, { at: hero.position, turn }); }   // o
 
 1 game uses it (`node scripts/examples.mjs gs.gen` lists them). The shortest:
 
-`src/games/beat-crypt.js` (Beat Crypt, Pocket · Rhythm, 719 lines):
+`src/games/beat-crypt.js` (Beat Crypt, Pocket · Rhythm, 722 lines):
 
 ```js
-const { Beat } = gs.rhythm;
+const { Beat, lag = () => 0 } = gs.rhythm;
 const { maze, proven, reach, fov } = gs.gen;
 // …
     vis.fill(0);
@@ -115,6 +115,10 @@ const { maze, proven, reach, fov } = gs.gen;
 // …
       s => {
         const m = maze(GW, GH, { seed: s, kind: floor % 2 === 1 ? 'backtracker' : 'eller' });
+        const rows = m.grid.map(row => row.split(''));
+// …
+        }
+        return { rows, text: rows.map(row => row.join('')).join('\n') };
 // …
       l => {
         const d = reach(l.text, 'S', 'E');

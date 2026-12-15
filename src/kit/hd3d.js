@@ -41,6 +41,8 @@ import { DecalGeometry } from 'three/examples/jsm/geometries/DecalGeometry.js';
 import { LightProbeGenerator } from 'three/examples/jsm/lights/LightProbeGenerator.js';
 import { LightProbeGridWebGL } from 'three/examples/jsm/lighting/LightProbeGridWebGL.js';
 import { LightBake } from './bake-light.js';
+import { SurfaceLight } from './surface-light.js';
+import { FixedBounce, fixedRounds } from './fixed-bounce.js';
 import { SSRPass } from 'three/examples/jsm/postprocessing/SSRPass.js';
 import { HorizontalBlurShader } from 'three/examples/jsm/shaders/HorizontalBlurShader.js';
 import { VerticalBlurShader } from 'three/examples/jsm/shaders/VerticalBlurShader.js';
@@ -65,6 +67,7 @@ import { steerFor } from './steering.js';
 import { traceDrew, traceMay, traceOff, traceLostChip, traceAgain } from './trace-guard.js';
 import { SLIM, isSlim, meshBytes, SKIN_POOLED } from './slim.js';
 import { makeRenderer } from './renderer.js';
+import { detachPasses, releaseScene } from './scene-release.js';
 import { LensDrops, DROPS_HEAD, DROPS_GLSL, DROPS_N } from './lens-drops.js';
 import { BLOOM, BLOOM_OVER_GLSL, FLARE_GLSL, STREAK_TAPS, starPlan, starGlsl, STAR_HOT_GLSL } from './bloom.js';
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
@@ -76,7 +79,7 @@ import { Caustic } from './caustics.js';
 import { SOLID_LEAVES, solidLevels, LEAF_PX } from './models/solid-cards.js';
 import { OCC_BIT, occludeFrame, hideNow, showAll, copiesHidden, occlusionNow, depthBack, occludeDrop, DepthMeter } from './occlude.js';
 import { DetailMesh, retireDetail, DETAIL, clustersFor, clustersNow, canCluster, partsOf, cutTwin, cutUpdate, headsOf, drawnOf, levelsFor, levelGeometry, frame as detailFrame, tick as detailTick, stats as detailStats, drawnTris } from './detail.js';
-import { own } from './cleanup.js';
+import { ownOnDraw } from './cleanup.js';
 import { linksFor } from './links.js';
 import { LOOKS as MOODS } from './look-presets.js';
 import { reliefOf, reliefNews, noteHeight, relief as makeRelief, isRock, hasBumps } from './relief.js';
@@ -90,8 +93,9 @@ import { heat } from './heat.js';
 import { hdrShown, hdrRoom } from './screenrate.js';
 import { lensFrame, afTake, AF_LOG } from './lens.js';
 import { DS, measured, resetSize, fromPixels } from './detail-size.js';
-import { FADE, FADING, fadeStep, fadeAheadList, fadeSceneParts, glTwins, hookGL, twinList, fadingCount } from './lod-fade.js';
+import { FADE, FADING, fadeStep, fadeAheadList, fadeSceneParts, endSceneFades, glTwins, hookGL, twinList, fadingCount } from './lod-fade.js';
 import { ORIGIN, ORIGIN_U, ORIGIN_SET, ORIGIN_GLSL, follow as originFollow } from './origin.js';
+import { poseOrigin } from './pose-origin.js';
 import { BOX as FIELD_BOX } from './field.js';
 import { MIRROR, mirrorCamera, mirrorCam, depthOf } from './mirror.js';
 const MIR_CC = new Color();
@@ -591,7 +595,7 @@ const SHINY_HOLD = 5000;   // ms the reflection pass stays in the chain after th
 /** Whether a real face's skin (pbr sss.skin) has been made: the chain then carries light on under skin (hd3d-gpu.js skinStage). */
 let skinMade = false;
 /**
- * Which of the chain's bounce light passes v.liveBounce asks for (pure: tests): 'screen' (three's SSGI), 'voxel' (three's
+ * Which of the chain's bounce light passes v.liveBounce asks for (pure: tests): 'screen' (screen-space diffuse bounce), 'voxel' (three's
  * VXGI), 'cascades' (screen-space radiance cascades, hd3d-gpu-cascades.js) or null. 'traced' asks for none: its light is
  * the traced grid's (HDView.bounceGrid). Where that isn't lit (traced: false), the one its `fallback` names takes its
  * place, or none.
@@ -603,11 +607,25 @@ export function liveBounceKind(lb, traced = false) {
   const f = traced ? null : lb.fallback;
   return f === 'screen' || f === 'voxel' || f === 'cascades' ? f : null;
 }
+// A finite loop count and target size even for a malformed streamed
+// option. Phones only reach this path when tracing is explicitly enabled.
+export function probeBudget(spec, phone = false, into = {}) {
+  const rays = Number.isFinite(spec.rays) ? Math.round(spec.rays) : 64;
+  const batch = Number.isFinite(spec.batch) ? Math.round(spec.batch) : 96;
+  into.rays = Math.min(phone ? 32 : 512, Math.max(1, rays));
+  into.batch = Math.min(phone ? 48 : 2048, Math.max(1, batch));
+  return into;
+}
 // what the phone and driver steering list says for this device and the game on screen (src/steer.js): a highest tier,
 // no ray tracing, no half precision, a game kept on WebGL
 const steered = () => steerFor(speed.game?.id);
 /** Current quality: { tier, name, res }. Set HD.force = 0..3 to pin a tier (tests, screenshots). */
 export const HD = {
+  /** A streamed game can request bounded screen lighting only on readers that provide it. */
+  screenBounce: true,
+  /** null shares normals only when the motion targets leave no spare slot.
+   * false keeps separate reflectance, true requests packing where supported. */
+  ssgiPack: null,
   get tier() { return Q.force ?? Math.min(Q.tier, Q.capNow, steered().tier ?? 3); }, get name() { return TIERS[this.tier].name; }, get res() { return Q.force != null ? 1 : LEVELS[Q.lvl]; },
   /** The most the final picture may be of the 3D's own size, each way (2, or less once it has stepped down itself: frameSizes). */
   get out() { return Q.force != null ? UPS[0] : UPS[Q.out]; },
@@ -770,6 +788,8 @@ export const HD = {
    * quality tier (human.js STRANDS); a number in its place (the phone tour's "Hair only" times a quarter, half and all).
    */
   strandShare: null,
+  /** Skip ribbons whose shader would give them zero width. False for comparison. */
+  strandCull: true,
   /**
    * People a few metres off (under about 700 pixels tall) drawn at their near level (gs.models.human, WebGPU): about half the close
    * level's triangles and points, the close level's fine surface and shade baked into pictures made on the device (bake-normals.js),
@@ -856,6 +876,10 @@ export const HD = {
    * the light beams. false: the painted layer, as on WebGL. HD.info.sky says what the sky drew ('air', 'clouds', 'air + clouds').
    */
   clouds: true,
+  /** WebGPU sky, set before creating the sky. Bound the march using maxima of the procedural weather field. */
+  cloudBounds: true,
+  /** Optional cloud lighting approximation. Reuse the ray's first density in the sunlight integral. */
+  cloudSunReuse: false,
   /** WebGPU: a physical Sky's colours from Hillaire's air (atmosphere.js) in place of Preetham's sums, and the air's haze in the sky's colours. false: Preetham, as on WebGL. */
   atmosphere: true,
   /** Tests: act as if the graphics chip had half precision (the build machine's WebGPU has none), drawing the same passes in full, so the switch, the rebuild and the frame lab's check can be tried. */
@@ -1591,6 +1615,7 @@ function fogFrame(v) {
   while (m.lamps.length < n) m.lamps.push({ p: new Vector4(), c: new Vector4() });
   m.lamps.length = n;
   for (let i = 0; i < n; i++) { const o = FOG_L[i]; o.getWorldPosition(GV); m.lamps[i].p.set(GV.x, GV.y, GV.z, o.distance || 10); FOG_C.copy(o.color).multiplyScalar(o.intensity * (f.strength ?? 1)); m.lamps[i].c.set(FOG_C.r, FOG_C.g, FOG_C.b, 0); }
+  FOG_L.length = 0;
   return m;
 }
 // ray traced reflections (hd3d-gpu-trace.js): what lights a spot a ray hit that the camera can't see. The sun,
@@ -1630,6 +1655,7 @@ function traceLights(v, list) {
     if (o.isSpotLight) { o.target.getWorldPosition(GW).sub(GV).normalize(); l.d.set(GW.x, GW.y, GW.z, 0); l.k.set(Math.cos(o.angle), Math.cos(o.angle * (1 - (o.penumbra || 0))), 1, 0); }
     else { l.d.set(0, -1, 0, 0); l.k.set(-1, 1, 0, 0); }
   }
+  TR_L.length = 0;
   return m;
 }
 class BeamsPass extends Pass {
@@ -1955,7 +1981,7 @@ const CPU = { willReadFrequently: true };
  * rough). The kit turns the height layer into a normal map. Returns { map, normal, rough,
  * repeat(u, v) } where repeat() returns a copy with that tiling.
  */
-export function surface(size, paint, { strength = 2.5, metal = false, emissive = false, worker = null } = {}) {
+export function surface(size, paint, { strength = 2.5, metal = false, emissive = false, worker = null, pixelsOnly = false } = {}) {
   // (worker, kit use: ['recipe', data], a job that paints the same layers as paint() off the main thread)
   const mk = () => { const c = document.createElement('canvas'); c.width = c.height = size; return c; };
   const C = mk(), Hc = mk(), Rc = mk(), N = mk(), g = { col: C.getContext('2d', CPU), h: Hc.getContext('2d', CPU), r: Rc.getContext('2d', CPU), size };
@@ -1964,10 +1990,10 @@ export function surface(size, paint, { strength = 2.5, metal = false, emissive =
   const Mc = metal ? mk() : null; if (Mc) { g.m = Mc.getContext('2d', CPU); g.m.fillStyle = '#000'; g.m.fillRect(0, 0, size, size); }   // (metal: white = metal; its blue is what three reads)
   const Ec = emissive ? mk() : null; if (Ec) { g.e = Ec.getContext('2d', CPU); g.e.fillStyle = '#000'; g.e.fillRect(0, 0, size, size); }
   const tx = (cv, srgb, pack = true) => { const t = new CanvasTexture(cv); t.wrapS = t.wrapT = RepeatWrapping; t.colorSpace = srgb ? SRGBColorSpace : NoColorSpace; t.anisotropy = 4; t.minFilter = LinearMipmapLinearFilter; if (pack) t.userData.gsPack = srgb ? 'srgb' : 'linear'; return t; };
-  // core: what every copy of this set shares. nf (the normals as numbers) and rd (the roughness pixels)
-  // are there once the number work is done; until then `wait` is its promise and `open` every texture
-  // made so far, to be marked changed when the pixels arrive.
-  const core = { size, strength, nf: null, rd: null, wait: null, open: [], g, N };
+  // Copies share a core. open tracks every texture still waiting for a worker.
+  // Kit materials normally only draw the pixels. Keep the canvases, leaving
+  // the extra 16 bytes per pixel (normals and roughness) to detail() on demand.
+  const core = { size, strength, pixelsOnly, nf: null, rd: null, wait: null, open: [], g, N };
   const base = { map: tx(C, true), normal: tx(N), rough: tx(Rc, false, false), height: tx(Hc), size, core, ...(Mc ? { metal: tx(Mc) } : {}), ...(Ec ? { emissive: tx(Ec, true) } : {}), canvases: { col: C, h: Hc, r: Rc, ...(Mc ? { m: Mc } : {}), ...(Ec ? { e: Ec } : {}) } };
   for (const k of TEX) if (base[k]) core.open.push([k, base[k]]);
   noteHeight(base.normal, base.height, core);   // (which height picture a material's bumps came from, and whether it is painted yet: real surface detail reads it, relief.js)
@@ -1975,17 +2001,21 @@ export function surface(size, paint, { strength = 2.5, metal = false, emissive =
   // a surface's cost. While a card loads it goes to a background worker and the card waits for it
   // (slices.js later()); anywhere else, or with no workers, it is done here and now.
   const off = loading() && canRunJob();
-  if (off && worker) core.wait = runJob(worker[0], { ...worker[1], strength });   // (painted there too)
+  if (off && worker) core.wait = runJob(worker[0], { ...worker[1], strength, pixelsOnly });   // (painted there too)
   else {
     paint(g);
     // (reading the two layers back is put off too, a few surfaces a frame: slices.js after())
-    if (off) core.wait = after(() => { if (core.nf) return null; const hd = g.h.getImageData(0, 0, size, size).data, rd = g.r.getImageData(0, 0, size, size).data; return runJob('surface', { hd, rd, size, strength }, [hd.buffer, rd.buffer]); });
+    if (off) core.wait = after(() => {
+      if (!core.open) return null;
+      const hd = g.h.getImageData(0, 0, size, size).data, rd = g.r.getImageData(0, 0, size, size).data;
+      return runJob('surface', { hd, rd, size, strength, pixelsOnly }, [hd.buffer, rd.buffer]);
+    });
   }
   if (core.wait) {
     core.paint = worker ? paint : null;
     core.wait = core.wait.then(r => bakeDone(core, r), () => bakeDone(core, null));
     if (!later(core.wait)) bakeDone(core, null);
-  } else bakeDone(core, surfaceMath(g.h.getImageData(0, 0, size, size).data, g.r.getImageData(0, 0, size, size).data, size, strength));
+  } else bakeDone(core, null);
   const set = (u, v, b = base) => {
     if (u === 1 && v === 1) return { ...b, repeat: set };
     const cl = {}; for (const k of TEX) { if (!b[k]) continue; cl[k] = b[k].clone(); cl[k].repeat.set(u, v); cl[k].needsUpdate = true; if (core.open) core.open.push([k, cl[k]]); }
@@ -1995,14 +2025,17 @@ export function surface(size, paint, { strength = 2.5, metal = false, emissive =
   return { ...base, repeat: set };
 }
 const TEX = ['map', 'normal', 'rough', 'height', 'metal', 'emissive'];
+function readBumps({ g, size, strength, pixelsOnly }) {
+  return surfaceMath(g.h.getImageData(0, 0, size, size).data, g.r.getImageData(0, 0, size, size).data, size, strength, pixelsOnly);
+}
 // a surface's number work is in (r), or couldn't be done in a worker (null: done here from the canvases)
 function bakeDone(core, r) {
-  if (core.nf) return;
+  if (!core.open) return;
   const { size, g, N } = core, put = (ctx, d) => ctx.putImageData(new ImageData(d, size, size), 0, 0);
-  if (!r) { if (core.paint) core.paint(g); r = surfaceMath(g.h.getImageData(0, 0, size, size).data, g.r.getImageData(0, 0, size, size).data, size, core.strength); }
+  if (!r) { if (core.paint) core.paint(g); r = readBumps(core); }
   else if (r.layers) { put(g.col, r.layers.col); put(g.h, r.layers.h); put(g.r, r.layers.r); if (g.m && r.layers.m) put(g.m, r.layers.m); if (g.e && r.layers.e) put(g.e, r.layers.e); }   // (painted in the worker)
   put(N.getContext('2d', CPU), r.out);
-  core.nf = r.nf; core.rd = r.rd;
+  core.nf = r.nf ?? null; core.rd = r.rd ?? null;
   const mips = r.mips && mipCanvases(r.mips);
   for (const [k, t] of core.open) { if (k === 'rough' && mips) { t.mipmaps = [t.image, ...mips]; t.generateMipmaps = false; } t.needsUpdate = true; }
   core.open = core.wait = core.paint = null;
@@ -2012,7 +2045,15 @@ function mipCanvases(mips) {
   return mips.map(d => { const s = Math.sqrt(d.length / 4), cv = document.createElement('canvas'); cv.width = cv.height = s; cv.getContext('2d', CPU).putImageData(new ImageData(d, s, s), 0, 0); return cv; });
 }
 // a set whose number work is in (done here and now if a worker still has it: detail() needs the numbers)
-function baked(set) { const core = set.core; if (core && !core.nf) bakeDone(core, null); return core; }
+function baked(set) {
+  const core = set.core;
+  if (core && !core.nf) {
+    core.pixelsOnly = false;
+    if (core.open) bakeDone(core, null);
+    else { const { nf, rd } = readBumps(core); core.nf = nf; core.rd = rd; }
+  }
+  return core;
+}
 /**
  * Detail normals: a fine surface's bumps laid over a big one's, `times` repeats of the fine one across the
  * big one (pores on skin, weave on cloth, grain on wood, scratches on metal), so a surface stays detailed
@@ -2650,18 +2691,63 @@ export class HDView {
     linksFor(this);   // (links.js: what is made with this view later, in update(), finds what the card made)
     this.shafts = 0; this.shaftsAt = null; this.decals = []; this.probes = []; this.probe = null; this.rooms = []; this.gi = null; this.focus = null; this.lens = null; this.cascade = null; this.beams = null; this.motionBlur = null;
     this.upscaler = undefined;   // 'sgsr1' keeps this view on Snapdragon GSR 1 (lots of fast movers: SGSR 2 can leave a short soft trail)
-    this.details = null; own(this);   // (cluster detail's twins hold index lists on the graphics chip: free() lets them go when the card leaves the feed)
+    this.details = null; ownOnDraw(this);
   }
-  /** Called when the card leaves the feed (cleanup.js): lets go of what this view holds on the graphics chip for cluster detail. */
+  // A cached board can enter AR and return, or be played on another card.
+  resumeResources() {
+    if (!this._retiring) return;
+    this._retiring = false;
+    this._baked?.attach();
+    for (const s of this._sheds || []) s.attach();
+  }
+  /** Called when the card leaves the feed (cleanup.js). */
   free() {
     // Only actual card disposal ends a generation. release() can move a board into AR, and even
     // a freed view can be drawn again before the previous renderer queue finishes.
     this._shaderEpoch = (this._shaderEpoch || 0) + 1;
+    this._baked?.detach();
+    this._surfaceLight?.remove(); this._surfaceLight = null;
     LIVE.delete(this); // A freed view must not count towards the next card’s loading gate.
+    for (const s of this._sheds || []) s.detach();
+    this._skinPool?.releaseScene(this.scene);
+    this._skinPool = null;
+    if (GS2?.view === this) GS2.view = null;
+    if (DETAIL.camera === this.cam) DETAIL.camera = DETAIL.occ = null;
+    endSceneFades(this.scene);
+    if (lastView === this) lastView = null;
+    if (TEST && window.__hdView === this) window.__hdView = null;
+    this._shOps?.release(this.scene);
+    if (this._shOps?.scene === this.scene) this._shOps.scene = this._shOps.camera = null;
+    this._shOps = null;
+    // The shared canvas should not keep a detached slide (and therefore
+    // its input callbacks, game and scene) alive until the next 3D game.
+    if (host?.view === this) {
+      const cv = this._drawR?.domElement;
+      if (host.canvas.previousSibling === cv) cv?.remove();
+      host.canvas.classList.remove('hd-host');
+      host.under?.remove();
+      host = null;
+    }
+    for (let i = bakes.length - 1; i >= 0; i--) if (bakes[i][0] === this) bakes.splice(i, 1);
     this._drawR?.gsNoWait?.cancel(this);
+    this._retiring = true;
+    detachPasses(this, P, comp, LIVE);
+    occludeDrop(this);
+    for (const cs of this.contacts) {
+      cs.gpuTwin?.dispose(); cs.gpuTwin = null;
+      cs.set(0); cs.mat.map = null;
+    }
+    // Unwrap merged sets first, then the individual culling jobs. A
+    // returning view recreates the GPU copies from the original sets.
+    if (this.merged) { for (const M of this.merged.values()) M.dispose(); this.merged.clear(); }
+    for (const s of this.sets || []) copiesNewTwin(s);
+    webgpu()?.fx?.releasePyramid(this._drawR);
     if (this.shAhead) { this.shAhead.list.length = 0; this.shAhead.all?.ok(); }
     this.newRenderer(); this.ready = false; this.preparing = null;
-    this._mirGpu?.dispose(); this._mirGpu = null; this._mirRT?.dispose(); this._mirRT = null; MIRROR.on = 0; detailDropAll(this); this.bounceGrid(null, null); this._tracer?.dispose(); this._tracer = null; this._far?.dispose(); this._far = null; this._field?.dispose(); this._field = null; this._fieldOn = this._fieldWant = false; this._fieldTr?.dispose(); this._fieldTr = null;
+    releaseScene(this, this._drawR, webgpu()?.fx?.modelRefs);
+    this._mirGpu?.dispose(); this._mirGpu = null; this._mirRT?.dispose(); this._mirRT = null; MIRROR.on = 0; detailDropAll(this);
+    this.bounceGrid(null, null); this.releaseTracer();
+    this._far?.dispose(); this._far = null; this._field?.dispose(); this._field = null; this._fieldOn = this._fieldWant = false; this._fieldTr?.dispose(); this._fieldTr = null;
   }
   /**
    * Outdoor air for every lit material in the scene: haze (how thick the air is: .001 is about 1 km of
@@ -2889,6 +2975,11 @@ export class HDView {
   }
   /** Removes the bounce light. */
   clearBounce() { const gi = this.gi; if (!gi) return; for (const g of Object.values(gi.grids)) { g.removeFromParent(); g.dispose(); } this.gi = null; }
+  /** Small sets of fixed floors and walls can exchange light without tracing or rendering another frame. */
+  surfaceBounce(options) {
+    this._surfaceLight?.remove();
+    return this._surfaceLight = new SurfaceLight(options);
+  }
   /**
    * Reflections that fit a room: shiny things inside box (a Box3, { min, max } or an Object3D) reflect
    * the room itself from its middle, moved to where each reflection meets the walls (box-projected), so
@@ -3072,6 +3163,14 @@ export class HDView {
    * held back for theirs are let go, and the scene is looked at afresh, as on a view's first frame.
    */
   newRenderer() {
+    // These passes, including GI history and readback buffers, belong to
+    // this view and renderer. A preview can own a second, independent chain.
+    this._gpuChain?.dispose(); this._gpuBakeChain?.dispose();
+    this._gpuChain = this._gpuBakeChain = null;
+    this._rendererEpoch = (this._rendererEpoch || 0) + 1;
+    if (this._tb) this.bounceGrid(null, null);
+    if (this._tracer || this._lc) this.releaseTracer();
+    this._traceFailedOn = null;
     if (this.held) { for (const o of this.held.keys()) o.layers.mask = (o.layers.mask | 1) & ~(1 << HOLD_LAYER); this.held.clear(); }
     this.shJobs?.clear(); this._fadeFrames = 0; this.shSeen?.clear(); this.shAhead = null; this.shPre = null; this.envKeys = null;
     this.holdBase = false; this.warmed = false; this.warmShadow = null; this.aheadAgain = true; this._nwSeen = false;
@@ -3113,7 +3212,7 @@ export class HDView {
       o.layers.mask |= PRE_BIT; o.visible = true; o.frustumCulled = false;
       for (let p = o.parent; p && p !== this.scene; p = p.parent) if (!p.visible) { p.visible = true; shown.push(p); }
     }
-    ops.scene = this.scene; ops.camera = this.cam;
+    this._shOps = ops; ops.scene = this.scene; ops.camera = this.cam;
     // (once the round is under way, the shaders the stand-in draw asks for are written in the background, as the scene pass's
     // are (nowait.js), not in the frame: drawn as three does, each was 2 to 31 ms on the build machine in the AR games where
     // things come in mid-round, Floor Golf's worst 31. Under the loading screen (all), at once, as before)
@@ -3223,18 +3322,20 @@ export class HDView {
     let b = this._tb;
     if (!spec) { if (b) { b.grid.removeFromParent(); b.grid.dispose(); b.run?.dispose(); this._tb = null; } if (HD.info.bounce) HD.info.bounce = null; return; }
     const follow = !spec.box;
+    const bounds = follow ? null : boxOf(spec.box);
     let sp, res, min = null;
     if (follow) {
-      sp = Math.max(.25, spec.spacing ?? 2); res = (spec.res || [12, 6, 12]).map(n => Math.max(2, Math.min(32, Math.round(n))));
+      sp = Math.max(.25, Number.isFinite(spec.spacing) ? spec.spacing : 2);
+      res = [12, 6, 12].map((n, i) => Number.isFinite(spec.res?.[i]) ? Math.max(2, Math.min(32, Math.round(spec.res[i]))) : n);
     } else {
-      const bx = boxOf(spec.box), d = bx.getSize(GV); sp = Math.max(.25, spec.spacing ?? 1.5);
+      const d = bounds.getSize(GV); sp = Math.max(.25, Number.isFinite(spec.spacing) ? spec.spacing : 1.5);
       const count = k => Math.max(2, Math.round(k / sp)); while (count(d.x) * count(d.y) * count(d.z) > 2048) sp *= 1.15;
-      res = [count(d.x), count(d.y), count(d.z)]; min = bx.min.clone();
+      res = [count(d.x), count(d.y), count(d.z)]; min = bounds.min;
     }
-    const key = res.join('x') + (follow ? '@' + sp : '|' + min.toArray().join(',') + '|' + sp);
+    const key = res.join('x') + (follow ? '@' + sp : '|' + min.toArray().join(',') + '|' + bounds.max.toArray().join(','));
     if (b && b.key !== key) { this.bounceGrid(G, null); b = null; }
     if (!b) {
-      const dims = follow ? new Vector3(res[0] * sp, res[1] * sp, res[2] * sp) : boxOf(spec.box).getSize(new Vector3());
+      const dims = follow ? new Vector3(res[0] * sp, res[1] * sp, res[2] * sp) : bounds.getSize(new Vector3());
       const grid = G.fx.bounceGrid(dims.x, dims.y, dims.z, ...res); grid.matrixAutoUpdate = false; this.scene.add(grid);
       grid.priority = 1;   // (three picks one grid a pixel, the highest: this live one over a baked one, v.bounce(), which lights where this doesn't run)
       b = this._tb = { grid, key, follow, res, dims, sp: new Vector3(dims.x / res[0], dims.y / res[1], dims.z / res[2]), minW: min || new Vector3(), cell: null, shift: new Vector3(), run: null };
@@ -3272,8 +3373,14 @@ export class HDView {
   }
   // the light cache for the whole world (HD.lightCache; hd3d-gpu-cache.js): on computers wherever rays are traced, the
   // tracer's own (the reflections and the bounce grid read it through the tracer); dropped when it stops or fails
-  cacheRun(TK, r) {
-    const tr = this._tracer, want = (HD.lightCache === true || (HD.lightCache !== false && computer())) && !this._lcFailed && !!TK.LightCache && TK.cacheFits(r);
+  releaseTracer() {
+    this._tracer?.dispose(); this._tracer = null;
+    this._lc?.dispose(); this._lc = null;
+    this._traceRefl = this._gc = null;
+    if (lastView === this) HD.info.lightCache = null;
+  }
+  cacheRun(TK, r, allow = true) {
+    const tr = this._tracer, want = allow && (HD.lightCache === true || (HD.lightCache !== false && computer())) && !this._lcFailed && !!TK.LightCache && TK.cacheFits(r);
     let c = this._lc;
     if (c && (!want || c.r !== r || c.K !== Math.max(256, Math.round(HD.lightCacheRays || 8192)) || c.N !== 1 << Math.round(Math.log2(Math.max(1024, HD.lightCacheCells || 1 << 18))))) { c.dispose(); c = this._lc = null; }
     if (want && !c) c = this._lc = new TK.LightCache(r, { rays: HD.lightCacheRays || 8192, cells: HD.lightCacheCells || 1 << 18 });
@@ -3281,14 +3388,36 @@ export class HDView {
     if (c?.failed) { this._lcFailed = true; c.dispose(); c = this._lc = null; }
     // (the reflections' chain and the bounce grid build their shaders again when this changes: they read the table)
     tr.cache = ok || (c && tr.cache === c) ? c : null;
+    if (!tr.cache) this._gc = null;
     HD.info.lightCache = c ? { ...c.info, on: ok } : null;
   }
   bounceRun(TK, r, spec, tracer = this._tracer) {
     const b = this._tb; if (!b) return;
-    if (b.run?.r !== r || b.run.gsKind !== spec.kind) { b.run?.dispose(); b.run = new TK.TracedBounce(r, b.grid, { rays: spec.rays ?? 64, batch: spec.batch ?? 96, follow: b.follow }); b.run.gsKind = spec.kind; }
+    const { rays, batch } = probeBudget(spec, spec.kind === 'traced' && !computer(), b.budget ||= {});
+    if (b.run?.r !== r || b.run.gsKind !== spec.kind || b.run.R !== rays || b.run.B !== Math.min(batch, b.run.N)) {
+      b.run?.dispose(); b.run = new TK.TracedBounce(r, b.grid, { rays, batch, follow: b.follow }); b.run.gsKind = spec.kind;
+    }
     const ok = b.run.frame(tracer, b.minW, b.sp, b.shift, this.scene.environment);
     if (b.run.failed) { this._tbFailed = true; this.bounceGrid(null, null); return; }
     HD.info.bounce = { ...b.run.info, on: ok, follow: b.follow, spacing: +b.sp.x.toFixed(2), kind: spec.kind };
+    b.fixed?.advance(HD.info.bounce, tracer.info);
+  }
+  // Keep a fixed grid in the scene after its final update. Its atlas is a
+  // separate texture so the working set can leave on the following draw.
+  holdBounce(spec) {
+    const b = this._tb;
+    if (!b) return false;
+    const rounds = fixedRounds(spec);
+    if (!rounds && !b.fixed) return false;
+    const budget = probeBudget(spec, !computer(), b.budget ||= {});
+    if (!b.fixed?.valid(this, rounds, budget)) {
+      b.run?.dispose(); b.run = null;
+      b.fixed = rounds ? new FixedBounce(this, rounds, budget) : null;
+    }
+    if (!b.fixed?.done) return false;
+    b.run?.dispose(); b.run = null;
+    HD.info.bounce = b.fixed.done;
+    return true;
   }
   // bounce light and room reflections, baked by the renderer drawing this frame (G: WebGPU) when they need it
   bakeExtras(G, r) {
@@ -3591,9 +3720,13 @@ export class HDView {
   }
   // (each frame, before the flashes are placed: the key lights moved to where the camera sees their people from)
   keyFrame() {
-    const c = this.cam.getWorldPosition(FLASH_P), cx = c.x, cz = c.z;
+    // The lamp pool takes game positions. A camera or actor in this scene has already moved
+    // with its drawing centre. Plain points and detached actors are still in game coordinates.
+    const c = lampCamera(this, FLASH_P), cx = c.x, cz = c.z;
     for (const k of this.keyLit) for (const L of k.lights) {
-      const w = L.w; w.updateWorldMatrix?.(true, false); const e = w.matrixWorld?.elements, x = e ? e[12] : w.x ?? 0, y = e ? e[13] : w.y ?? 0, z = e ? e[14] : w.z ?? 0;
+      const w = L.w; w.updateWorldMatrix?.(true, false);
+      const e = w.matrixWorld?.elements, shifted = (ORIGIN.x || ORIGIN.z) && inScene(w, this.scene);
+      const x = e ? e[12] + (shifted ? ORIGIN.x : 0) : w.x ?? 0, y = e ? e[13] : w.y ?? 0, z = e ? e[14] + (shifted ? ORIGIN.z : 0) : w.z ?? 0;
       let dx = cx - x, dz = cz - z; const d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d;
       const h = y + k.o.height, sx = -dz, sz = dx, a = Math.max(0, k.amount);
       // the key: towards the camera, a little to one side and above the head; the rim: behind them, on the other side
@@ -3633,7 +3766,7 @@ export class HDView {
       F.length = n;
     }
     if (!this.lampsPlaced) {
-      const g = this.gameLampsAt, c = g ? null : this.cam.getWorldPosition(FLASH_P);
+      const g = this.gameLampsAt, c = g ? null : lampCamera(this, FLASH_P);
       this.putLamps(this.gameLamps ? this.gameLamps.concat(S) : S, g ? g[0] : c.x, g ? g[1] : c.y, g ? g[2] : c.z, g ? g[3] : this.t);
     }
     this.lampsPlaced = false; this.flashLit = S.length > 0;
@@ -3641,7 +3774,16 @@ export class HDView {
   /** What the lamps' shadows did last frame (WebGPU): slots with a lamp, slots drawn, slots waiting their turn. */
   get lampShadows() { return this.lampPool?.stats || null; }
   /** A part of the game's world the quality steps may thin before the picture (the budget governor, hd3d.js shed()): { steps, kind: 'cpu' | 'chip' | 'both', set(step), cost() }. Returns { at, remove() }. */
-  shed(name, o) { return shed(name, o); }
+  shed(name, o) {
+    const list = this._sheds ||= new Set();
+    let part = shed(name, o);
+    const entry = {
+      detach() { part.remove(); },
+      attach() { part = shed(name, o); },
+    };
+    list.add(entry);
+    return { get name() { return part.name; }, get at() { return part.at; }, remove() { part.remove(); list.delete(entry); } };
+  }
   /**
    * A soft light on a person's face from beside the camera, as a film crew's fill or eye light, for close-ups and cutscenes: it lifts the
    * shadow side of the face, puts a small bright point in each eye and falls off within a couple of steps, so it hardly touches anything
@@ -3685,9 +3827,12 @@ export class HDView {
   // after a frame: a new light meter reading now and then (r: the renderer, read(): starts the reading)
   eyeRead(read) {
     const eye = this.eye; if (!eye || !eye.want()) return;
+    const epoch = this._rendererEpoch;
     eye.busy = true;
     let p; try { p = read(); } catch (e) { p = null; }
-    Promise.resolve(p).then(px => { if (px) eye.take(px, this._ls?.ae || this.autoExposure || {}); }, () => {}).finally(() => { eye.busy = false; });
+    Promise.resolve(p).then(px => {
+      if (px && epoch === this._rendererEpoch && eye === this.eye) eye.take(px, this._ls?.ae || this.autoExposure || {});
+    }, () => {}).finally(() => { eye.busy = false; });
   }
   // v.flare as numbers: true or { strength, ghosts' threshold, spacing, fade, tint, dirt }
   flareSet() {
@@ -3819,6 +3964,7 @@ export class HDView {
    * everything on the next frame, all at once).
    */
   precompile() {
+    this.resumeResources();
     const G = gpuFor(this), epoch = this._shaderEpoch;
     const current = () => this._shaderEpoch === epoch;
     // (a lost graphics chip being made again: built for the new one once it is there. On WebGL meanwhile every shader of
@@ -3976,9 +4122,14 @@ export class HDView {
     }
     return any;
   }
+  /** The level's still pieces changed. Refresh voxel lighting, the fixed grid and blocker visibility. */
+  levelChanged() {
+    this._giRebuild = true;
+    if (this._tb?.fixed) this._tb.fixed = null;
+    this._surfaceLight?.invalidate();
+    return this;
+  }
   /** Redraw the shadow maps next frame even if nothing seems to have moved (e.g. after changing a geometry in place). */
-  /** The level's big still pieces changed: voxel bounce light (v.liveBounce = 'voxel') builds its picture of them again. */
-  levelChanged() { this._giRebuild = true; return this; }
   shadowsDirty() { this.shK?.clear(); this.shAll = true; return this; }
   // The WebGPU frame (render() decided this view fits): the same numbers as the WebGL chain, drawn by hd3d-gpu.js.
   // up: { pw, fw, fh, s1 } when the scene is drawn pw wide and upscaled to the canvas (fw x fh) by SGSR 2, or SGSR 1 if s1
@@ -4032,7 +4183,7 @@ export class HDView {
     // anything below draws or builds a shader for them; they are posed once the world's matrices are this frame's (below)
     ONE_SUBMIT.on = HD.oneSubmit !== false; ONE_SUBMIT.early = HD.submitEarly !== false; if (!baking && !off) { HD.info.submits = ONE_SUBMIT.sent - (HD.sentAt ?? ONE_SUBMIT.sent); HD.sentAt = ONE_SUBMIT.sent; }   // (submit.js: the frame before's)
     G.fx.SUB.on = HD.subgroups !== false; HD.info.subgroups = G.fx.subgroupsInfo(r);   // (subgroups.js: passes built from now on use them or not)
-    const SK = G.fx.skinPool(r);
+    const SK = this._skinPool = G.fx.skinPool(r);
     if (SK) { SK.set(HD.gpuSkin !== false); SK.list(this.scene, eachShown); }
     try { this.envMaker?.(); } catch (e) { /* the studio reflections stay */ }
     this.scene.environment = this.envFor(G); this.scene.environmentIntensity = this.envI;
@@ -4101,7 +4252,19 @@ export class HDView {
       tw.sync(this.cam, occ ? copiesHidden(this, o) : null, shc, gcOk && (gc === true || (o._instancesArrayCount || 0) >= GPU_CULL_MIN) ? r : null, fr, ocNow);   // (the sets gpuSwap's walk found)
     }
     const MG = this.merged ||= new Map();
-    for (const [k, l] of byKey) { let M = MG.get(k); if (!M || M.r !== r) { M?.dispose(); MG.set(k, M = Object.assign(G.fx.mergedProps(this.scene, l[0].material), { r })); } M.take(l); M.sync(r, this.cam, shc, ocNow); }
+    for (const [k, l] of byKey) {
+      let M = MG.get(k);
+      if (!M || M.r !== r) { M?.dispose(); MG.set(k, M = Object.assign(G.fx.mergedProps(this.scene, l[0].material), { r })); }
+      const before = M.mesh;
+      M.take(l); M.sync(r, this.cam, shc, ocNow);
+      // The pool creates its own material after gpuSwap's walk. Give it
+      // the same look now, or it first draws dry and compiles again with
+      // air and wetness on the very next frame. A resize can replace it.
+      if (M.mesh && M.mesh !== before) {
+        if (this._air) airOf(M.mesh);
+        gpuLook(this, G, M.mesh, M.mesh.material);
+      }
+    }
     for (const [k, M] of MG) if (!byKey.has(k)) { if (mg) { M.dispose(); MG.delete(k); } else if (M.mesh) M.mesh.visible = false; }   // (a frame baked or drawn off screen: kept for the next)
     if (pm >= 0) { leave(pm); enter('3D: skinning'); }
     HD.info.skin = SK?.on ? (SK.run(this.cam, shc), SK.info) : null;
@@ -4139,7 +4302,7 @@ export class HDView {
     const wantRefl = this.reflectors.length && now - (this._shinyAt ?? -1e9) < SHINY_HOLD && T.ao > 0 && !this.clearBg;
     let tr = null, lampTr = null;
     // (the tracing part loads the first time it is wanted: until it is in, and on a chip that can't, reflections come from the screen)
-    const traceable = traceWanted() && this.scene.environment && G.fx.traceFits(r);
+    const traceable = traceWanted() && this.scene.environment && G.fx.traceFits(r) && this._traceFailedOn !== r;
     // live bounce light from the same rays (v.liveBounce = 'traced', hd3d-gpu-bounce.js): its grid stands in the scene from the
     // first frame it is wanted, before the tracing part is in, so no material is built again when the light starts
     const lbs = this.liveBounce;
@@ -4153,24 +4316,40 @@ export class HDView {
     this.bounceGrid(G, wantBounce ? lbSpec : null);
     // every lamp lighting what the camera sees (ReSTIR, hd3d-gpu-lamps.js lampStage): wherever the level is traced and the game has lamps
     const wantLamps = traceable && T.ao > 0 && !this.clearBg && !!this.lampPool && HD.manyLamps !== false && HD.lampPixels !== false;
-    const traced = (wantRefl && traceable) || (wantBounce && !fieldB) || wantLamps, TK = traced || wantBounce ? G.fx.traceKit() : null;
+    const heldBounce = wantBounce && this.holdBounce(lbSpec);
+    const runBounce = wantBounce && !heldBounce;
+    const traced = (wantRefl && traceable) || (runBounce && !fieldB) || wantLamps, TK = traced || runBounce ? G.fx.traceKit() : null;
+    let tracedFrame = false;
     if (TK && traced) {
       // (HD.manyLamps changed: a tracer made again, with its lamp list or without)
       TK.HD_LAMPS.on = HD.manyLamps !== false;
-      if (this._tracer?.r !== r || (this._tracer && !!this._tracer.lamps !== (TK.HD_LAMPS.on && this._tracer.lampsFit))) { this._tracer?.dispose(); this._tracer = new TK.Tracer(r, this.scene, { bits: 1 | BATCH_BIT | HOLD_BIT | OCC_BIT, budget: HD.traceTris || (computer() ? 3e5 : TRACE_PHONE_TRIS), twins: fn => { const D = this.details; if (D) for (const e of D.map.values()) for (const p of e.parts) fn(e.o, p.twin); } }); }
+      if (this._tracer?.r !== r || (this._tracer && !!this._tracer.lamps !== (TK.HD_LAMPS.on && this._tracer.lampsFit))) {
+        if (this._tracer) this.releaseTracer();
+        this._tracer = new TK.Tracer(r, this.scene, { bits: 1 | BATCH_BIT | HOLD_BIT | OCC_BIT, budget: HD.traceTris || (computer() ? 3e5 : TRACE_PHONE_TRIS), twins: fn => { const D = this.details; if (D) for (const e of D.map.values()) for (const p of e.parts) fn(e.o, p.twin); } });
+      }
       this._tracer.show = !!HD.traceShow;
       if (pm >= 0) enter('3D: traced reflections');
       if (this._tracer.frame(now, this._trLights ||= list => traceLights(this, list))) {
+        tracedFrame = true;
         if (wantRefl) tr = this._tracer;
         if (wantLamps && this._tracer.lamps) lampTr = this._tracer;
         // the light cache for the whole world (hd3d-gpu-cache.js), filled before anything reads it this frame (the reflections
         // and the traced bounce light read it; a tracer made for the lamps alone has no use for it)
-        if (!baking && !off && (wantRefl || (wantBounce && !fieldB))) { if (pm >= 0) { leave(pm); enter('3D: light cache'); } this.cacheRun(TK, r); }
-        if (wantBounce && !fieldB && !baking && !off) { if (pm >= 0) { leave(pm); enter('3D: traced bounce light'); } this.bounceRun(TK, r, lbSpec); }
+        // A small local grid can opt out of a second, world-wide set of
+        // rays. Reflections still get the cache they asked for.
+        if (!baking && !off) {
+          if (pm >= 0) { leave(pm); enter('3D: light cache'); }
+          this.cacheRun(TK, r, !!wantRefl || (runBounce && !fieldB && (lbSpec.cache ?? !this._tb.fixed)));
+        }
+        if (runBounce && !fieldB && !baking && !off) { if (pm >= 0) { leave(pm); enter('3D: traced bounce light'); } this.bounceRun(TK, r, lbSpec); }
+      } else if (this._tracer.failed) {
+        this._traceFailedOn = r;
+        this.releaseTracer();
+        if (!fieldB && !heldBounce) this.bounceGrid(null, null);
       }
       if (pm >= 0) leave(pm);
-    } else if (this._tracer) { this._tracer.dispose(); this._tracer = null; }
-    if (!this._tracer && this._lc) { this._lc.dispose(); this._lc = null; HD.info.lightCache = null; }
+    } else if (this._tracer || this._lc) this.releaseTracer();
+    if (!this._lc && !baking && !off) HD.info.lightCache = null;
     if (TK && fieldB && wantBounce && !baking && !off) {
       if (pm >= 0) enter('3D: field bounce light');
       const ft = this._fieldTr ||= new G.fx.FieldTracer(); ft.on = !!this._fieldOn; ft.lights(traceLights(this, this.fieldLights()));
@@ -4182,7 +4361,8 @@ export class HDView {
     if (tr) { const t = this._traceRefl ||= { scale: .5, traced: null, regen: true, ref: false }; t.traced = tr; t.regen = HD.regen !== false; t.ref = t.regen ? HD.regenRef || 0 : 0; t.scale = HD.traceScale || (computer() || !t.regen ? .5 : TRACE_PHONE); t.screen = !!HD.traceScreen; t.lite = HD.regenLite === true ? 3 : +HD.regenLite || 0; }
     o.refl = wantRefl ? (tr ? this._traceRefl : T.ssr ? REFL_FULL : REFL_HALF) : null;
     o.lamps = lampTr; this._lampsAll = !!lampTr; o.lampShow = HD.lampShow || 0; HD.info.lamps = lampTr ? lampTr.lamps.info : null;
-    HD.info.trace = tr ? tr.info : null; HD.info.refl = o.refl ? (tr ? 'traced' : 'screen') : ''; HD.info.traceOff = traceOff(); if (!baking && !off) traceDrew(!!tr);
+    HD.info.trace = tr ? tr.info : null; HD.info.refl = o.refl ? (tr ? 'traced' : 'screen') : ''; HD.info.traceOff = traceOff();
+    if (!baking && !off) traceDrew(tracedFrame);
     // SGSR 2 smooths every edge from its history (also at full size, where it is the anti-aliasing), and the
     // picture measured the same with MSAA under it as without: so the scene is drawn without, which saves the
     // multisampled colour, depth and motion pictures and their resolves
@@ -4212,16 +4392,20 @@ export class HDView {
     // too, false off): once a real face's skin has been made (hd3d-gpu.js skinStage)
     o.skin = skinMade && T.ao > 0 && !this.clearBg && HD.skinScatter !== false && (computer() || HD.skinScatter === true); o.skinReach = HD.skinReach ?? 1;
     HD.info.skinScatter = o.skin;
-    // live bounce light (v.liveBounce, WebGPU, high and ultra): 'screen' (three's SSGI), 'voxel' (three's VXGI) or 'cascades'
+    // live bounce light (v.liveBounce, WebGPU, high and ultra): 'screen' (screen-space diffuse bounce), 'voxel' (three's VXGI) or 'cascades'
     // (screen-space radiance cascades: no noise, the same cost every frame, phones too; spacing: pixels between its nearest
     // probes, reach: how far its rays go, against the default)
     // ('traced' is the traced grid's alone, above. It used to draw three's SSGI as well, always: on top of the grid where
     // rays are traced, in its place where they aren't, which no page said. Now a game that wants a stand-in where rays
     // aren't traced names it, { kind: 'traced', fallback: 'screen' }, and it is drawn only there)
-    const lb = this.liveBounce, lbKind = liveBounceKind(lb, wantBounce);
+    const lb = this.liveBounce, lbKind = liveBounceKind(lb, wantBounce && !!this._tb && !this._tbFailed);
     if (lbKind && T.ao > 0) {
       const spec = typeof lb === 'string' ? { kind: lb } : lb, gi = this._gi ||= { kind: 'screen', strength: 1, res: 64, box: null, rebuild: false, spacing: 8, reach: 1 };
-      gi.kind = lbKind; gi.strength = spec.strength ?? 1; gi.res = Math.min(128, Math.max(16, spec.res ?? 64)); gi.box = spec.box || null;
+      gi.kind = import.meta.env?.DEV && HD.ssgiReference && lbKind === 'screen' ? 'reference' : lbKind;
+      gi.radius = Number.isFinite(spec.radius) ? Math.max(.1, Math.min(100, spec.radius)) : 6;
+      gi.sun = this.sun?.visible === false ? 0 : this.sun?.intensity || 0;
+      gi.strength = Number.isFinite(spec.strength) ? Math.max(0, spec.strength) : 1;
+      gi.res = Math.min(128, Math.max(16, spec.res ?? 64)); gi.box = spec.box || null;
       // (spacing and reach are the cascades' own when it asked for them: a traced grid's spacing, falling back to these, is in metres)
       const own = spec.kind === 'cascades' ? spec : {};
       gi.spacing = gi.spacing0 = Math.min(32, Math.max(4, Math.round(HD.cascadeSpacing ?? own.spacing ?? 8))); gi.reach = Math.max(.1, own.reach ?? 1);
@@ -4279,7 +4463,7 @@ export class HDView {
         // (a sun that could go into tiles: the shaders its tiles' copies need are made now, not in the frame it goes in: hd3d-gpu.js shadowOps ahead)
         if (sh.gsTiles && sh.map && sh.shadowNode?.gsSplit && sh.shadowNode.shadowMap === sh.map && !baking && !off) (G.shOps ||= G.fx.shadowOps(r)).ahead(l);
         if (!sh.needsUpdate || !sh.map || sh.gsPlan?.mode === 'full' || !sh.gsPlan || !sh.shadowNode?.gsSplit || sh.shadowNode.shadowMap !== sh.map) continue;
-        const ops = G.shOps ||= G.fx.shadowOps(r); ops.scene = this.scene; ops.camera = this.cam;
+        const ops = G.shOps ||= G.fx.shadowOps(r); this._shOps = ops; ops.scene = this.scene; ops.camera = this.cam;
         G.fx.SHADOW_ONE.on = HD.shadowOne !== false;
         shadowSplit(l, ops);
         sh.needsUpdate = false;
@@ -4314,6 +4498,7 @@ export class HDView {
     // the scene's pass writes each pixel's motion and the see-through mask for SGSR 2 (the passes spread over frames,
     // ray regeneration and motion blur read the motion too where it is there: hd3d-gpu-motion.js)
     o.live = live; o.mrt = (live || HD.motion === true) && !!s2; o.still = live && HD.still !== false;
+    if (o.gi) o.gi.packed = o.gi.kind === 'screen' && (HD.ssgiPack ?? (o.mrt && (r.gsPixelBytes || 32) < 40));
     // finer sun shadows: what goes into this frame's sun mask (drawn after the scene), and whether this frame reads the last one
     if (pm >= 0) enter('3D: sun mask'); o.sunMask = this.sunMaskFrame(G, r, T, baking || off, cut); if (pm >= 0) leave(pm);
     // (effects spread over frames: a cut starts them from this frame alone)
@@ -4323,9 +4508,10 @@ export class HDView {
     { const f = this._fieldOn ? this.distanceField : null; o.fieldShade = f && f.shade !== false && HD.fieldShade !== false ? f.shade?.strength ?? 1 : 0; }   // (the field's shade in the ambient occlusion: field-gpu.js fieldAO)
     // the effects drawn smaller by their cost (FXS), and which this frame draws (for the next step down)
     o.fxK = { reflections: fxK('reflections'), vol: fxK('volumetric light'), shafts: fxK('light shafts') };
-    // (bounce light steps only where it is the radiance cascades': their probes further apart, so fewer)
+    // Lower the gather resolution or put cascade probes further apart.
+    if (o.gi?.kind === 'screen') o.gi.scale = fxK('bounce light');
     if (o.gi?.kind === 'cascades') o.gi.spacing = Math.round(o.gi.spacing0 / fxK('bounce light'));
-    if (!baking && !off) { fxFrame(); if (o.ao > 0) fxOn.add('ao'); if (o.bloom > 0) fxOn.add('bloom'); if (o.refl) fxOn.add('reflections'); if (o.gi?.kind === 'cascades') fxOn.add('bounce light'); if (o.vol) fxOn.add('volumetric light'); if (o.shaft > 0) fxOn.add('light shafts'); if (o.sunMask) fxOn.add('sun mask'); }
+    if (!baking && !off) { fxFrame(); if (o.ao > 0) fxOn.add('ao'); if (o.bloom > 0) fxOn.add('bloom'); if (o.refl) fxOn.add('reflections'); if (o.gi?.kind === 'cascades' || o.gi?.kind === 'screen') fxOn.add('bounce light'); if (o.vol) fxOn.add('volumetric light'); if (o.shaft > 0) fxOn.add('light shafts'); if (o.sunMask) fxOn.add('sun mask'); }
     // sharper textures while SGSR 2 upscales (hd3d-gpu.js sharpMips): read as the screen's size would read them
     G.fx.mipScale(s2 && HD.mipBias !== false ? Math.min(1, pw / o.fw * 2 ** (HD.mipBias ?? 0)) : 1);
     if (pm >= 0) enter('3D: puddle mirror'); this.mirrorStep(G, r, T, pw, ph, baking || off, nw); if (pm >= 0) leave(pm);
@@ -4345,7 +4531,7 @@ export class HDView {
     fadeOn(this, G, r, !!s2, baking || off);   // (things changing detail level: drawn dithered, lod-fade.js)
     sendEarly('before the scene');   // (skinning, compute, the kit's shadow maps and the sky's pictures go to the chip now, to be drawn while the scene is encoded: submit.js)
     if (nw) nw.begin(false, this);
-    try { ch.render(o); HD.info.spread = ch.spread ? ch.spread.trim() : ''; HD.info.shared = ch.shared || 0; HD.info.cascades = ch.giN?.isCascades ? ch.giN.info : null; } finally { showAll(this); if (farOn) this._far.back(); lodBack(this); fadeBack(this); G.fx.mipScale(1); for (const e of empty) e.visible = true; if (s2) o.s2.end(this.cam); if (nw) { nw.end(); noWaitFrame(r); } if (pm >= 0) leave(pm); }
+    try { ch.render(o); HD.info.spread = ch.spread ? ch.spread.trim() : ''; HD.info.shared = ch.shared || 0; HD.info.ssgi = ch.giN?.isScreenBounce ? ch.giN.info : null; HD.info.cascades = ch.giN?.isCascades ? ch.giN.info : null; } finally { showAll(this); if (farOn) this._far.back(); lodBack(this); fadeBack(this); G.fx.mipScale(1); for (const e of empty) e.visible = true; if (s2) o.s2.end(this.cam); if (nw) { nw.end(); noWaitFrame(r); } if (pm >= 0) leave(pm); }
     if (pm >= 0) enter('3D: shaders ahead');
     if (!baking && !off && HD.hold !== false) { this.envCheck(r); if (!opening) this.buildAhead(r, ch); }
     if (pm >= 0) leave(pm);
@@ -4433,6 +4619,10 @@ export class HDView {
    * v.underCss is a CSS background for it. With HD.direct off (tests), the frame is copied into c.
    */
   render(c, w = this.W, h = this.H, baking = false) {
+    ownOnDraw(this);
+    this.resumeResources();
+    this._surfaceLight?.update();
+    HD.info.surfaceLight = this._surfaceLight?.info ?? null;
     // (baked light, bake-light.js: its probes and light maps for this frame's colours, in the world's own numbers)
     // (baked for a round being played or got ready, not for a card in the feed; pics: how many pictures a material may read)
     if (this._baked && HD.baked !== false) { const g = gpuFor(this); this._baked.before(g, !baking && !speed.offscreen && (getready.warming || speed.playing()), g ? g.r?.backend?.device?.limits?.maxSampledTexturesPerShaderStage ?? 16 : R?.capabilities?.maxTextures); }
@@ -4440,6 +4630,12 @@ export class HDView {
     if (this._groundPaint && !speed.offscreen) {
       if (this._onGpu === undefined) gpuFor(this);
       this._groundPaint.update(this.cam.position);
+    }
+    // City chose hidden poses at update time. A game may have moved its camera
+    // in draw(). Check it here, before origin shifting, on either renderer.
+    if (this._cityPoses?.size) {
+      this.fit(w, h); this.cam.updateWorldMatrix(true, false);
+      for (const reveal of this._cityPoses) reveal(this.cam);
     }
     // (far from the world's centre: drawn with every place worked out from near the camera, origin.js)
     const t0 = performance.now(), near = !baking && speed.offscreen ? false : originOn(this), t1 = performance.now();
@@ -4545,6 +4741,8 @@ export class HDView {
     if (G) this.drawGPU(G, r, T, baking, off, now, (s2on || up) && { pw, fw, fh, s1: !s2on }, direct);
     else {
     if (this._tb) this.bounceGrid(null, null);   // (traced bounce light is WebGPU's: its grid leaves a WebGL frame's scene)
+    if (this._tracer || this._lc) this.releaseTracer();
+    if (!baking && !off) HD.info.lightCache = null;
     if (this._far) { this._far.dispose(); this._far = null; HD.info.far = null; }   // (and the far world's picture: WebGL draws it all live)
     gpuSwap(this, null);
     const cp = this.clearBg ? seeThrough(r, pw, ph) : chain(r, pw, ph); if (cp.cw !== pw || cp.ch !== ph) { cp.setSize(pw, ph); cp.cw = pw; cp.ch = ph; }
@@ -4674,7 +4872,7 @@ export class HDView {
     fadeOn(this, null, r, !!s2, baking || off);   // (things changing detail level: drawn dithered, lod-fade.js)
     try { cp.render(); } finally { showAll(this); lodBack(this); fadeBack(this); this.scene.matrixWorldAutoUpdate = mwa; s2?.end(this.cam); if (pm >= 0) leave(pm); }
     HD.info.see = s2 && HD.seeMask !== false ? s2.seePass.drawn : 0;   // (how many see-through things GSSR's mask drew, sgsr2.js SeePass)
-    if (!baking && !off) { HD.info.calls = r.info.render.calls; HD.info.tris = r.info.render.triangles; (this.drew ||= [0, 0])[0] = HD.info.tris; this.drew[1] = HD.info.calls; HD.info.cpu = performance.now() - now; HD.info.shadows = shadows; HD.info.upscaled = s2 ? 'sgsr2' : up && 'sgsr1'; HD.info.backend = 'webgl'; HD.info.hdr = false; HD.info.webgl = this._gpuWhy || ''; HD.info.detail = detailStats; HD.info.trace = null; HD.info.half = ''; HD.info.refl = ssr ? 'screen' : ''; }
+    if (!baking && !off) { HD.info.calls = r.info.render.calls; HD.info.tris = r.info.render.triangles; (this.drew ||= [0, 0])[0] = HD.info.tris; this.drew[1] = HD.info.calls; HD.info.cpu = performance.now() - now; HD.info.shadows = shadows; HD.info.upscaled = s2 ? 'sgsr2' : up && 'sgsr1'; HD.info.backend = 'webgl'; HD.info.ssgi = HD.info.cascades = HD.info.bounce = null; HD.info.hdr = false; HD.info.webgl = this._gpuWhy || ''; HD.info.detail = detailStats; HD.info.trace = null; HD.info.half = ''; HD.info.refl = ssr ? 'screen' : ''; }
     }
     if (direct) { flushGPU('frame'); c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, c.canvas.width, c.canvas.height); c.restore(); return; }   // (the frame's passes go to the chip now, together: submit.js)
     c.save(); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
@@ -4741,6 +4939,10 @@ function gpuFor(v) {
 // swap each view's parts between their WebGL and WebGPU versions (particles: points or sprites)
 const gpuLooked = new WeakSet(), gpuTwins = new WeakMap(), gpuLists = new WeakMap(), sunRoles = new WeakMap();
 const SM_P = new Vector3(), FLASH_P = new Vector3();   // (sunMaskFrame, flashFrame)
+function lampCamera(v, out) {
+  const p = v.cam.getWorldPosition(out);
+  return (ORIGIN.x || ORIGIN.z) && inScene(v.cam, v.scene) ? p.add(ORIGIN) : p;
+}
 // kit ShaderMaterials (GPU_TWINS) swapped for their node material twin on WebGPU, and back
 // A twin can have a close-up version (gs.models materials: the recipe worked out per pixel, fading to the
 // baked look pixel by pixel as the textures get fine enough): drawn while the thing is within its distance
@@ -4858,7 +5060,8 @@ function originOn(v) {
   orph.length = sky.length = grids.length = 0;
   if (!cam.parent) { S.add(cam); v._camIn = true; }   // (a camera taken out of the scene, by scene.clear(): drawn about the same centre as the rest)
   S.traverse(o => {
-    if (o === S) return;
+    if (o === S || o.userData.gsMerged) return;   // props-merge sends each copy in drawing coordinates
+    if (o.isSkinnedMesh) poseOrigin(o);
     if (o.isHemisphereLight) { sky.push(o); if (o.matrixWorldAutoUpdate) skyShift(o, at.x, at.z); return; }
     // bounce light (v.bounce: three's LightProbeGrid): its box is kept from where it is, not from its matrices
     if (o.isLightProbeGrid && o.boundingBox) { grids.push(o); const b = o.boundingBox; b.min.x -= at.x; b.max.x -= at.x; b.min.z -= at.z; b.max.z -= at.z; }
@@ -4882,7 +5085,7 @@ function originOff(v) {
   const at = v.origin, S = v.scene, x = at.x, z = at.z;
   S.matrixWorldAutoUpdate = v._worldAutoWas; S.matrixWorld.copy(S.matrix);
   S.traverse(o => {
-    if (o === S) return;
+    if (o === S || o.userData.gsMerged) return;
     const m = o.matrixWorld.elements; m[12] += x; m[14] += z;
     if (o.isCamera) o.matrixWorldInverse.copy(o.matrixWorld).invert();
     else if (o.isSkinnedMesh && o.bindMode === 'attached') o.bindMatrixInverse.copy(o.matrixWorld).invert();
@@ -4982,6 +5185,15 @@ function swapOne(o, scene, G, cam, seen, air, view) {
     } else if (o.userData.gsGlMat) { o.material = gl; delete o.userData.gsGlMat; }
   }
 }
+// Set the nodes before three turns a material into its node material. With
+// air on, lit standard materials also get wet in the rain (AIR_WET).
+function gpuLook(v, G, o, m) {
+  if (!m || gpuLooked.has(m) || m.isNodeMaterial) return;
+  gpuLooked.add(m);
+  for (const n of looksOf(m)) G.fx.gpuLooks[n]?.(m, lookSpec(m, n), o, tier());
+  if (seeThrough3d(o)) G.fx.noAO(m);
+  if (v._air && m.isMeshStandardMaterial && m.fog !== false) G.fx.gpuWet(m, o, AIR, noSettle(m, o), noiseTex(), !!v._air.world);
+}
 // One walk over everything in the scene, hidden things too, does all of this for each thing (each used to be a
 // walk of its own, six a frame on WebGPU with the two in drawGPU that now read v.suns and v.sets: a scene
 // that keeps thousands of things switched off, a pool, the other half of a level, paid for them all six times).
@@ -5025,16 +5237,6 @@ function gpuSwap(v, G) {
     if (G) { if (sh.map.isWebGLRenderTarget) { sh.map.dispose(); sh.map = sh.gpuMap || null; sh.needsUpdate = true; } }
     else if (!sh.map.isWebGLRenderTarget) { sh.gpuMap = sh.map; sh.map = null; sh.needsUpdate = true; }
   };
-  // materials with a named look that has a WebGPU version (PORTED_LOOKS): set its nodes before
-  // three first turns the material into a node material (it copies them over); with the air on, lit
-  // standard materials also get wet in the rain (AIR_WET)
-  const look = (o, m) => {
-    if (!m || gpuLooked.has(m) || m.isNodeMaterial) return;
-    gpuLooked.add(m);
-    for (const n of looksOf(m)) G.fx.gpuLooks[n]?.(m, lookSpec(m, n), o, tier());
-    if (seeThrough3d(o)) G.fx.noAO(m);
-    if (v._air && m.isMeshStandardMaterial && m.fog !== false) G.fx.gpuWet(m, o, AIR, noSettle(m, o), noiseTex(), !!v._air.world);
-  };
   // (the air is laid on every material here, as WebGL's frame does. A material made since the last frame got
   // it whenever something next asked for all of them (a city building a block in its first update()), which
   // marks it changed: three then built it again and it was hidden meanwhile, the van a round starts in)
@@ -5042,7 +5244,7 @@ function gpuSwap(v, G) {
     if (G && v._air && o.material) airOf(o);
     if (o.isMesh) {
       swapOne(o, v.scene, G, v.cam, seen, v._air, v);
-      if (G) { const ms = o.material; if (Array.isArray(ms)) { for (let i = 0; i < ms.length; i++) look(o, ms[i]); } else look(o, ms); }
+      if (G) { const ms = o.material; if (Array.isArray(ms)) { for (let i = 0; i < ms.length; i++) gpuLook(v, G, o, ms[i]); } else gpuLook(v, G, o, ms); }
     }
     if (o.isLight || o.isSkinnedMesh) lightOrBones(o);
     if (o.isInstancedMesh2 && !o._parentLOD) props.push(o);
@@ -5393,6 +5595,7 @@ function fadeOn(v, G, r, smooth, still) {
     const f = s.userData.gpuTwin?.fades?.(); if (!f) continue;
     for (const m of f) if (m.visible) { const tw = fadeTwinsOf(m, G, 'copy'); keep.push(m, m.material, m.visible, m.castShadow, m.onBeforeRender); if (tw && !(Array.isArray(tw) && tw.some(t => !t))) m.material = tw; else m.visible = false; }
   }
+  FADE_LIST.length = 0;
   HD.info.fading = fadingCount();
 }
 // The twins of the people and animals on screen, built ahead in the background (one at a time, as the frames go),
@@ -5818,7 +6021,8 @@ function copiesDrop(v, e) {
       const i = info.render.levels.findIndex(l => l.object === obj); if (i > 0) { info.render.levels.splice(i, 1); info.render.count.splice(i, 1); }
       const j = info.objects.indexOf(obj); if (j >= 0) info.objects.splice(j, 1);
       o.remove(obj);
-      for (const k of Object.keys(obj.geometry.attributes)) obj.geometry.deleteAttribute(k);   // (the points are the set's own: only the level's triangle list goes)
+      // The level owns its triangle list and its WebGL visibility buffer. The points are shared.
+      for (const k of Object.keys(obj.geometry.attributes)) if (k !== 'instanceIndex') obj.geometry.deleteAttribute(k);
       obj.geometry.dispose();
     }
     if (info.render.levels.length <= 1) info.render = null;
@@ -6086,7 +6290,9 @@ const _fa = new Vector3(), _fc = new Vector3(), _fr = new Vector3(), _fu = new V
 function aimFaceLight(v) {
   const F = v.faceLit, L = F.light, cam = v.cam, p = F.person;
   if (F.head) { F.head.updateWorldMatrix(true, false); F.head.localToWorld(_fa.set(0, .165, .09)); } else if (p.isObject3D) { p.updateWorldMatrix(true, false); _fa.setFromMatrixPosition(p.matrixWorld); } else return;
-  cam.getWorldPosition(_fc); const d = Math.max(.3, _fc.distanceTo(_fa));
+  // Both the light and its target belong to the scene, so place them in game coordinates.
+  if ((ORIGIN.x || ORIGIN.z) && inScene(F.head || p, v.scene)) _fa.add(ORIGIN);
+  lampCamera(v, _fc); const d = Math.max(.3, _fc.distanceTo(_fa));
   _fr.setFromMatrixColumn(cam.matrixWorld, 0); _fu.setFromMatrixColumn(cam.matrixWorld, 1);
   L.position.copy(_fc).addScaledVector(_fr, F.side * .45 * d).addScaledVector(_fu, F.up * .45 * d);
   const dl = L.position.distanceTo(_fa); L.target.position.copy(_fa); L.target.updateMatrixWorld();

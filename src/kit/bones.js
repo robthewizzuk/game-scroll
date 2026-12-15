@@ -69,11 +69,15 @@ export class Rig {
   play(name, { fade = .15, speed = 1, from = 0 } = {}) {
     if (!this.clips[name]) return this;
     if (this.playing === name && !this.ended) return this;
+    this.cues?.stop();
+    const c = this.clips[name];
+    this.cues = c.cues;
+    this.cues?.reset({ length: c.len, loop: c.loop, from });
     this.fade = fade > 0 ? { from: this.snapshot(), t: 0, len: fade } : null;
     this.playing = name; this.t = from; this.speed = speed; this.ended = false;
     return this;
   }
-  stop() { this.playing = null; return this; }
+  stop() { this.cues?.stop(); this.cues = this.playing = null; return this; }
   on(ev, fn) { (this.handlers ||= {})[ev] = fn; return this; }
   /** The angle a clip gives a bone at time t. */
   sample(c, keys, t) {
@@ -88,10 +92,18 @@ export class Rig {
   update(dt) {
     const c = this.playing && this.clips[this.playing];
     if (c) {
-      const before = this.t; this.t += dt * (this.speed ?? 1);
-      for (const [at, ev] of c.events) if (at > before && at <= this.t) this.handlers?.[ev]?.(this);
+      const before = this.t, elapsed = dt * (this.speed ?? 1); this.t += elapsed;
+      if (elapsed < 0) this.cues?.seek(Math.max(0, this.t)); else this.cues?.update(elapsed);
+      if (c !== this.clips[this.playing]) return this;
+      if (c.events.length) {
+        const len = c.len || 1, loops = c.loop ? Math.floor(this.t / len) : 0;
+        if (loops <= 1024) for (let i = 0; i <= loops; i++) for (const [at, ev] of c.events) {
+          if ((i || at > before) && at <= this.t - i * len) this.handlers?.[ev]?.(this);
+          if (c !== this.clips[this.playing]) return this;
+        }
+      }
       if (this.t >= c.len) {
-        if (c.loop) { this.t %= c.len || 1; for (const [at, ev] of c.events) if (at <= this.t) this.handlers?.[ev]?.(this); }
+        if (c.loop) this.t %= c.len || 1;
         else { this.t = c.len; if (!this.ended) { this.ended = true; this.handlers?.end?.(this, this.playing); } }
       }
       const target = {};

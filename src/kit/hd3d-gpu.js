@@ -20,9 +20,15 @@ import {
   modelViewProjection, acos, getParallaxCorrectNormal, perspectiveDepthToViewZ, orthographicDepthToViewZ, sign, getViewPosition, interleavedGradientNoise, Break, cameraViewMatrix, shadow as shadowOf, texture3D, parallaxDirection, normalMap, instanceIndex, sample, packNormalToRGB, unpackRGBToNormal, storageTexture3D, textureStore, diffuseColor, mx_noise_float, uvec3, ivec3,
 } from 'three/tsl';
 import * as TSL from 'three/tsl';
+import { formula } from './light-formula.js';
+// These shared uniforms remember their most recent mesh between frames.
+// ModelNode.update overwrites object3d before using it on the next draw.
+export const modelRefs = [modelWorldMatrix, TSL.modelDirection, TSL.modelPosition,
+  TSL.modelScale, TSL.modelViewPosition, TSL.modelRadius];
 import { lut3D } from 'three/examples/jsm/tsl/display/Lut3DNode.js';
 import { tslOps } from './models/ops.js';
 import { gpuCull, gpuCullFits, fewerLists } from './props-gpu.js';
+export { releasePyramid } from './props-gpu.js';
 import { FADE } from './lod-fade.js';
 import { ATLAS, atlasNode } from './models/bake-atlas.js';
 export { fadeTwin } from './lod-fade-gpu.js';
@@ -113,6 +119,8 @@ import { groundPaintLook } from './ground-paint-gpu.js';
 import { reliefLook, sinkLook } from './ground-relief-gpu.js';
 export { groundPaintRender } from './ground-paint-gpu.js';
 import { SpreadFrame, SpreadNode, ownFrames } from './hd3d-gpu-spread.js';
+import { ScreenBounce } from './hd3d-gpu-screen.js';
+import { packSurface, unpackSurfaceNormal, unpackSurfaceDiffuse } from './hd3d-gpu-pack.js';
 import { CascadesNode } from './hd3d-gpu-cascades.js';
 import { LensNode } from './hd3d-gpu-lens.js';
 import { sdfLook, fxPlan, fxStages, fxFrame, fxDispose, reflMRT, reflStage, reflFrame, reflDispose, bakeProbe } from './hd3d-gpu-fx.js';
@@ -138,12 +146,12 @@ const ORG = uniform(ORIGIN);
 const LUM_K = [.2126, .7152, .0722], LUM = vec3(...LUM_K);
 
 /** The studio reflections for this renderer (WebGL's can't be shared: it lives on the other GPU API). */
-// (three's WebGPU PMREMGenerator never updates its cube camera's projection after the first bake, so
-// the first bake's near and far stay for all of them: every bake here uses the same, ENV_FAR)
+// Use the same near and far planes as the sky bake.
 const ENV_FAR = 5000;
 export function studioEnv(r) {
-  const pm = new PMREMGenerator(r), t = pm.fromScene(new RoomEnvironment(), .04, .1, ENV_FAR).texture; pm.dispose();
-  return t;
+  const room = new RoomEnvironment(), pm = new PMREMGenerator(r);
+  try { return pm.fromScene(room, .04, .1, ENV_FAR).texture; }
+  finally { pm.dispose(); room.dispose(); }
 }
 
 /** Sky reflections and light from a scene (hd3d.js envFrom, gs.sky's { env: true }), on this renderer. */
@@ -250,6 +258,12 @@ class HairModel extends PhysicalLightingModel {
 // gs.models.human's weaves (human.js WEAVES: plain, twill, denim, knit, canvas, wool, fine): threads a tile, and the sheen each catches at a glance
 const WEAVE_N = [0, 18, 11, 20, 9, 10, 30], WEAVE_SHEEN = [.12, .12, .08, .25, .06, .4, .1];
 const HAIR_MIN_PX = .5, HAIR_MOST = 40;   // (hairs: the least a strand reaches out from its middle, in pixels, and the most it is widened by)
+// A lash is thinner than the error left by subtracting a distant camera from a distant head
+// in floats. Have Three compose the view transform once per object in JS doubles, alongside
+// the local palette in pose-origin.js. Its high-precision path covers array cameras too.
+function faceView() {
+  return TSL.context({ modelViewMatrix: TSL.highpModelViewMatrix });
+}
 const ARM_OUT = .27;   // (human-shapes.js ARM: the arms out as a person's mesh was bound)
 // PORES: what the 'skin' recipe's roughness picture holds on average, squared (the shader multiplied by it twice), at its own size, at half,
 // and at a quarter and smaller (measured off the picture and its smaller copies: .525, .661 and .711 before squaring)
@@ -356,7 +370,7 @@ export const gpuMaterials = {
         m.colorNode = vec4(materialColor.rgb.mul(vec3(rd.mul(.03).add(1).sub(pale.mul(.18)), rd.mul(-.2).add(1).sub(pale.mul(.04)), rd.mul(-.16).add(1).add(pale.mul(.02)))), materialColor.a);
         m.specularIntensityNode = m.specularIntensityNode.mul(fl.y.mul(brow.add(nose.mul(.6)).add(.15)).mul(.4).add(1));
       }
-      if (S.skin) m.gsSkin = true;
+      if (S.skin) { m.gsSkin = true; m.contextNode = faceView(); }
       m.setupLightingModel = function () { return new FleshModel(this, F); };
       // what light comes through throws no shadow: an ear would shade its own far side, where the light comes out
       // (a face turned from the light is tested against itself in the shadow map, and the map's own grain shows)
@@ -378,6 +392,7 @@ export const gpuMaterials = {
     const m = new MeshPhysicalNodeMaterial();
     for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type') m[k] = gm[k];
     m.name = gm.name || 'hairs';
+    m.contextNode = faceView();
     const o = vec3(attribute('gsThin', 'vec2'), attribute('uv1', 'vec2').x), p11 = uniform(1).onRenderUpdate(({ camera }) => camera?.projectionMatrix?.elements[5] ?? 1);
     // (how many pixels its round reaches out from its middle here, at its depth; a pixel across is half of one out)
     const depth = max(TSL.modelViewMatrix.mul(vec4(positionLocal, 1)).z.negate(), 1e-3), px = length(o).mul(p11).mul(TSL.screenSize.y).mul(.5).div(depth);
@@ -396,6 +411,7 @@ export const gpuMaterials = {
     const m = new MeshPhysicalNodeMaterial();
     for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type') m[k] = gm[k];
     m.name = gm.name || 'strands'; m.visible = true;
+    m.contextNode = faceView();
     const w = attribute('tangent', 'vec4').w, keep = uniform(1).onObjectUpdate(({ object }) => 1 / Math.max(.0625, object?.userData?.gsKeep || 1));
     const cam = modelWorldMatrixInverse.mul(vec4(cameraPosition, 1)).xyz, along = TSL.tangentLocal.div(max(length(TSL.tangentLocal), 1e-6));
     // (a strand whose number is over the share kept is drawn as nothing: its ribbon has no width)
@@ -419,6 +435,7 @@ export const gpuMaterials = {
     const m = new MeshPhysicalNodeMaterial();
     for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type') m[k] = gm[k];
     m.name = gm.name || 'hair body';
+    m.contextNode = faceView();
     // (the hair's solid body, gm.userData.hairSolid: triangles whole at every corner, human.js, so no mask: nothing thrown away, and a phone
     // chip's early depth test stays on. The band at the ends that may throw pixels away is drawn after the solid things: userData.gsCut, gpu.js isCut)
     if (!gm.userData.hairSolid) {
@@ -581,6 +598,18 @@ export const gpuMaterials = {
 };
 
 /* ---------- outdoor air (hd3d.js AIR_GLSL: haze and valley mist; the 'air' look effect) ---------- */
+const airPath = formula('gsAirPath', 'vec4', {
+  dir: 'vec3', dist: 'float', height: 'float', hazeK: 'float', cloud: 'vec3', patchy: 'float', noise: 'float',
+  sun: 'vec3', ambient: 'vec3', sunny: 'vec3',
+}, ([rd, t, y, hazeK, cloud, patchy, noise, sun, ambient, sunny]) => {
+  const haze = float(1).sub(exp(t.mul(hazeK).negate())), k = rd.y.mul(cloud.y);
+  const span = select(abs(k).lessThan(1e-4), t, float(1).sub(exp(t.mul(k).negate())).div(k));
+  const fy = cloud.x.mul(exp(cloud.y.mul(y.sub(cloud.z)).negate())).mul(span);
+  const mist = float(1).sub(exp(max(fy, 0).mul(mix(float(1), noise.mul(1.3).add(.35), patchy)).negate()));
+  const s = max(dot(rd, sun), 0);
+  const f = float(1).sub(float(1).sub(haze).mul(float(1).sub(mist)));
+  return vec4(mix(ambient, sunny, pow(s, 6).mul(.9)), f);
+});
 // The same numbers as the WebGL patch: hd3d's AIR uniforms are copied in each frame (airSync).
 export function airNodes(AIR) {
   const U = {
@@ -595,19 +624,14 @@ export function airNodes(AIR) {
   let fogNode = null;
   const node = () => fogNode ||= Fn(() => {
     const wp = positionWorld, d = wp.sub(cameraPosition), t = length(d), rd = d.div(max(t, 1e-3));
-    const haze = float(1).sub(exp(t.mul(U.haze).negate()));
-    const k = rd.y.mul(U.mist.y);
-    const span = select(abs(k).lessThan(1e-4), t, float(1).sub(exp(t.mul(k).negate())).div(k));
-    const fy = U.mist.x.mul(exp(U.mist.y.mul(cameraPosition.y.sub(U.mist.z)).negate())).mul(span);
     const n = texture(AIR.gsNoise.value, wp.xz.add(ORG.xz).mul(.006).add(U.drift.mul(1.7))).a;   // (patches where they are in the world: origin.js)
-    const mist = float(1).sub(exp(max(fy, 0).mul(mix(float(1), n.mul(1.3).add(.35), U.patchy)).negate()));
-    const s = max(dot(rd, U.sun), 0);
-    const f = float(1).sub(float(1).sub(haze).mul(float(1).sub(mist)));
+    const fog = airPath(rd, t, cameraPosition.y, U.haze, U.mist, U.patchy, n, U.sun, U.c, U.cs).toVar();
+    const paint = fog.rgb, f = fog.a;
     // under a physical sky on WebGPU (hd3d-gpu-sky.js): the haze takes the low sky's own colour that way (orange towards a low sun,
     // blue-grey away from it: air near the ground lit as the horizon is, whatever the angle it is seen at), and real air's
     // extinction, bluest first, over the distance: the blue of far hills
     const low = normalize(vec3(rd.x, length(rd.xz).mul(.03).add(.001), rd.z));
-    const paint = mix(U.c, U.cs, pow(s, 6).mul(.9)), air = mix(knee(skyAt(low, SKY.sun)), paint, SKY.night);
+    const air = mix(knee(skyAt(low, SKY.sun)), paint, SKY.night);
     const fa = vec3(f).oneMinus().mul(exp(SKY.ext.mul(t).negate())).oneMinus();
     return vec4(select(SKY.on.greaterThan(.5), mix(output.rgb, air, fa), mix(output.rgb, paint, f)), output.a);
   })();
@@ -666,7 +690,12 @@ const lastFrame = o => {
 function afterColor(m, o, fn) {
   // (three multiplies the vertex colours, and each copy's own colour, in after the colour node: the look is given
   // the colour with them in and what it answers has them divided out again, so snow on tinted copies is white)
-  const vc = m.vertexColors && o?.geometry?.attributes?.color ? vertexColor() : null, ic = o?.instanceColor && TSL.instanceColor ? TSL.instanceColor : null;
+  const vc = m.vertexColors && o?.geometry?.attributes?.color ? vertexColor() : null;
+  // Props can share a material across sets with and without copy colours.
+  // The source set has a texture, but its WebGPU twin gets an attribute.
+  // Use the twin being compiled so wetness sees the same tint as a pool.
+  const ic = o?.isInstancedMesh2 ? Fn(b => b.object.instanceColor ? TSL.instanceColor : vec3(1))()
+    : o?.instanceColor ? TSL.instanceColor : null;
   const base = m.colorNode ? vec4(m.colorNode) : materialColor; let d = base.rgb; if (vc) d = d.mul(vc.rgb); if (ic) d = d.mul(ic);
   let out = fn(d); if (vc) out = out.div(max(vc.rgb, 1e-4)); if (ic) out = out.div(max(ic, 1e-4));
   m.colorNode = vec4(out, base.a);
@@ -956,15 +985,17 @@ export const gpuLooks = {
       if (need > most) return vec4(positionLocal.sub(positionGeometry).add(F.xyz), 1);
       return TSL.mat4(...[0, 4, 8, 12].map(k => instancedBufferAttribute(new InterleavedBufferAttribute(im, 4, k)))).mul(vec4(F.xyz, 1));
     };
-    let wp, rw, v;   // (made per mesh, in positionNode)
-    const off = (t, wind, dir) => {
-      let w = frondSway(v, a, FI.x, FI.y, t, wind, dir, live(u.lkSway), rw.xz);
-      if (push) w = w.add(push(wp, a.mul(FI.y), smoothstep(1.8, 2.6, positionGeometry.y).oneMinus()));   // (pushed by how far along its leaf, not above a passer-by's reach)
-      return modelWorldMatrixInverse.mul(vec4(w, 0)).xyz;
-    };
     // (where the leaf was last frame as well, for the motion three works out: see leaves)
     m.positionNode = Fn(builder => {
-      wp = modelWorldMatrix.mul(vec4(positionLocal, 1)).xyz.add(ORG); rw = modelWorldMatrix.mul(rootOf(builder)).xyz.add(ORG); v = wp.sub(rw);
+      // Materials are shared across cards. The instanced root refers to a
+      // particular mesh's matrices, so keep these nodes local to the build.
+      const wp = modelWorldMatrix.mul(vec4(positionLocal, 1)).xyz.add(ORG);
+      const rw = modelWorldMatrix.mul(rootOf(builder)).xyz.add(ORG), v = wp.sub(rw);
+      const off = (t, wind, dir) => {
+        let w = frondSway(v, a, FI.x, FI.y, t, wind, dir, live(u.lkSway), rw.xz);
+        if (push) w = w.add(push(wp, a.mul(FI.y), smoothstep(1.8, 2.6, positionGeometry.y).oneMinus()));   // (pushed by how far along its leaf, not above a passer-by's reach)
+        return modelWorldMatrixInverse.mul(vec4(w, 0)).xyz;
+      };
       const gr = leafGrow(u, builder) ?? vec3(0);
       if (builder.needsPreviousData()) positionPrevious.assign(positionPrevious.add(off(lastFrame(u.lkTime), lastFrame(u.lkWind), lastFrame(u.lkWindDir))).add(gr)); return positionLocal.add(off(live(u.lkTime), live(u.lkWind), live(u.lkWindDir))).add(gr);
     })();
@@ -1272,14 +1303,16 @@ export function areaLTC(lib) { RectAreaLightNode.setLTC(lib.init()); }
 // With the upscaler's history under it (SGSR 2 / GSSR: hd3d.js sets pcssFrame each frame), the taps' pattern turns
 // by the golden ratio every frame and the history averages the turns, so fewer taps a frame give the same soft edge
 // (the same trade spread.js and the ray tracer make): 5 + 7 instead of 8 + 12. With no history, the full count and
-// a still pattern (a turning one would crawl). The counts are uniforms over a fixed loop: a skipped tap is a branch
-// every pixel takes the same way, so it costs nothing on the chip and no shader is built again when they change.
+// a still pattern (a turning one would crawl). The counts are uniform loop bounds. Keep just one copy of the
+// blocker search and one of the filter in each lit material, without rebuilding when the counts change.
 const PCSS_FIND = 8, PCSS_TAPS = 12, GOLDEN = 2.39996323;
 /** Taps (find, filter) a frame and the pattern's turn (0..1): hd3d.js pcssFrame() sets them. */
 export const PCSS = { n: uniform(new Vector2(PCSS_FIND, PCSS_TAPS)), turn: uniform(0), busy: uniform(0), few: [5, 7], on: true };
 /** Called once a frame: history (the upscaler keeps one this frame), frame (a counter). */
 export function pcssFrame(history, frame) {
-  const few = history && PCSS.on; PCSS.n.value.set(few ? PCSS.few[0] : PCSS_FIND, few ? PCSS.few[1] : PCSS_TAPS);
+  const few = history && PCSS.on;
+  PCSS.n.value.set(few ? Math.min(PCSS_FIND, Math.max(1, PCSS.few[0] | 0)) : PCSS_FIND,
+    few ? Math.min(PCSS_TAPS, Math.max(1, PCSS.few[1] | 0)) : PCSS_TAPS);
   PCSS.turn.value = few ? frame * .6180339887 % 1 : 0;
   PCSS.busy.value = few && BUSY.on && BUSY.drawn ? 1 : 0;   // (fewer still where the picture is busy: sunmask-gpu.js BUSY)
 }
@@ -1311,7 +1344,20 @@ export function busyMeter(r) {
     dispose() { this.off(); mat.dispose(); },
   };
 }
-const disc = (i, n, phi) => { const r = float(i + .5).div(n).sqrt(), a = phi.add(i * GOLDEN); return vec2(cos(a), sin(a)).mul(r); };
+function disc(n, limit, phi, sample) {
+  // Compare the same light and camera against the original unrolled filter (detail-test sunref).
+  if (import.meta.env?.DEV && PCSS.reference) {
+    for (let i = 0; i < limit; i++) If(n.greaterThan(i), () => {
+      const r = float(i + .5).div(n).sqrt(), a = phi.add(i * GOLDEN);
+      sample(vec2(cos(a), sin(a)).mul(r));
+    });
+    return;
+  }
+  Loop({ start: int(0), end: int(n), type: 'int' }, ({ i }) => {
+    const r = float(i).add(.5).div(n).sqrt(), a = phi.add(float(i).mul(GOLDEN)).toConst();
+    sample(vec2(cos(a), sin(a)).mul(r));
+  });
+}
 export function pcss(light) {
   const sh = light.shadow, cam = sh.camera;
   // texels of spread per unit of depth gap: depth range (m) x tan(sun width) / texel size (m)
@@ -1330,19 +1376,19 @@ export function pcss(light) {
     const NF = PCSS.n.x.toVar(), NT = PCSS.n.y.toVar();
     // 1: blockers in reach of the widest spread, their average depth
     const sum = float(0).toVar(), n = float(0).toVar();
-    for (let i = 0; i < PCSS_FIND; i++) {
-      If(NF.greaterThan(i), () => {
-        const d = raw(clamp(shadowCoord.xy.add(disc(i, NF, phi).mul(MAXR).mul(texel)), 0, .9999));
-        const b = rev ? step(z, d) : step(d, z);   // (closer to the sun than this point)
-        sum.addAssign(d.mul(b)); n.addAssign(b);
-      });
-    }
+    disc(NF, PCSS_FIND, phi, offset => {
+      const d = raw(clamp(shadowCoord.xy.add(offset.mul(MAXR).mul(texel)), 0, .9999)).toConst();
+      const b = rev ? step(z, d) : step(d, z);   // (closer to the sun than this point)
+      sum.addAssign(d.mul(b)); n.addAssign(b);
+    });
     const lit = float(1).toVar();
     If(n.greaterThan(0), () => {
-      const gap = abs(z.sub(sum.div(n))), r = clamp(gap.mul(K), 1, MAXR).mul(texel);
+      const gap = abs(z.sub(sum.div(n))), r = clamp(gap.mul(K), 1, MAXR).mul(texel).toConst();
       // 2: the filter, as wide as the gap says
       const acc = float(0).toVar();
-      for (let i = 0; i < PCSS_TAPS; i++) If(NT.greaterThan(i), () => { acc.addAssign(at(shadowCoord.xy.add(disc(i, NT, phi.add(1.7)).mul(r))).compare(z)); });
+      disc(NT, PCSS_TAPS, phi.add(1.7), offset => {
+        acc.addAssign(at(shadowCoord.xy.add(offset.mul(r))).compare(z));
+      });
       lit.assign(acc.div(NT));
     });
     return lit;
@@ -1441,6 +1487,7 @@ export function eyeMeter(r) {
       r.setRenderTarget(rt); quad.render(r); r.setRenderTarget(was);
       return r.readRenderTargetPixelsAsync(rt, 0, 0, 16, 16);
     },
+    dispose() { rt.dispose(); mat.dispose(); },
   };
 }
 // The picture's own detail (detail-size.js): 32 x 32 blocks of 4 x 4 pixels spread over the 3D as drawn, each
@@ -1497,7 +1544,7 @@ const depthKind = (r, tex) => { let n = 1; try { n = r.backend.utils.getTextureS
 export function depthMeter(r) {
   const S = METER.get(r) || (METER.set(r, { U: { blk: uniform(new Vector2(1, 1)), pk: uniform(new Vector2()), size: uniform(new Vector2(1, 1)), pad: uniform(0) }, kinds: new Map() }), METER.get(r));
   const U = S.U;
-  let rt = null, flying = 0; const pool = [], pix = [];
+  let rt = null, flying = 0, dead = false; const pool = [], pix = [];
   const make = tex => {
     const mat = new NodeMaterial(), dT = texture(tex);
     mat.name = 'Depth meter';
@@ -1539,7 +1586,7 @@ export function depthMeter(r) {
     },
     /** Takes the picture of the depth just drawn (tex: the scene pass's depth texture). False when it could not. */
     read(tex, job, done) {
-      const device = r.backend?.device; if (!tex || !device || flying >= 2) return false;
+      const device = r.backend?.device; if (dead || !tex || !device || flying >= 2) return false;
       const K = kindOf(tex);
       const { w, h } = job;
       if (!rt || rt.width !== w || rt.height !== h) { rt?.dispose(); rt = new RenderTarget(w, h, { depthBuffer: false }); }
@@ -1553,6 +1600,7 @@ export function depthMeter(r) {
       const enc = device.createCommandEncoder(); enc.copyTextureToBuffer({ texture: gpuTex }, { buffer: buf, bytesPerRow: bpr }, { width: w, height: h });
       device.queue.submit([enc.finish()]); flying++;
       buf.mapAsync(GPUMapMode.READ).then(() => {
+        if (dead) { buf.unmap(); buf.destroy(); return; }
         const src = new Uint8Array(buf.getMappedRange()); let px = pix.pop(); if (!px || px.length !== row * h) px = new Uint8Array(row * h);
         if (bpr === row) px.set(src.subarray(0, row * h)); else for (let y = 0; y < h; y++) px.set(src.subarray(y * bpr, y * bpr + row), y * row);
         buf.unmap(); pool.push(buf);
@@ -1561,7 +1609,7 @@ export function depthMeter(r) {
       return true;
     },
     // (the shaders stay with the renderer, for the chains that come after this one)
-    dispose() { rt?.dispose(); for (const b of pool) b.destroy(); pool.length = 0; },
+    dispose() { dead = true; rt?.dispose(); rt = null; for (const b of pool) b.destroy(); pool.length = pix.length = 0; },
   };
 }
 // The still/moving shadow split on WebGPU (hd3d.js shadowLights): the light gets three's own shadow
@@ -1571,6 +1619,7 @@ let kitShadow = false;   // (the kit is drawing a shadow map itself, shadowOps: 
 export function splitShadowNode(l) {
   const node = shadowOf(l, l.shadow), base = node.renderShadow, update = node.updateShadow;
   node.gsSplit = true;
+  node.gsKeep = node.gsPart = false;   // a first shadow pass between shader stages must not add fields to a shared node
   node.renderShadow = function (frame) {
     const r = frame.renderer;
     if (this.gsKeep) r.autoClear = false;
@@ -1597,8 +1646,10 @@ export const SHADOW_COST = [0, 0];
 const aheadDone = new WeakSet();
 export function shadowOps(r) {
   let blit = null; const stands = new WeakMap();
+  const copies = () => blit ||= shadowBlit(r, ops);
   const ops = {
     scene: null, camera: null,
+    release(scene) { blit?.release(scene); },
     // back, from (one pass: SHADOW_ONE): those parts of `from` (none: "far") are written into the map first, in the
     // same pass as the things drawn over them. A pass loads the whole map into the chip's tile memory and stores
     // it again whatever part it writes, so two passes move the map four times and one moves it twice.
@@ -1607,11 +1658,11 @@ export function shadowOps(r) {
       let ride = null;
       if (q) {
         // (WebGPU clears a whole picture or none of it: the part is emptied by drawing "far" over it, in this pass or one of its own)
-        if (!keep) { if (one) ride = (blit ||= shadowBlit(r)).ride(null, WHOLE, 1, N, WHOLE[0]); else (blit ||= shadowBlit(r)).wipe(map, q, px); }
+        if (!keep) { if (one) ride = copies().ride(null, WHOLE, 1, N, WHOLE[0]); else copies().wipe(map, q, px); }
         const x = q[0] * px, w = q[2] * px, h = q[3] * px, y = N - q[1] * px - h;
         c.setViewOffset(N, N, x, y, w, h); map.viewport.set(x, y, w, h); map.scissor.set(x, y, w, h); map.scissorTest = true;
       }
-      if (back) ride = (blit ||= shadowBlit(r)).ride(from ? from.depthTexture : null, back, px, N, q);
+      if (back) ride = copies().ride(from ? from.depthTexture : null, back, px, N, q);
       c.layers.mask = mask; node.gsKeep = keep || !!q; node.gsPart = !!q;
       const go = () => node.updateShadow({ renderer: r, scene: ops.scene, camera: ops.camera });
       RIDE.mesh = ride; RIDE.scene = ride && ops.scene; kitShadow = true;
@@ -1622,16 +1673,16 @@ export function shadowOps(r) {
     get one() { return SHADOW_ONE.on; },
     /** A rectangle of no size, as `back`: nothing is written, the shaders of what rides in that kind of pass are made (a whole map drawn again is the frame for it). */
     none: NONE1,
-    copy(l, from, to, qs, px) { if (qs) (blit ||= shadowBlit(r)).copy(from.depthTexture, to, qs, px); else r.copyTextureToTexture(from.depthTexture, to.depthTexture); },
-    shift(l, from, to, dx, dy, dz) { (blit ||= shadowBlit(r)).shift(from.depthTexture, to, dx, dy, dz); },
+    copy(l, from, to, qs, px) { if (qs) copies().copy(from.depthTexture, to, qs, px); else r.copyTextureToTexture(from.depthTexture, to.depthTexture); },
+    shift(l, from, to, dx, dy, dz) { copies().shift(from.depthTexture, to, dx, dy, dz); },
     // the copies' shaders, built when the kept copy is made (a frame that is building shaders anyway) and not in
     // the frame the sun first steps a tile, which stopped for the three of them
-    warm(l, map, cache) { (blit ||= shadowBlit(r)).warm(map, cache); },
+    warm(l, map, cache) { copies().warm(map, cache); },
     // ...and before that, the first frames a sun that could go into tiles has its map (under the loading screen
     // when a round starts), on stand-ins of 4 x 4 of the same kinds as its map and its kept copy: a sun went into
     // tiles once enough still things were in its view, often seconds into a round, and that frame made the
     // three pipelines then and there. The real copies then take over those materials (shadowBlit matFor).
-    ahead(l) { const map = l.shadow.map; if (map && !aheadDone.has(map)) { aheadDone.add(map); (blit ||= shadowBlit(r)).ahead(map); } },
+    ahead(l) { const map = l.shadow.map; if (map && !aheadDone.has(map)) { aheadDone.add(map); copies().ahead(map); } },
     // the shadow shaders of the things on layer bit (hd3d.js shadowAhead), made by drawing them through this light's own
     // shadow node into a 4 x 4 stand-in of its map's kinds (three keys a shadow shader by the thing, its material and
     // the picture's kinds, not by which picture or camera): the real map is left as it is. The stand-in stays, as three
@@ -1676,7 +1727,7 @@ export const SHIFT_CLEAR = { on: true };
  */
 export const SHADOW_ONE = { on: true };
 const WHOLE = [[0, 0, 1, 1]], NONE1 = [[0, 0, 0, 0]];
-function shadowBlit(r) {
+function shadowBlit(r, ops) {
   const U = { off: uniform(new Vector2()), dz: uniform(0), top: uniform(1) }, MAX = 64, RING = 8, ring = [], cam = new OrthographicCamera(-1, 1, 1, -1, 0, 1), mats = new WeakMap(); let turn = 0;
   // Each use takes the next of a few meshes, with its own rectangles (and, as three keeps them for each thing drawn,
   // its own copy of the numbers): WebGPU does an upload at once, so a second use of one mesh in a frame changed the
@@ -1700,10 +1751,26 @@ function shadowBlit(r) {
   // materials made ahead for stand-ins (ahead), by the kind of depth picture they read: a real picture of that
   // kind takes one over (pointed at it) and its shader and pipeline are already made
   const spares = new Map(), kindOf = t => `${t.type}|${t.format}|${t.compareFunction}|${t.minFilter}|${t.magFilter}`;
+  const used = new WeakMap(), stands = new Map();
+  const bind = (tex, m) => {
+    mats.set(tex, m);
+    const scene = ops.scene;
+    if (scene) {
+      let set = used.get(scene);
+      if (!set) used.set(scene, set = new Set());
+      set.add(tex);
+    }
+    return m;
+  };
   const matFor = (tex, spare = false) => {
     let m = mats.get(tex); if (m) return m;
-    const sp = !spare && spares.get(kindOf(tex))?.pop();
-    if (sp) { sp.gsSrc.value = tex; mats.set(tex, sp); return sp; }
+    const k = kindOf(tex), sp = spares.get(k);
+    if (sp) {
+      if (spare) return sp;
+      spares.delete(k);
+      sp.gsSrc.value = tex;
+      return bind(tex, sp);
+    }
     m = new NodeMaterial(); const dT = texture(tex); m.gsSrc = dT;
     m.depthNode = Fn(() => {
       const p = ivec2(floor(screenCoordinate.xy)).add(ivec2(U.off)).toVar(), top = int(U.top);
@@ -1713,7 +1780,8 @@ function shadowBlit(r) {
       return select(inside.and(d.lessThan(1)).and(moved.greaterThanEqual(0)).and(moved.lessThan(1)), moved, float(1));
     })();
     finish(m);
-    if (spare) { const k = kindOf(tex); (spares.get(k) || spares.set(k, []).get(k)).push(m); } else mats.set(tex, m);
+    if (!spare) return bind(tex, m);
+    spares.set(k, m);
     return m;
   };
   // the rectangles (texels, y up) as triangles in clip space, on the next mesh; part: the rectangle [x, y, w, h] the
@@ -1738,6 +1806,20 @@ function shadowBlit(r) {
     try { r.render(mesh, cam); } finally { r.setRenderTarget(was); r.autoClear = ac; to.scissorTest = st; }
   };
   return {
+    // Copy passes render a bare mesh on the shared fallback scene. Three
+    // therefore holds the material (and the large source map) outside
+    // this view's normal list of draws. Release only the real sources.
+    release(scene) {
+      const set = used.get(scene);
+      if (!set) return;
+      for (const tex of set) {
+        const m = mats.get(tex);
+        if (!m) continue;
+        for (const slot of ring) if (slot.mesh.material === m) slot.mesh.material = null;
+        mats.delete(tex); m.dispose();
+      }
+      used.delete(scene);
+    },
     copy(tex, to, qs, px) { U.off.value.set(0, 0); U.dz.value = 0; U.top.value = to.width - 1; run(quads(qs, px, to.width), matFor(tex), to); },
     shift(tex, to, dx, dy, dz) { U.off.value.set(dx, -dy); U.dz.value = dz; U.top.value = to.width - 1; run(quads(ALL, to.width, to.width), matFor(tex), to, true); },
     wipe(to, q, px) { ALL2[0] = q; run(quads(ALL2, px, to.width), farMat(), to); },
@@ -1763,12 +1845,19 @@ function shadowBlit(r) {
         const z = t.depthTexture = new DepthTexture(4, 4, d.type); z.format = d.format; z.compareFunction = d.compareFunction; z.minFilter = z.magFilter = f;
         r.initRenderTarget(t); return t;
       };
-      const lin = like(LinearFilter), near = like(NearestFilter);
-      const copy = new RenderTarget(4, 4, { depthBuffer: true, count: colours(map) }); copy.depthTexture = new DepthTexture(4, 4, d.type); r.initRenderTarget(copy);   // (as shadowOps make)
+      // Reuse the tiny stand-ins for the same pipeline across cards.
+      const key = [d.type, d.format, d.compareFunction, map.stencilBuffer, map.samples,
+        colours(map), map.texture?.type, map.texture?.format].join('|');
+      let targets = stands.get(key);
+      if (!targets) {
+        const rt = new RenderTarget(4, 4, { depthBuffer: true, count: colours(map) });
+        rt.depthTexture = new DepthTexture(4, 4, d.type); r.initRenderTarget(rt);
+        stands.set(key, targets = [like(LinearFilter), like(NearestFilter), rt]);
+      }
+      const [lin, near, copy] = targets;
       U.off.value.set(0, 0); U.dz.value = 0; U.top.value = 3;
       const none = () => quads(NONE, 1, 4);
       run(none(), matFor(lin.depthTexture, true), copy); run(none(), matFor(near.depthTexture, true), copy); run(none(), matFor(copy.depthTexture, true), lin); run(none(), farMat(), lin);
-      (this.stand ||= []).push(lin, near, copy);
     },
   };
 }
@@ -1973,6 +2062,9 @@ export function gpuSunLight(l, AIR, noise) {
   return role;
 }
 
+// The shared material-reference node can keep the last sprite material
+// alive. Its key needs no closure over the sprite or its parent world.
+function reactiveKey(base) { return function () { return base.call(this) + '|reactive'; }; }
 export function gpuParticles(parts) {
   const g = parts.pts.geometry, A = n => { const a = g.attributes[n]; return new InstancedBufferAttribute(a.array, a.itemSize); };
   const pos = A('position'), size = A('size'), tint = A('tint');
@@ -1983,7 +2075,7 @@ export function gpuParticles(parts) {
   const a = soft ? float(1).sub(r).mul(float(1).sub(r)) : smoothstep(1, .3, r);
   m.colorNode = tn.rgb; m.opacityNode = tn.a.mul(a).mul(select(r.greaterThan(1), float(0), float(1)));
   // (Particles({ reactive: true }): taken from the new frame by the upscaler, motionMRT; its own shader key, as three's leaves userData out)
-  if (parts.reactive) { m.userData.reactive = true; const k = m.customProgramCacheKey; m.customProgramCacheKey = function () { return k.call(this) + '|reactive'; }; }
+  if (parts.reactive) { m.userData.reactive = true; m.customProgramCacheKey = reactiveKey(m.customProgramCacheKey); }
   const sp = new Sprite(m); sp.frustumCulled = false; sp.renderOrder = parts.pts.renderOrder; sp.count = 0;
   sp.userData.noAO = true;
   return { sprite: sp, sync(n) { for (const at of [pos, size, tint]) sendUsed(at, n); sp.count = n; } };
@@ -2010,6 +2102,8 @@ const surface = node => new PerMaterial(m => drawnOver(m) ? vec4(0) : node);
 // (kept in 8 bits a channel, as three's own examples keep it: the view-space normal moved into 0..1, packNormalToRGB; the
 // readers take it back through sceneNormals below. A zero left by the pass's clear, or by something drawn over, stays zero)
 const normalOut = skip => new PerMaterial(m => drawnOver(m) ? vec4(0) : vec4(packNormalToRGB(normalView), skip || seeThrough(m) ? 1 : 0));
+const compactOut = () => new PerMaterial(m => drawnOver(m) ? vec4(0)
+  : seeThrough(m) ? vec4(packNormalToRGB(normalView), 1) : packSurface(normalView, diffuseColor.rgb));
 /**
  * The scene pass's pictures in fewer bytes (Rob's Fold, 2026-11-13: three quarters of the chip's frame went on the passes
  * that read the scene's pictures, so bytes read and written a pixel are what it pays for): the normals in 8 bits a channel
@@ -2121,6 +2215,13 @@ function sendPrev(S, R) {
 // copy beyond that changes at once. They draw only once their dithered shaders are built (ready(mesh), hd3d.js):
 // until then a change pops, as before.
 const FADE_COPIES = 2048;
+// Three can keep the instance attribute in a recycled render context long
+// after a card has left. Its clone hook needs only the motion copy, never
+// a closure over the mesh, main camera and all the scene's other props.
+function watchMotionCopy(list, history) {
+  const clone = list.clone;
+  list.clone = function () { return history.prev = clone.call(this); };
+}
 export function gpuProps(im) {
   const levels = im.LODinfo?.render ? im.LODinfo.render.levels.map(l => ({ obj: l.object, lod: l, dist: 0 })) : [{ obj: im, lod: null, dist: 0 }];
   // (the library keeps distances squared; read each frame: a game moves them for a scope's zoom, and hd3d.js autoCopies for the picture's size)
@@ -2163,7 +2264,7 @@ export function gpuProps(im) {
     // prev: three's copy of the list for motion, once it makes one
     m.userData.slots = { slotOf: new Int32Array(cap), owner: new Int32Array(cap), idle: new Uint16Array(cap), top: 0,
       now: { a: new Int32Array(PROP_RANGES * 2), n: 0 }, last: { a: new Int32Array(PROP_RANGES * 2), n: 0 }, fresh: { a: new Int32Array(PROP_RANGES * 2), n: 0 }, prev: null, pv: 0 };
-    const list = m.instanceMatrix, clone = list.clone; list.clone = function () { const c = clone.call(this); m.userData.slots.prev = c; return c; };
+    watchMotionCopy(m.instanceMatrix, m.userData.slots);
     group.add(m); return m;
   };
   const make = () => {
@@ -2187,7 +2288,7 @@ export function gpuProps(im) {
       m.userData.gsTwin = im; m.userData.noHold = true; m.userData.gsFadeCopies = true;
       if (im.colorsTexture) m.instanceColor = new IBA(new Float32Array(fcap * 3), 3);
       fewerLists(g, 2 + (im.colorsTexture ? 1 : 0));
-      const list = m.instanceMatrix, clone = list.clone; list.clone = function () { const c = clone.call(this); m.userData.prev = c; return c; };
+      watchMotionCopy(m.instanceMatrix, m.userData.motionCopy = {});
       group.add(m); return m;
     });
   };
@@ -2223,10 +2324,10 @@ export function gpuProps(im) {
     }
     for (const t of fd) {
       t.visible = t.count > 0; if (!t.visible) continue;
-      const P = t.userData.prev?.array, M = t.instanceMatrix.array, k = t.count * 16;
+      const pr = t.userData.motionCopy.prev, P = pr?.array, M = t.instanceMatrix.array, k = t.count * 16;
       // (last frame's place for each is where it is now: the lists are packed afresh, a still copy moves with the camera alone. Its version always
       // above the last sent, as sendPrev's: three sets it back to the list's own after each draw)
-      if (P) { const pr = t.userData.prev; for (let j = 0; j < k; j++) P[j] = M[j]; pr.clearUpdateRanges(); pr.addUpdateRange(0, k); pr.version = t.userData.pv = Math.max(pr.version, (t.userData.pv || 0) + 1); }
+      if (P) { for (let j = 0; j < k; j++) P[j] = M[j]; pr.clearUpdateRanges(); pr.addUpdateRange(0, k); pr.version = t.userData.pv = Math.max(pr.version, (t.userData.pv || 0) + 1); }
       for (const a of [t.instanceMatrix, t.geometry.attributes.gsFade, t.instanceColor]) if (a) { a.clearUpdateRanges(); a.addUpdateRange(0, t.count * a.itemSize); a.needsUpdate = true; }
     }
   };
@@ -2521,7 +2622,7 @@ function bloomChain(src, aoF, P = HALF4) {
       for (let i = 0; i < N - 1; i++) upPx[i].value.set(.5 / sz[i + 1][0], .5 / sz[i + 1][1]);
       for (let i = 1; i < N - 1; i++) Us[i].setSize(sz[i][0], sz[i][1]);
     },
-    dispose() { for (const n of [...nodes, ...Us, ST, SR, SH]) n?.renderTarget?.dispose(); },
+    dispose() { for (const n of [...nodes, ...Us, ST, SR, SH]) n?.dispose(); },
   };
 }
 // How bright each part of the screen is on the whole, for the OLED dimming (hd3d.js FINAL_EFFECTS oled): the picture
@@ -2544,7 +2645,7 @@ function bigChain(src, aoF, P = HALF4) {
       A.setSize(aw, ah); B.setSize(Math.max(1, Math.ceil(aw / 4)), Math.max(1, Math.ceil(ah / 4)));
       px[0].value.set(1 / w, 1 / h); px[1].value.set(1 / aw, 1 / ah);
     },
-    dispose() { A.renderTarget?.dispose(); B.renderTarget?.dispose(); },
+    dispose() { A.dispose(); B.dispose(); },
   };
 }
 
@@ -3370,14 +3471,7 @@ export class GpuChain {
     }
     this.builtKey = key; this.builtX = this.xKey;
     this.key = key; this.still?.reset();
-    this.aoN?.dispose?.(); this.dnN?.dispose?.(); this.dnT?.renderTarget?.dispose(); this.bloomN?.dispose(); this.bigN?.dispose(); this.s2?.dispose(); this.s1?.dispose(); this.dofT?.renderTarget?.dispose(); this.shM?.renderTarget?.dispose(); this.shB?.renderTarget?.dispose();
-    for (const t of [this.volT, this.baseT, this.mbT]) t?.renderTarget?.dispose();
-    this.giN?.dispose?.(); this.giT?.renderTarget?.dispose(); this.giN = this.giT = null; this.lcU = null;
-    for (const k of ['spAO', 'spVol', 'spGI', 'lensN']) { this[k]?.dispose(); this[k] = null; }
-    for (const t of [this.skinA, this.skinB]) t?.renderTarget?.dispose(); this.skinA = this.skinB = null;
-    this.spread = ''; this.skinOn = false;
-    this.aoN = this.dnN = this.dnT = this.bloomN = this.s2 = this.s1 = this.dofT = this.shM = this.shB = this.volT = this.baseT = this.mbT = null;
-    fxDispose(this); reflDispose(this); TR?.traceDispose(this); TR?.lampDispose(this);
+    this.releasePasses();
     // v.oit: three's weighted blended order-independent transparency (McGuire and Bavoil) in place of the plain
     // scene pass: see-through things blend right whatever order they're drawn in (glass behind glass, smoke in water)
     const sp = this.sp = (oitOn ? oitPass : pass)(this.scene, this.cam, { samples: msaa || 0 });
@@ -3394,42 +3488,55 @@ export class GpuChain {
     // the scene pass's pictures have to fit the chip's bytes a pixel (8 each: gpu.js asks for up to 64, a few
     // chips stop at 32): what doesn't fit is left out, reflections first, then live bounce light
     const fit = Math.floor((this.r.gsPixelBytes || 32) / 8) - 1 - (mrtOn ? 2 : mbOn ? 1 : 0) - (aoOn ? 1 : 0);
-    if (giOn && fit < 1) giOn = false;
+    const packed = giOn === 'packed' && !this.lampTr && !(msaa > 1);
+    if (giOn && !packed && fit < 1) giOn = false;
     // (the normals picture's alpha says whether a pixel takes ambient occlusion: see-through things,
     // leaf cards and anything marked noAO write 1, as WebGL's AO leaves them out: noAO() above; and what is
     // drawn over the scene without writing depth leaves these pictures as the surface behind it wrote them)
     // (live bounce light, v.liveBounce: each pixel's own surface colour too, which the bounced light tints)
     // reflections (v.reflect()): one more picture, of which pixels are shiny things and how rough
     // (ray traced, hd3d-gpu-trace.js: each pixel's own mirror colour and smoothness, and whether the traced level holds the thing)
-    const reflOn = aoOn && this.reflOn && fit >= (giOn ? 2 : 1), tr = reflOn ? this.tracer : null;
+    const reflOn = aoOn && this.reflOn && fit >= (giOn && !packed ? 2 : 1), tr = reflOn ? this.tracer : null;
     // every lamp's light on what the camera sees (hd3d-gpu-lamps.js lampStage): the surface colour picture, as live bounce light reads it
     const lampsOn = aoOn && !!this.lampTr && (!!giOn || fit >= 1 + (reflOn ? 1 : 0));
-    const nrm = aoOn ? { normal: normalOut(false), ...(giOn || lampsOn ? { diffuse: surface(vec4(diffuseColor.rgb, 1)) } : {}) } : {};
+    const albedoOn = giOn && !packed || lampsOn;
+    const nrm = aoOn ? { normal: packed ? compactOut() : normalOut(false), ...(albedoOn ? { diffuse: surface(vec4(diffuseColor.rgb, 1)) } : {}) } : {};
     if (reflOn) nrm.gsRefl = tr ? new PerMaterial(m => drawnOver(m) ? vec4(0) : TR.tracedMRT(m)) : new PerMaterial(m => drawnOver(m) ? vec4(0) : reflMRT(m));
     // light carried on under real skin (skinOn: computers, high and ultra): one more picture, the light each skin pixel scatters, and
     // where there is skin (left out first when the bytes run short)
-    this.skinOn = skinOn = !!skinOn && aoOn && fit >= 1 + (giOn || lampsOn ? 1 : 0) + (reflOn ? 1 : 0);
+    this.skinOn = skinOn = !!skinOn && aoOn && fit >= 1 + (albedoOn ? 1 : 0) + (reflOn ? 1 : 0);
     if (skinOn) nrm.gsSkin = new PerMaterial(m => drawnOver(m) ? vec4(0) : m.gsSkin ? vec4(SKIN_DIFF, 1) : vec4(0));
     // (motion blur alone: velocity for each thing's own move; see-through things leave the motion behind them, as motionMRT's do)
     const pics = mrtOn ? motionMRT(nrm) : mbOn ? ownBlend(mrt({ output, velocity: new PerMaterial(m => seeThrough(m) ? vec4(0) : vec4(velocity, 0, 1)), ...nrm }), ['velocity']) : aoOn ? mrt({ output, ...nrm }) : null;
     if (pics) { sp.setMRT(ownBlend(pics, Object.keys(nrm))); slimPictures(sp, { normals: !!nrm.normal, motion: mrtOn || mbOn, mask: mrtOn }); }
     // (what reads the normals reads them through this: ambient occlusion and its smoothing, bounce light, reflections)
-    this.nrmN = nrm.normal ? sceneNormals(sp) : null;
+    const joined = packed && nrm.normal ? sp.getTextureNode('normal') : null;
+    if (joined) joined.value.minFilter = joined.value.magFilter = NearestFilter;
+    this.nrmN = joined ? sample(q => unpackSurfaceNormal(joined.sample(q))) : nrm.normal ? sceneNormals(sp) : null;
+    // Only reflectance is stored here. Bound screen bounce bandwidth
+    // at four bytes per pixel, preserving HDR in the colour attachment.
+    // Keep the same layout when a view swaps GI paths or turns on lamps.
+    if (nrm.diffuse) {
+      const albedo = sp.getTexture('diffuse');
+      albedo.type = UnsignedByteType; albedo.colorSpace = NoColorSpace;
+    }
     const U = this.U, P3 = this.pic3 = hdrPic(this.r); this.hdrOut = n => hdrOut(n, P3);   // (the effect steps' pictures: a colour in 4 bytes where the chip can draw into one, HDR_SMALL)
     let colT = sp.getTextureNode('output');
     // (OIT: the see-through things are blended over the scene by the pass node itself, so that's what's read on)
-    if (oitOn) colT = rtt(sp, null, null, { type: HalfFloatType, depthBuffer: false });
+    if (oitOn) colT = this.oitT = rtt(sp, null, null, { type: HalfFloatType, depthBuffer: false });
     // live bounce light (v.liveBounce, high and ultra): light bounced off walls and floors onto what's
     // near them, worked out each frame, so it follows a moving sun, a lamp switched on, a door opened.
-    // 'screen': three's SSGI (what's on screen bounces); 'voxel': three's VXGI (the level as voxels, light
+    // 'screen': a low-resolution gather from visible surfaces; 'voxel': three's VXGI (the level as voxels, light
     // traced through them in cones: off-screen walls count too, the level's shape built once).
     // (its noise is the same every frame: no pass right after it averages a changing one over frames)
     // (spread over frames, HD.spread: hd3d-gpu-spread.js; the scene's motion picture where it draws one, so moving things are followed)
     // (spreadOn: true, or a list of the ones to spread, 'ao,vol,bounce': tests and the frame lab, to tell them apart)
     const SP = spreadOn ? (this.SP ||= new SpreadFrame()) : null, velN = spreadOn && (mrtOn || mbOn) ? sp.getTextureNode('velocity') : null;
     const spr = k => !!SP && (spreadOn === true || String(spreadOn).split(',').includes(k));
+    let screenLight = null;
     if (giOn && aoOn) {
-      const dN = sp.getTextureNode('depth'), nN = this.nrmN, dif = sp.getTextureNode('diffuse'), C = colT;
+      const dN = sp.getTextureNode('depth'), nN = this.nrmN, C = colT;
+      const dif = joined ? sample(q => unpackSurfaceDiffuse(joined.sample(q))) : sp.getTextureNode('diffuse');
       let g;
       if (String(giOn).startsWith('cache:')) {
         // the light cache for the whole world, past the traced grid (hd3d-gpu-cache.js; v.liveBounce 'traced' on computers)
@@ -3446,7 +3553,8 @@ export class GpuChain {
         // history, so it costs the same every frame and nothing is spread or blended over frames (phones too)
         const n = this.giN = new CascadesNode(C, dN, nN, this.cam, { spacing: this.giSpacing, diffuse: dif });
         g = Fn(() => vec4(C.sample(uv()).rgb.add(dif.sample(uv()).rgb.mul(n.at(uv())).mul(U.giK)), 1))();
-      } else {
+      } else if (import.meta.env?.DEV && giOn === 'reference') {
+        // The former Three path, for side-by-side measurements only.
         const n = this.giN = ssgi(C, dN, nN, this.cam); n.useTemporalFiltering = false;
         n.sliceCount.value = 3; n.stepCount.value = 8; n.radius.value = 6; n.giIntensity.value = 4; n.aoIntensity.value = 0;
         let gt = n.getGINode();
@@ -3454,8 +3562,26 @@ export class GpuChain {
         // size, its pattern turning each frame and the frames before filling in
         if (spr('bounce')) { ownFrames(n, SP); n.sliceCount.value = 1; n.stepCount.value = 12; this.spGI = new SpreadNode(gt, dN, SP, { vel: velN, part: 'bounce light' }); gt = this.spGI.getTextureNode(); this.spread += ' bounce'; }
         g = Fn(() => vec4(C.sample(uv()).rgb.add(dif.sample(uv()).rgb.mul(gt.sample(uv()).rgb).mul(U.giK)), 1))();
+      } else {
+        const temporal = spr('bounce');
+        const n = this.giN = new ScreenBounce(C, dN, nN, this.cam, temporal ? SP : null, dif);
+        n.packed = packed;
+        if (temporal) {
+          this.spGI = new SpreadNode(n.out, dN, SP, { vel: velN, part: 'bounce light', wide: true, screen: n, alpha: .16 });
+          this.spread += ' bounce';
+        }
+        const gt = temporal ? this.spGI.getTextureNode() : n.out;
+        // On a plain chain add the bounce in the existing final lighting
+        // pass. Reflections and other effects that resample the lit scene
+        // still receive a complete picture. Bloom continues to follow the
+        // light sources, not their softer indirect light.
+        const indirect = q => dif.sample(q).rgb.mul(n.at(q, gt)).mul(U.giK);
+        if (!reflOn && !lampsOn && !skinOn && !mbOn && !dofOn && !lensOn && !this.fxSlots.length && !dropsOn) screenLight = indirect;
+        else g = Fn(() => vec4(C.sample(uv()).rgb.add(indirect(uv())), 1))();
       }
-      this.giT = rtt(hdrOut(g, P3), 1, 1, P3); colT = this.giT; this.giT.renderTarget.gsPart = 'bounce light';
+      if (g) {
+        this.giT = rtt(hdrOut(g, P3), 1, 1, P3); colT = this.giT; this.giT.renderTarget.gsPart = 'bounce light';
+      }
     }
     // reflections: three's screen-space reflections on the things the game marked, added to the scene's colour
     // (after the bounce light, before the ambient occlusion and everything else the chain does to the picture)
@@ -3493,7 +3619,7 @@ export class GpuChain {
       // aoBack: the scene's own shading takes last frame's occlusion (aoInShading, aoScene), on the light that bounces only; what the
       // picture is multiplied by here is only the share HD.aoDirect asks for (Unity's "direct lighting strength"), and keeps the
       // occlusion's passes in the chain. The old way: the whole lit picture, at 90%
-      const mask = clamp(sp.getTextureNode('normal').a, 0, 1).oneMinus();
+      const mask = joined ? step(joined.a, .99) : clamp(sp.getTextureNode('normal').a, 0, 1).oneMinus();
       if (this.aoBack) {
         const ub = sp.updateBefore; sp.updateBefore = frame => this.aoScene(frame, ub);
         this.AO.had = false;
@@ -3633,6 +3759,7 @@ export class GpuChain {
       If(U.pain.greaterThan(0), () => { const po = d.mul(r2).mul(U.pain.mul(.06)); cv.assign(vec3(src.sample(uv.add(po)).r.mul(srcAo), cv.g, src.sample(uv.sub(po)).b.mul(srcAo))); });
       If(U.aimK.greaterThan(0), () => { cv.assign(mix(cv, mix(this.bigN.soft.sample(uv).rgb, this.bigN.wide.sample(uv).rgb, smoothstep(.12, .3, r2)), smoothstep(.04, .2, r2).mul(U.aimK).mul(.8))); });
       // bloom
+      if (screenLight) col = col.add(screenLight(uv).mul(aoF));
       col = col.add(this.bloomN.out.mul(this.bloomK));
       // film halation and anamorphic streaks (v.film; hd3d.js FINAL_EFFECTS film)
       if (filmOn) {
@@ -3751,7 +3878,7 @@ export class GpuChain {
     const fx = !this.clear && o.ao > 0;
     this.aoBack = fx && o.aoBack !== false; this.fieldK = fx ? o.fieldShade || 0 : 0;   // (the distance field's shade laid into it: aoScene)
     this.s2Net = o.s2Net || null;
-    this.build(fx, !!o.smooth && !f, o.msaa, f ? (o.s2Plain ? 'plain' : (o.s2Net ? 'net:' + o.s2Net.id : 'hand') + '#' + s2Shape(f.fsr)) : false, !this.clear && !!o.dofOn, !this.clear && !!o.shaftsOn, live, s1, !this.clear && !!o.volOn, !this.clear && !!o.mbOn, !!o.mrt, o.tone, !this.clear && !!o.lut, !this.clear && !!o.oit, !this.clear && !!o.flare, fx && o.gi ? o.gi.kind : false, fx && o.spread ? o.spread : false, !this.clear && !!o.drops, fx && !!o.lensOn, !this.clear && !!o.film && o.bloom > 0 && o.bloomScale > 0 && (o.film.halation > 0 || o.film.streaks > 0), fx && !!o.skin && !!this.cam.isPerspectiveCamera, !this.clear && o.bloom > 0 && o.bloomScale > 0 && o.star ? o.star.plan : null);
+    this.build(fx, !!o.smooth && !f, o.msaa, f ? (o.s2Plain ? 'plain' : (o.s2Net ? 'net:' + o.s2Net.id : 'hand') + '#' + s2Shape(f.fsr)) : false, !this.clear && !!o.dofOn, !this.clear && !!o.shaftsOn, live, s1, !this.clear && !!o.volOn, !this.clear && !!o.mbOn, !!o.mrt, o.tone, !this.clear && !!o.lut, !this.clear && !!o.oit, !this.clear && !!o.flare, fx && o.gi ? (o.gi.packed ? 'packed' : o.gi.kind) : false, fx && o.spread ? o.spread : false, !this.clear && !!o.drops, fx && !!o.lensOn, !this.clear && !!o.film && o.bloom > 0 && o.bloomScale > 0 && (o.film.halation > 0 || o.film.streaks > 0), fx && !!o.skin && !!this.cam.isPerspectiveCamera, !this.clear && o.bloom > 0 && o.bloomScale > 0 && o.star ? o.star.plan : null);
     // (spread over frames: the camera this frame and last, before anything is drawn; stirred when a shadow map was drawn
     // again or the volumetric light's light moved, which change the picture though the camera didn't)
     if (this.spread) {
@@ -3763,6 +3890,14 @@ export class GpuChain {
         // frames, or a lamp turned on in place of the sun, kept the old light in the air for a dozen frames)
         const id = `${m.lt.x}|${m.map ? m.map.id : 0}|${m.density}|${m.far}|${m.g}|${m.tint.r},${m.tint.g},${m.tint.b}`;
         if (m.light !== this.volLight || id !== this.volId) { this.volLight = m.light; this.volId = id; this.spVol.fresh = true; } }
+      if (this.giN?.isScreenBounce && this.spGI && o.gi) {
+        const n = this.giN, sun = o.gi.sun;
+        if (n.scale !== o.gi.scale || n.radius !== o.gi.radius || n.sun !== sun) stir = true;
+        // Dimming the sun gradually should be smooth. A switch or a
+        // changed gather radius invalidates the old irradiance entirely.
+        if (n.radius !== o.gi.radius || Math.abs(sun - n.sun) > .4 * Math.max(sun, n.sun)) this.spGI.fresh = true;
+        n.sun = sun;
+      }
       this.SP.frame(this.cam, !!o.cut, stir, f ? f.jd : null);
     }
     // ambient occlusion in the shading (aoInShading): its share on the whole picture, and a cut since the last scene pass (aoScene)
@@ -3792,6 +3927,10 @@ export class GpuChain {
       SKIN_SCATTER.value = this.skinOn ? 1 : 0;
       if (this.skinOn) { const P = this.cam.projectionMatrix.elements, S = this.skinU; this.skinA.setSize(o.w, o.h); this.skinB.setSize(o.w, o.h);
         S.mm.value.set(P[0] * .0005, P[5] * .0005); S.nf.value.set(this.cam.near, this.cam.far); S.reach.value = o.skinReach ?? 1; }
+      if (this.giN instanceof ScreenBounce && o.gi) {
+        this.giN.scale = o.gi.scale;
+        this.giN.radius = o.gi.radius;
+      }
       if (o.gi) { U.giK.value = o.gi.strength; if (o.gi.rebuild && this.giN?.volume) this.giN.needsUpdate = true; if (this.giN?.isCascades) { this.giN.spacing = o.gi.spacing; this.giN.U.reach.value = o.gi.reach; } if (o.gi.cache && this.lcU) TR.cacheFrame(this, this.cam, o.gi.grid, o.gi.follow); }
       U.glare.value = o.glare; U.sunUV.value.set(o.sunUV.x, 1 - o.sunUV.y); U.sunCol.value.copy(o.sunCol); U.aspect.value = o.aspect;
       U.px.value.set(1 / o.w, 1 / o.h);
@@ -3863,12 +4002,26 @@ export class GpuChain {
     const r = this.r, tm = r.toneMapping, cs = r.outputColorSpace; r.toneMapping = NoToneMapping; r.outputColorSpace = LinearSRGBColorSpace;
     try { r.setRenderTarget(null); this.showQ.render(r); } finally { r.toneMapping = tm; r.outputColorSpace = cs; }
   }
-  dispose() {
-    this.lensN?.dispose(); this.lensN = null;
-    this.aoN?.dispose?.(); this.dnN?.dispose?.(); this.dnT?.renderTarget?.dispose(); this.bloomN?.dispose?.(); this.bigN?.dispose?.(); this.s2?.dispose(); this.s1?.dispose(); this.dofT?.renderTarget?.dispose(); this.shM?.renderTarget?.dispose(); this.shB?.renderTarget?.dispose(); for (const t of [this.volT, this.baseT, this.mbT, this.skinA, this.skinB]) t?.renderTarget?.dispose(); this.pp.dispose?.();
+  releasePasses() {
+    // RTTNode owns the full-screen material as well as the render target.
+    // Releasing just its texture left the shader referencing the scene
+    // through its PassNode after a card switch or a quality change.
+    for (const k of ['aoN', 'dnN', 'dnT', 'bloomN', 'bigN', 's2', 's1', 'dofT', 'shM', 'shB',
+      'volT', 'baseT', 'mbT', 'mbTile', 'skinA', 'skinB', 'oitT', 'giN', 'giT',
+      'spAO', 'spVol', 'spGI', 'lensN', 'sp']) {
+      this[k]?.dispose?.();
+      this[k] = null;
+    }
+    this.SP = this.lcU = null;
+    this.spread = ''; this.skinOn = false;
     fxDispose(this); reflDispose(this); TR?.traceDispose(this); TR?.lampDispose(this);
+  }
+  dispose() {
+    this.releasePasses();
+    this.pp.dispose();
     this.still?.dispose(); this.liveRT?.dispose(); this.showQ?.material.dispose(); this.still = this.liveRT = this.showQ = null; this.lastColor = null;
     this._bf?.rt.dispose(); this._bf = null;
+    this.occM?.dispose(); this.eyeM?.dispose(); this.occM = this.eyeM = null;
     this.busyM?.dispose(); this.dsM?.dispose(); this.busyM = this.dsM = null;   // (the visual masking map and the detail meter, hd3d.js)
   }
 }

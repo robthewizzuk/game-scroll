@@ -41,21 +41,29 @@ const mediapipe = async () => {
 const lib = lazy('Face and hand tracking', async () => (await npuInfo()).available ? { native: true } : mediapipe());
 export const loadVision = () => lib.load();
 
-/* one front camera stream, shared by Face and Hands */
-let cam = null, users = 0;
-let camAsk = null;
-async function frontCamera() {
-  if (cam) return cam;
-  // two trackers starting at once share one request (and one stream)
-  return camAsk ||= (async () => {
-    try {
+/* One camera request shared by all live trackers, including while the video starts playing. */
+let cam = null;
+function frontCamera() {
+  if (!cam) {
+    const current = cam = { users: 0 };
+    current.ready = (async () => {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 } }, audio: false });
-      const video = document.createElement('video'); video.playsInline = true; video.muted = true; video.srcObject = stream; await video.play();
-      cam = { video, stream }; return cam;
-    } finally { camAsk = null; }
-  })();
+      // All consumers may have gone away or failed to load their models during the prompt.
+      if (cam !== current) { stream.getTracks().forEach(t => t.stop()); return null; }
+      current.stream = stream;
+      const video = document.createElement('video'); video.playsInline = true; video.muted = true; video.srcObject = stream;
+      await video.play();
+      return video;
+    })();
+  }
+  cam.users++;
+  return cam;
 }
-function releaseCamera() { users = Math.max(0, users - 1); if (!users && cam) { cam.stream.getTracks().forEach(t => t.stop()); cam = null; } }
+function releaseCamera(current) {
+  if (--current.users) return;
+  if (cam === current) cam = null;
+  current.stream?.getTracks().forEach(t => t.stop());
+}
 const live = new Set();
 /** Stops every tracker (the app calls this when a round ends or the player leaves). */
 export function stopVision() { for (const t of [...live]) t.stop(); }
@@ -83,42 +91,42 @@ class Tracker {
   /** Starts the camera and the tracker. Safe to call again. */
   async start() {
     if (this.running) return this;
-    this.running = true; live.add(this);
+    const ticket = this.ticket = {};
+    this.running = true; this.failed = null; live.add(this);
     if (this.L.native && !this.noNative && !this.preview && (this.kind === 'face' || this.kind === 'hands')) {
-      try { await this.startNative(); return this; }
-      catch (e) { console.warn('NPU vision did not start, using the web one:', e); this.noNative = true; }
-      if (!this.running) return this;
+      try { await this.startNative(ticket); return this; }
+      catch (e) {
+        if (ticket !== this.ticket) return this;
+        console.warn('NPU vision did not start, using the web one:', e); this.noNative = true;
+      }
     }
-    users++; this.web = true;   // our share of the web camera
+    this.web = frontCamera();
     try {
-      const [c] = await Promise.all([frontCamera(), this.task ||= this.makeTask()]);
-      // stopped while the camera was being asked for: stop() already gave up our share, so close the
-      // camera now that it has arrived, unless another tracker is using it
-      if (!this.running) { if (!users && cam) { users = 1; releaseCamera(); } return this; }
-      this.video = c.video; this.ready = true;
+      this.task ||= this.makeTask().catch(e => { this.task = null; throw e; });
+      const [video, task] = await Promise.all([this.web.ready, this.task]);
+      if (ticket !== this.ticket) return this;
+      this.task = task; this.video = video; this.ready = true;
     } catch (e) {
-      this.failed = e;
-      if (this.running) { this.running = false; live.delete(this); this.web = false; releaseCamera(); }
-      else if (!users && cam) { users = 1; releaseCamera(); }
+      if (ticket === this.ticket) { this.failed = e; this.stop(); }
     }
     return this;
   }
   // the phone's AI chip: the plugin reads the camera, vision-npu.js finds and follows the face or hands
-  async startNative() {
+  async startNative(ticket) {
     const models = this.kind === 'face' ? ['face-detect', 'face-mesh', 'face-shapes'] : ['palm-detect', 'hand-mesh'];
     await Promise.all(models.map(loadModel));
-    if (!this.running) return;
+    if (ticket !== this.ticket) return;
     await npuCamera();
-    if (!this.running) { npuCameraDone(); return; }
+    if (ticket !== this.ticket) { npuCameraDone(); return; }
     this.native = { pipe: this.kind === 'face' ? new FacePipe(engine) : new HandPipe(engine, { max: this.max || 2 }), last: -1, busy: false, fresh: null };
     this.backend = 'npu'; this.ready = true;
   }
   makeTask() { return buildTask(this); }
   stop() {
     if (!this.running) return;
-    this.running = false; this.ready = false; live.delete(this);
+    this.ticket = null; this.running = false; this.ready = false; live.delete(this);
     if (this.native) { this.native = null; npuCameraDone(); }
-    if (this.web) { this.web = false; releaseCamera(); }
+    if (this.web) { releaseCamera(this.web); this.web = null; this.video = null; this.lastT = -1; }
   }
   /** Looks at the newest camera frame (call every update). Returns true if there was a new frame. */
   update() {

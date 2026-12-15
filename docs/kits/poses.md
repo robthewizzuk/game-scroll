@@ -2,6 +2,9 @@
 
 Jointed 3D people: figures, skinned people with faces, blend spaces, foot IK, key-pose actions.
 
+For a timed pose, pass `{ time: 1.2, once: true, cues }` to `rig.add`. The [cue track](../animation-cues.md)
+follows that pose. A pose pinned with `at` samples silently so scrubbing does not retrigger sounds.
+
 `gs.poses` (`figure`, `person` skinned with a face, `Rig` with `blend`/`blend2` blend spaces and `plant` foot IK, `LIFELIKE` strides whose feet don't slide, `keys([...])` key-pose actions; `GESTURES` every figure knows: `rig.play('nod' | 'shake' | 'bow' | 'shrug' | 'point' | 'cheer' | 'laugh' | 'think' | 'beckon')`)
 
 **Motion matching** (`new gs.poses.MotionMatch(rig)`, then `mm.step(dt, { x, z })` each frame with the velocity the stick asks for):
@@ -35,7 +38,8 @@ From `src/gamescroll.d.ts` (`PosesPart`), where every option and field is descri
   - `play(name: string, o?: { fade?: number; at?: number | null; from?: number | null; again?: boolean }): RigT` Blends to a pose. at: where in the pose it stands (0..1), for a pose the game drives itself (call each frame); from: where it starts; again: start a playing pose over.
   - `upper(name: string | null): RigT`
   - `pace(name: string): { rate: number; per: number; once: boolean } | null` How a pose moves on: rate: cycles a metre (walks and runs; 0 for the rest), per: cycles a second (0: it stands still), once: it plays through and holds.
-  - `add(name: string, fn: Loose, rate?: number | { time?: number; once?: boolean; rate?: number; ground?: boolean; stance?: number }): RigT` Your own pose: fn(phase 0..1) => { j: { joint: [x, y, z] }, drop, shift: [x, y, z] metres }.
+  - `add(name: string, fn: Loose, rate?: number | { time?: number; once?: boolean; rate?: number; ground?: boolean; stance?: number; cues?: Cues }): RigT` Your own pose: fn(phase 0..1) => { j: { joint: [x, y, z] }, drop, shift: [x, y, z] metres }.
+  - `readonly cues?: Cues | null`
   - `blend(space: Record<string, number>, v: number): RigT` 1D blend space: { pose: value }, mixed at v with every cycle in step.
   - `blend2(space: Record<string, [number, number]>, x: number, y: number): RigT` 2D blend space: { pose: [x, y] }, mixed at (x, y).
   - `plant(ground: (x: number, z: number) => number, body: Loose, o?: { most?: number }): RigT` Foot IK after update(): feet on the floor at ground(x, z); body is the character.
@@ -50,7 +54,7 @@ From `src/gamescroll.d.ts` (`PosesPart`), where every option and field is descri
   - `readonly lead?: { amount: number; reset(): void } | null` The eyes and the head go first into a turn (gs.models.human people; on by itself): the eyes flick round, the head follows, then the rib cage, and the hips and feet come last.
   - `manner?: { mood: string | Record<string, number> | null; side: 'L' | 'R'; amount: number; readonly pace: number; readonly limp: number; reset(): void; /** The person's…` A walk of one's own (gs.models.human people; on by itself): from the body (an older person takes shorter, quicker steps, swings the arms less, leans and stands wider; a heavy one walks wider and rolls more; a muscled…
   - `momentum?: boolean` Momentum between moves (gs.models.human people; on by itself): a new move begins at once and takes up what the body was doing.
-  - `readonly follow?: { amount: number; reset(): void } | null` Follow-through (gs.models.human people; on by itself): what the body carries goes on a moment and settles when the game starts it, stops it, turns it or drops it.
+  - `readonly follow?: { amount: number; clothAtDistance: boolean; reset(): void } | null` Follow-through (gs.models.human people; on by itself): what the body carries goes on a moment and settles when the game starts it, stops it, turns it or drops it.
   - `hang(thing: Loose, o?: { pivot?: [number, number, number]; swing?: number; bounce?: number; stiff?: number; damp?: number; most?: number; away?: [number, number, numbe…` Something that hangs from the body and swings as it moves (a slung rifle, a lantern, a satchel): thing is an Object3D on one of the joints, as it hangs at rest.
 - `person(o?: { body?: string; skin?: string; legs?: string; shoes?: string; hair?: string | null; eyes?: string; lips?: string; sleeves?: 'long' | 'short'; girth?: numbe…` A skinned person: one smooth mesh over the figure's bones, with a Rig and a Face.
 - `Face: CharactersPart['Face']`
@@ -194,14 +198,14 @@ More in docs/maker-kit.md: "Action and adventure kits", "Vehicles made in code".
 
 1 game uses it (`node scripts/examples.mjs gs.poses` lists them). The shortest:
 
-`src/games/long-shadow.js` (Long Shadow, village, 4148 lines):
+`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
 
 ```js
 const { human, vehicle } = gs.models;
 const { keys } = gs.poses;
 // …
   const TOP = 33, FLOOR = 10.7, RAIL = 11.8, Y_END = ((TOP - 1) / 2 - LEAD) * 2 * GAP, OVER = 1.8;
-  const track = pts => { const f = keys(pts.map(([t, v]) => [t, { v }])); return t => f(t).j.v; }, fy = n => n * GAP + .03 - FLOOR, E = ladder(Y_END, 
+  const track = pts => { const f = keys(pts.map(([t, v]) => [t, { v }])); return t => f(t).j.v; }, fy = n => n * GAP + .03 - FLOOR, E = ladder(Y_END,
 // …
   const poses = {
     topout: [keys([

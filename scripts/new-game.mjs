@@ -10,6 +10,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execSync } from 'node:child_process';
+import { validGameId } from '../src/catalogue.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const STYLES = {
@@ -34,14 +35,14 @@ const env = k => { const v = process.env['npm_config_' + k]; return v === 'true'
 const style = String(opt.style || env('style') || 'phone').toLowerCase().replace(/[^a-z]/g, '');
 let id = pos[0];
 
-if (!id || opt.help || !STYLES[style]) {
-  if (!STYLES[style]) console.error(`Unknown style "${style}".\n`);
+if (!id || opt.help || !Object.hasOwn(STYLES, style)) {
+  if (!Object.hasOwn(STYLES, style)) console.error(`Unknown style "${style}".\n`);
   console.log('Usage: npm run new <game-id> [--style <style>] [--title "Title"] [--creator "Your name"]\n\nStyles:');
   for (const [k, v] of Object.entries(STYLES)) console.log(`  ${k.padEnd(8)} ${v}`);
-  process.exit(id && STYLES[style] ? 0 : 1);
+  process.exit(id && Object.hasOwn(STYLES, style) ? 0 : 1);
 }
 id = id.toLowerCase();
-if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(id)) { console.error(`"${id}" isn't a valid id: use lowercase letters, numbers and dashes, like my-game.`); process.exit(1); }
+if (!validGameId(id)) { console.error(`"${id}" is an invalid or reserved game id. Use up to 64 lowercase letters, numbers and dashes, like my-game.`); process.exit(1); }
 const file = join(ROOT, 'src', 'games', id + '.js');
 if (existsSync(file)) { console.error(`src/games/${id}.js already exists. Pick another id.`); process.exit(1); }
 

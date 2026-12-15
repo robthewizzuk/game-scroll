@@ -4,11 +4,11 @@
 // Each control has down(x, y, id) / move(x, y, pressed, id) / up(x, y, id) like a game. Pass your
 // game's input straight through, or let `route()` hand each finger to the first control that wants it:
 //
-//   import { Stick, Button, Gestures, route, twoThumb } from '../kit/controls.js';
+//   const { Stick, Button, route } = gs.controls;
 //   const stick = new Stick({ x: 60, y: H - 70, r: 40, floating: true, zone: [0, H / 2, W / 2, H / 2] });
 //   const jump = new Button({ x: W - 60, y: H - 70, r: 32, label: 'A' });
 //   const input = route(stick, jump);
-//   // game object: down: input.down, move: input.move, up: input.up
+//   // game object: down: input.down, move: input.move, up: input.up, cancel: input.cancel
 //   // update: player.vx = stick.x * speed;  if (jump.pressed()) ...  (pressed() is true once per tap)
 //   // draw:   stick.draw(c); jump.draw(c);
 //
@@ -19,6 +19,9 @@
 // transparent controls like joystick etc as we will use the physical controls"). They come back for a few seconds
 // whenever a finger touches the screen, and still work under a finger all the while. onScreen() says which.
 import { consoleMode } from '../desktop.js';
+import { trackControl, leftHanded } from './control-owner.js';
+export { leftHanded };
+export { ActionMap } from './actions.js';
 
 const TAU = Math.PI * 2;
 let touchAt = -1e9;
@@ -45,6 +48,7 @@ export class Stick {
   constructor({ x = 60, y = 200, r = 40, floating = false, zone = null, dead = .12, axis = 'both', color = '#ffffff' } = {}) {
     Object.assign(this, { hx: x, hy: y, r, floating, zone, dead, axis, color });
     this.cx = x; this.cy = y; this.kx = x; this.ky = y; this.id = null; this.x = 0; this.y = 0;
+    trackControl(this);
   }
   /** Moves the stick's home spot (call from resize()). */
   place(x, y, zone = this.zone) { this.hx = x; this.hy = y; this.zone = zone; if (this.id == null) { this.cx = this.kx = x; this.cy = this.ky = y; } }
@@ -60,6 +64,7 @@ export class Stick {
   }
   move(x, y, pressed, id = 0) { if (id !== this.id) return false; this.set(x, y); return true; }
   up(x, y, id = 0) { if (id !== this.id) return false; this.release(); return true; }
+  cancel(id) { if (id == null || this.id === id) this.release(); }
   release() { this.id = null; this.x = this.y = 0; this.cx = this.kx = this.hx; this.cy = this.ky = this.hy; }
   set(x, y) {
     let dx = x - this.cx, dy = y - this.cy;
@@ -89,6 +94,7 @@ export class Button {
   constructor({ x = 300, y = 200, r = 30, label = '', zone = null, color = '#ffffff' } = {}) {
     Object.assign(this, { x, y, r, label, zone, color });
     this.id = null; this.isDown = false; this._p = false; this._r = false; this.t0 = 0;
+    trackControl(this);
   }
   place(x, y, zone = this.zone) { this.x = x; this.y = y; this.zone = zone; }
   wants(x, y) { return this.zone ? inZone(this.zone, x, y) : Math.hypot(x - this.x, y - this.y) < this.r * 1.3; }
@@ -98,6 +104,7 @@ export class Button {
   down(x, y, id = 0) { if (this.id != null || !this.wants(x, y)) return false; this.id = id; this.isDown = true; this._p = true; this.t0 = now(); return true; }
   move(x, y, pressed, id = 0) { return id === this.id; }
   up(x, y, id = 0) { if (id !== this.id) return false; this.id = null; this.isDown = false; this._r = true; return true; }
+  cancel(id) { if (id == null || this.id === id) this.release(); }
   release() { this.id = null; this.isDown = false; this._p = this._r = false; }
   draw(c, { alpha = this.isDown ? .6 : .3, font = '700 14px Rubik, sans-serif' } = {}) {
     if (!onScreen()) return;
@@ -124,6 +131,7 @@ export class Gestures {
   constructor({ zone = null, holdTime = .35, swipeDist = 24, swipeSpeed = 260, doubleGap = .28, ...cb } = {}) {
     Object.assign(this, { zone, holdTime, swipeDist, swipeSpeed, doubleGap, cb });
     this.f = null; this.lastTap = null;
+    trackControl(this);
   }
   wants(x, y) { return inZone(this.zone, x, y); }
   get holding() { return !!(this.f && this.f.held); }
@@ -164,7 +172,8 @@ export class Gestures {
     const f = this.f;
     if (f && !f.held && !f.moved && now() - f.t0 >= this.holdTime) { f.held = true; this.cb.hold?.(f.x, f.y); }
   }
-  release() { this.f = null; }
+  cancel(id) { if (id == null || this.f?.id === id) this.release(); }
+  release() { this.f = this.lastTap = null; }
 }
 
 /* ---------- two fingers: pinch, twist, two-finger drag ---------- */
@@ -187,6 +196,7 @@ export class TwoFingers {
   constructor({ zone = null, one = null, minScale = .002, minTurn = .002, ...cb } = {}) {
     Object.assign(this, { zone, one, minScale, minTurn, cb });
     this.f = new Map(); this.active = false; this.scale = 1; this.angle = 0; this.x = 0; this.y = 0; this.oneHas = false;
+    trackControl(this);
   }
   wants(x, y) { return inZone(this.zone, x, y); }
   geo() {
@@ -194,7 +204,7 @@ export class TwoFingers {
     return { d: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)), a: Math.atan2(b.y - a.y, b.x - a.x), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
   }
   down(x, y, id = 0) {
-    if (this.f.size >= 2 || (!this.f.size && !this.wants(x, y))) return false;
+    if (this.f.has(id) || this.f.size >= 2 || (!this.f.size && !this.wants(x, y))) return false;
     this.f.set(id, { x, y });
     if (this.f.size === 1) { this.oneHas = !!this.one?.down(x, y, id); return true; }
     if (this.oneHas) { this.one.release?.(); this.oneHas = false; }
@@ -223,20 +233,22 @@ export class TwoFingers {
     return true;
   }
   update() { this.one?.update?.(); }
+  cancel(id) { if (id == null || this.f.has(id)) this.release(); }
   release() { if (this.oneHas) this.one.release?.(); this.oneHas = false; this.f.clear(); this.active = false; }
 }
 
 /* ---------- routing ---------- */
 /**
  * Hands each finger to the first control that claims it (in the order given) and keeps it there
- * until that finger lifts. Returns { down, move, up, release } to use as the game's own handlers.
+ * until that finger lifts. Returns { down, move, up, cancel, release } to use as the game's own handlers.
  * A plain function can be passed as a last catch-all: fn(type, x, y, id) with type 'down' | 'move' | 'up'.
  */
 export function route(...controls) {
   const owner = new Map();
   const fn = typeof controls[controls.length - 1] === 'function' ? controls.pop() : null;
-  return {
+  const routed = {
     down(x, y, id = 0) {
+      if (owner.has(id)) return false;
       for (const k of controls) if (k.down(x, y, id)) { owner.set(id, k); return true; }
       if (fn) { owner.set(id, fn); fn('down', x, y, id); return true; }
       return false;
@@ -249,10 +261,20 @@ export function route(...controls) {
     up(x, y, id = 0) {
       const k = owner.get(id); owner.delete(id);
       if (k === fn && fn) fn('up', x, y, id); else if (k) k.up(x, y, id);
+      return !!k;
+    },
+    cancel(id) {
+      if (id == null) { routed.release(); return; }
+      const k = owner.get(id); owner.delete(id);
+      if (!k || k === fn) return;
+      if (k.cancel) k.cancel(id);
+      else if (![...owner.values()].includes(k)) k.release?.();
     },
     /** Lets go of everything (call from reset()). */
     release() { owner.clear(); for (const k of controls) k.release?.(); },
   };
+  trackControl(routed);
+  return routed;
 }
 
 /* ---------- two thumbs ---------- */
@@ -263,7 +285,7 @@ export function route(...controls) {
  *   pad.left.x / pad.left.y,  pad.right.x (stick) or pad.buttons.A.pressed()
  *   game: down/move/up -> pad.down/move/up; resize(w, h) -> pad.layout(w, h); draw -> pad.draw(c)
  */
-export function twoThumb(W, H, { right = 'stick', r = null } = {}) {
+export function twoThumb(W, H, { right = 'stick', r = null, handed = false } = {}) {
   const R = r || Math.max(24, Math.min(W, H) * .12);
   const left = new Stick({ r: R, floating: true });
   const rs = right === 'stick' ? new Stick({ r: R, floating: true }) : null;
@@ -271,14 +293,16 @@ export function twoThumb(W, H, { right = 'stick', r = null } = {}) {
   const buttons = Object.fromEntries(names.map(n => [n, new Button({ r: R * .7, label: n })]));
   const pad = { left, right: rs, buttons };
   pad.layout = (w, h) => {
-    const y = h - R * 1.8;
-    left.place(R * 1.8, y, [0, h * .35, w / 2, h * .65]);
-    if (rs) rs.place(w - R * 1.8, y, [w / 2, h * .35, w / 2, h * .65]);
-    names.forEach((n, i) => buttons[n].place(w - R * 1.3 - (names.length - 1 - i) * R * 1.7, y + (i % 2 ? -R * .7 : R * .2)));
+    const mirror = handed && leftHanded(), x = p => mirror ? w - p : p, y = h - R * 1.8;
+    if (pad.mirrored !== mirror) pad.release?.();
+    pad.mirrored = mirror;
+    left.place(x(R * 1.8), y, [mirror ? w / 2 : 0, h * .35, w / 2, h * .65]);
+    if (rs) rs.place(x(w - R * 1.8), y, [mirror ? 0 : w / 2, h * .35, w / 2, h * .65]);
+    names.forEach((n, i) => buttons[n].place(x(w - R * 1.3 - (names.length - 1 - i) * R * 1.7), y + (i % 2 ? -R * .7 : R * .2)));
   };
   pad.layout(W, H);
   const r_ = route(...Object.values(buttons), ...(rs ? [rs] : []), left);
-  pad.down = r_.down; pad.move = r_.move; pad.up = r_.up; pad.release = r_.release;
+  pad.down = r_.down; pad.move = r_.move; pad.up = r_.up; pad.cancel = r_.cancel; pad.release = r_.release;
   pad.draw = (c, o) => { left.draw(c, o); rs?.draw(c, o); for (const b of Object.values(buttons)) b.draw(c, o); };
   return pad;
 }
@@ -289,12 +313,13 @@ export function twoThumb(W, H, { right = 'stick', r = null } = {}) {
  * keys.held('ArrowLeft'), keys.axis() -> { x, y } from the arrows / WASD.
  */
 export class Keys {
-  constructor() { this.down = new Set(); }
+  constructor() { this.down = new Set(); trackControl(this); }
   key(k, d) { const n = k.length === 1 ? k.toLowerCase() : k; if (d) this.down.add(n); else this.down.delete(n); }
   held(k) { return this.down.has(k.length === 1 ? k.toLowerCase() : k); }
   axis() {
     const h = k => this.down.has(k);
     return { x: (h('ArrowRight') || h('d') ? 1 : 0) - (h('ArrowLeft') || h('a') ? 1 : 0), y: (h('ArrowDown') || h('s') ? 1 : 0) - (h('ArrowUp') || h('w') ? 1 : 0) };
   }
+  cancel(id) { if (id == null) this.clear(); }
   clear() { this.down.clear(); }
 }

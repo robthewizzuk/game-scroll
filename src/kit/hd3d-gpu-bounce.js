@@ -45,8 +45,9 @@ export class TracedBounce {
     const { x: nx, y: ny, z: nz } = grid.resolution, N = nx * ny * nz;
     Object.assign(this, { r, grid, nx, ny, nz, N, R: rays, B: Math.min(batch, N), follow });
     this.start = 0; this.cur = 0; this.gen = -1; this.trial = 0; this.failed = false; this.frames = 0; this.fresh = true;
-    this.rot = new Matrix3(); this.shift = new Vector3();
-    this.U = { min: uniform(new Vector3()), sp: uniform(new Vector3(1, 1, 1)), start: uniform(0, 'int'), rot: uniform(new Matrix3()), shift: uniform(new Vector3()), fresh: uniform(1) };
+    this.sun = 0; this.changed = 0;
+    this.shift = new Vector3();
+    this.U = { min: uniform(new Vector3()), sp: uniform(new Vector3(1, 1, 1)), start: uniform(0, 'int'), rot: uniform(new Matrix3()), shift: uniform(new Vector3()), fresh: uniform(1), changed: uniform(0) };
     const st = () => new RenderTarget(9, N, { type: FloatType, format: RGBAFormat, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false, generateMipmaps: false });
     this.store = [st(), st()];
     this.rays = new RenderTarget(this.R, this.B, { type: HalfFloatType, format: RGBAFormat, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false, generateMipmaps: false });
@@ -67,10 +68,10 @@ export class TracedBounce {
     // light cache's for the whole world where it runs (hd3d-gpu-cache.js: not on moving things, which don't keep it)
     const cache = tr.cache || null;
     const held = (Pw, n, still) => {
-      const g = Pw.sub(U.min).div(U.sp).sub(.5), c = ivec3(clamp(g.add(.5).floor(), vec3(0), vec3(nx - 1, ny - 1, nz - 1))), p = index(c);
+      const g = Pw.sub(U.min).div(U.sp).sub(.5).add(U.shift), c = ivec3(clamp(g.add(.5).floor(), vec3(0), vec3(nx - 1, ny - 1, nz - 1))), p = index(c);
       const inGrid = g.x.greaterThan(-1).and(g.y.greaterThan(-1)).and(g.z.greaterThan(-1)).and(g.x.lessThan(nx)).and(g.y.lessThan(ny)).and(g.z.lessThan(nz));
       const sh = array(Array.from({ length: 9 }, (_, k) => prevN.load(ivec2(k, p)).rgb));
-      const own = select(inGrid.and(prevN.load(ivec2(1, p)).a.lessThan(INSIDE)), getShIrradianceAt(n, sh).max(vec3(0)), vec3(0));
+      const own = select(U.fresh.lessThan(.5).and(inGrid).and(prevN.load(ivec2(1, p)).a.lessThan(INSIDE)), getShIrradianceAt(n, sh).max(vec3(0)), vec3(0));
       if (!cache) return own;
       const out = own.toVar();
       // (the table holds all the light round a spot, the sky's too: the grid's is what bounced off other things, the light
@@ -124,15 +125,24 @@ export class TracedBounce {
         // nine of its numbers alike. The light bounced on from the grid is left out of it: that changes only as the grid does.
         // A change counts when it is a big share of the light and well outside what this batch's few rays could be off by:
         // taken up whole on every small wobble, the noise of a few rays a probe is let through, and a little of it bounces on)
-        const now = lit.div(R), then = select(was, prevN.load(ivec2(2, po)).a, float(0)), off = sqrt(max(lit2.div(R).sub(now.mul(now)), 0).div(R));
+        const now = lit.div(R), then = select(was, prevN.load(ivec2(2, po)).a, float(0)), variance = max(lit2.div(R).sub(now.mul(now)), 0).div(R);
+        // A whole batch can miss a small opening to the sun. Its own
+        // variance is then zero, even if a new batch could easily hit.
+        // Keep the previous uncertainty too unless the sun just changed.
+        const prior = select(was, prevN.load(ivec2(3, po)).a, float(0));
+        const off = sqrt(variance.add(prior.mul(U.changed.oneMinus())));
         const d = abs(now.sub(then)), big = smoothstep(CHANGE[0], CHANGE[1], d.div(now.add(then).add(1e-4))), sure = smoothstep(2, 4, d.div(off.add(1e-4)));
         // (what it held is scaled as its straight light changed, and this batch counts for more: the light it holds that had
         // bounced on from the grid changed with it, and taken up only batch by batch through the grid, a room stayed lit for
         // seconds after the sun went in)
-        const c = big.mul(sure), turn = mix(float(1), clamp(now.div(max(then, 1e-4)), 0, 4), c), a = max(max(float(1).div(age.add(1)), HYST), c.mul(.5));
+        // At first the grid itself is dark. Let the light travel through
+        // several bounces before damping the noise of subsequent batches.
+        const c = big.mul(sure), turn = mix(float(1), clamp(now.div(max(then, 1e-4)), 0, 4), c);
+        const startup = smoothstep(3, 7, age).oneMinus();
+        const a = max(max(float(1).div(age.add(1)), HYST), max(c.mul(.5), startup));
         old.rgb.mulAssign(turn);
-        // (the alphas: 0 how many batches it has counted, 1 the share of its rays that met backs, 2 that brightness)
-        const w = select(k.equal(0), min(age.add(1), AGE_MAX), select(k.equal(1), mix(old.a, backs.div(R), a), select(k.equal(2), mix(then, now, a), float(0))));
+        // (the alphas: 0 how many batches it has counted, 1 the share of its rays that met backs, 2 that brightness, 3 its variance)
+        const w = select(k.equal(0), min(age.add(1), AGE_MAX), select(k.equal(1), mix(old.a, backs.div(R), a), select(k.equal(2), mix(then, now, a), select(k.equal(3), mix(prior, variance, a), float(0)))));
         // (mix as a function: three's a.mix(b, t) is mix(b, t, a), the blend by a)
         out.assign(vec4(mix(old.rgb, sum.mul(4 * Math.PI / R), a), w));
       });
@@ -167,7 +177,7 @@ export class TracedBounce {
       k.gsPart = 'bounce light';
       return k;
     });
-    this.prevN = prevN; this.gen = tr.gen; this.cacheId = cache?.id || 0; this.trial = 6;
+    this.prevN = prevN; this.gen = tr.gen; this.tracerId = tr.id; this.cacheId = cache?.id || 0; this.trial = 6;
   }
   /**
    * Once a frame, after the tracer's frame (its lists and lights this frame's). box: where the grid stands in the
@@ -176,14 +186,27 @@ export class TracedBounce {
    */
   frame(tr, min, sp, shift, env) {
     if (this.failed || !tr?.ready || !env) return false;
+    // A newly allocated tracer has buffers before its worker has put
+    // anything in them. Black misses must not age or advance the grid.
+    // A distance field or a scene made only of proxy boxes is ready
+    // without a triangle build.
+    if (tr.level && !tr.info.builds && !tr.U.nb.value) return false;
     this.envTex = env;
-    if (this.gen !== tr.gen || !this.traceMat || this.cacheId !== (tr.cache?.id || 0)) this.build(tr);
+    // Two tracers can have the same generation while pointing at different
+    // buffers, for instance after switching the lamp list on or off.
+    if (this.tracerId !== tr.id || this.gen !== tr.gen || !this.traceMat || this.cacheId !== (tr.cache?.id || 0)) this.build(tr);
     for (const n of this.envs) if (n.value !== env) n.value = env;
     const U = this.U, r = this.r;
     U.min.value.copy(min); U.sp.value.copy(sp); U.start.value = this.start; U.fresh.value = this.fresh ? 1 : 0;
     U.shift.value.copy(shift || this.shift.set(0, 0, 0));
-    // the rays turned another way each frame (a random turn, so no direction is kept from frame to frame)
-    U.rot.value.copy(randomTurn(this.rot));
+    const col = tr.U.sunCol.value, sun = col.r + col.g + col.b;
+    if (Math.abs(sun - this.sun) > Math.max(sun, this.sun) * .4) this.changed = this.info.round;
+    this.sun = sun;
+    U.changed.value = this.changed > 0 ? 1 : 0;
+    if (this.changed) this.changed--;
+    // A deterministic turn for the whole batch keeps adjacent rays
+    // coherent and leaves the game's own random stream alone.
+    bounceTurn(U.rot.value, this.frames);
     const from = this.store[this.cur], into = this.store[1 - this.cur];
     this.prevN.value = from.texture;
     const run = () => {
@@ -206,13 +229,23 @@ export class TracedBounce {
   /** Everything found so far forgotten (a cut to another place). */
   forget() { this.fresh = true; }
   fail(e) { this.failed = true; console.warn('[gs] traced bounce light stopped: ' + (e?.message || e)); }
-  disposeMats() { this.traceMat?.dispose(); this.storeMat?.dispose(); for (const c of this.atlas || []) c.dispose?.(); this.traceMat = this.storeMat = null; this.atlas = null; }
+  disposeMats() {
+    if (Q.material === this.traceMat || Q.material === this.storeMat) Q.material = null;
+    this.traceMat?.dispose(); this.storeMat?.dispose(); for (const c of this.atlas || []) c.dispose?.();
+    this.traceMat = this.storeMat = null; this.atlas = null;
+  }
   dispose() { this.disposeMats(); for (const t of this.store) t.dispose(); this.rays.dispose(); this.failed = true; }
 }
 
-// a turn picked at random, the same for every direction (Shoemake's uniform quaternion)
-function randomTurn(m) {
-  const u1 = Math.random(), u2 = Math.random() * 2 * Math.PI, u3 = Math.random() * 2 * Math.PI, a = Math.sqrt(1 - u1), b = Math.sqrt(u1);
+// Shoemake's uniform quaternion from an additive low discrepancy sequence
+// (R3). Non-integer increments avoid locking a probe to the same latitude
+// on grids where each probe is visited only every second or fourth frame.
+export function bounceTurn(m, frame) {
+  const t = frame + 1;
+  const u1 = (t * .819172513396 + .5) % 1;
+  const u2 = (t * .671043606703 + .5) % 1 * 2 * Math.PI;
+  const u3 = (t * .549700477902 + .5) % 1 * 2 * Math.PI;
+  const a = Math.sqrt(1 - u1), b = Math.sqrt(u1);
   const x = a * Math.sin(u2), y = a * Math.cos(u2), z = b * Math.sin(u3), w = b * Math.cos(u3);
   m.set(1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
     2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),

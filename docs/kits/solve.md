@@ -50,24 +50,36 @@ Board games get this in one line: `await table.think(search, state, { time, skil
 
 ## In real games
 
-5 games use it (`node scripts/examples.mjs gs.solve` lists them). The shortest:
+6 games use it (`node scripts/examples.mjs gs.solve` lists them). The shortest:
 
-`src/games/tower-four.js` (Tower Four, Board · Strategy, 180 lines):
+`src/games/mini-sudoku.js` (Mini Sudoku, Color · Logic, 125 lines):
+
+```js
+const { sfx, notes } = gs.sound;
+const { Puzzle } = gs.solve;
+// …
+  const feel = new Feel({ pixel: true });
+  const puzzle = new Puzzle();
+  for (let i = 0; i < 16; i++) puzzle.cell(i, [1, 2, 3, 4]);
+  for (let r = 0; r < 4; r++) { puzzle.allDiff([0, 1, 2, 3].map(c => r * 4 + c)); puzzle.allDiff([0, 1, 2, 3].map(k => k * 4 + r)); }
+  for (let br = 0; br < 4; br += 2) for (let bc = 0; bc < 4; bc += 2) puzzle.allDiff([br * 4 + bc, br * 4 + bc + 1, (br + 1) * 4 + bc, (br + 1) * 4 +
+// …
+  function newGrid() {
+    const seed = (Math.random() * 1e9) | 0, full = puzzle.solve({ rng: seed }).solution;
+// …
+    const want = Math.max(KN.minClues, KN.startClues - Math.floor(solved / 2));
+    cluesRec = puzzle.carve(full, { rng: seed + 1, grade: 'easy', keep: want });
+// …
+    const moves = {}; for (let i = 0; i < 16; i++) if (grid[i] && !given[i]) moves[i] = grid[i];
+    const h = puzzle.hint(cluesRec, moves); if (!h || h.id == null) return;
+```
+
+`src/games/kings-table.js` (King’s Table, Board · Strategy, 192 lines):
 
 ```js
 const { haptic } = gs.device;
 const { Search } = gs.solve;
 // …
 }
-const brain = new Search({ moves, play, turn: s => s.t, over: s => s.win >= 0, score: worth });
-```
-
-`src/games/mancala.js` (Mancala, Board · Strategy, 182 lines):
-
-```js
-const { haptic } = gs.device;
-const { Search } = gs.solve;
-// …
-const EMPTY_MOVES = [];
-const brain = new Search({
+const brain = new Search({ moves, play: (s, m) => { const n = play(s, m); return { b: n.b, t: n.t, win: n.win }; }, turn: s => s.t, over: s => s.win >
 ```

@@ -4,7 +4,6 @@ Time of day, and weather that changes the world: rain, puddles, snow that settle
 
 `gs.sky` (`Sky` time of day, `Weather` rain/snow/storm; `new Weather(view, { level: world, ground: land.height })` changes the world too: rain and snow stop at roofs, the open ground gets wet and puddled and dries, snow settles and melts, floors indoors stay dry, water runs down walls and glass, drops land on the lens (`view.drops`); `watch(car)` throws spray off its tyres; `wetAt(p)`, `snowAt(p)`, `open(p)`).
 
-
 Use `groundBounce: { colour: '#b39d84', strength: .4 }` on `gs.sky.Sky` for daylight reflected from the ground.
 The tint follows the sun and clouds, fading out at night. With `light: false`, reset the ground colour
 before each call to `sky.bounceGround(view.hemi.groundColor)`. The effect reuses the hemisphere light.
@@ -98,6 +97,10 @@ From [The open sea and its shore](../maker-kit.md#the-open-sea-and-its-shore):
 
 From [Weather that changes the world](../maker-kit.md#weather-that-changes-the-world):
 
+Use `groundBounce: { colour: '#b39d84', strength: .4 }` on `gs.sky.Sky` for daylight reflected from the ground.
+The tint follows the sun and clouds, fading out at night. With `light: false`, reset the ground colour
+before each call to `sky.bounceGround(view.hemi.groundColor)`. The effect reuses the hemisphere light.
+
 `const { Weather } = gs.sky;` (3D; the look is Next Gen.) Tell the weather what stands in it and the rain
 and snow no longer fall through roofs, and the world answers to them:
 
@@ -176,16 +179,19 @@ More in docs/maker-kit.md: "Ground that takes marks", "A yard, a street or a squ
 
 ## In real games
 
-4 games use it (`node scripts/examples.mjs gs.sky` lists them). The shortest:
+5 games use it (`node scripts/examples.mjs gs.sky` lists them). The shortest:
 
-`src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 353 lines):
+`src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 411 lines):
 
 ```js
 const { City, Gps } = gs.city;
 const { Sky } = gs.sky;
 // …
   v.film = { halation: .18, grain: .4, fringe: .002 }; v.flare = { strength: .18, threshold: .65, dirt: .25, tint: [1, .86, .7] };
-  sky = new Sky(v, { time: 17.35, speed: 0, stars: 200, sun: light, physical: true, fog: true });
+  sky = new Sky(v, { time: 17.35, speed: 0, stars: 200, sun: light, physical: true, fog: true, groundBounce: { colour: '#b4a398', strength: .45 } });
+// …
+        if (!streetReady) {
+          sky.update(0);
 // …
       city.avoid(_p, 1.35);
       city.update(dt, _p); sky.update(dt);

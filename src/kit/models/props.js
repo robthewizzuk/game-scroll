@@ -4,7 +4,7 @@
 // (few draw calls), its foot at y = 0, facing +z, ready to place.
 // Kit use only: games reach it as gs.models.prop.
 import { pause, built, loading } from '../slices.js';
-import { BoxGeometry, CylinderGeometry, SphereGeometry, TorusGeometry, LatheGeometry, ExtrudeGeometry, TubeGeometry, CatmullRomCurve3, Shape, Group, Mesh, Matrix4, Euler, Quaternion, Vector3, Vector2 } from 'three';
+import { BufferGeometry, BoxGeometry, CylinderGeometry, SphereGeometry, TorusGeometry, LatheGeometry, ExtrudeGeometry, TubeGeometry, CatmullRomCurve3, Shape, Group, Mesh, Matrix4, Euler, Quaternion, Vector3, Vector2 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { material } from './materials.js';
@@ -23,7 +23,9 @@ export class Build {
   constructor() { this.slots = new Map(); }
   add(slot, geo, at, rot, scale) {
     at ||= [0, 0, 0]; rot ||= [0, 0, 0]; scale ||= [1, 1, 1];
-    let g = geo.index ? geo.toNonIndexed() : geo.clone();
+    // clone() calls the source constructor, tessellating a fresh rounded
+    // box or extrusion before overwriting its vertices with the real ones.
+    const g = geo.index ? geo.toNonIndexed() : new BufferGeometry().copy(geo);
     for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
     g.morphAttributes = {}; g.clearGroups();
     M.compose(Tv.set(...at), Q.setFromEuler(E.set(...rot)), S.set(...scale)); g.applyMatrix4(M);
@@ -31,7 +33,15 @@ export class Build {
     this.slots.get(slot).push(g);
     return this;
   }
-  box(slot, w, h, d, at, rot, r = 0) { return this.add(slot, r > 0 ? new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2, h / 2, d / 2) * .999) : new BoxGeometry(w, h, d), at, rot); }
+  box(slot, w, h, d, at, rot, r = 0) {
+    if (!(r > 0)) return this.add(slot, new BoxGeometry(w, h, d), at, rot);
+    // Ribs, railings and door fittings repeat within one build. add()
+    // transforms its own copy, so the unplaced bevel can serve every rib.
+    const key = [w, h, d, r].join(',');
+    const bevels = this.bevels ||= new Map();
+    if (!bevels.has(key)) bevels.set(key, new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2, h / 2, d / 2) * .999));
+    return this.add(slot, bevels.get(key), at, rot);
+  }
   cyl(slot, rt, rb, h, at, rot, seg = 16) { return this.add(slot, new CylinderGeometry(rt, rb, h, seg), at, rot); }
   ring(slot, r, tube, at, rot = [Math.PI / 2, 0, 0], arc = Math.PI * 2) { return this.add(slot, new TorusGeometry(r, tube, 6, 24, arc), at, rot); }
   lathe(slot, pts, at, seg = 20) { return this.add(slot, new LatheGeometry(pts.map(([x, y]) => new Vector2(x, y)), seg), at); }
