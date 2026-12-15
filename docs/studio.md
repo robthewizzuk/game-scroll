@@ -7,6 +7,7 @@ shape (below).
 
 ```bash
 node scripts/studio.mjs                                   # the tools, one line each
+node scripts/studio.mjs inspect echo-loop                 # inspect a card, record and check a run
 node scripts/studio.mjs leads                             # check the three leads for clothing intersections in five poses
 node scripts/studio.mjs leads --sheet                     # render Mako, Nadia and Wren in four views on WebGL
 node scripts/studio.mjs fit                               # people's clothes, hands and things held, measured (node, ~30 s)
@@ -24,6 +25,41 @@ node scripts/studio.mjs trace --warps                     # its bounce rays walk
 
 Output goes to `scripts/studio/out/` (never committed) unless `--out <dir>` says otherwise. Each tool's options are at
 the top of its file.
+
+## Inspect a game and keep a failing case
+
+Run `node scripts/studio.mjs inspect echo-loop` or press F4 while playing in `npm run dev`.
+The inspector opens on the current card. P pauses, period steps exactly one tick, and the bracket
+keys change speed. A game without a fixed clock steps by 1/60 s. The panel links to Frame Lab,
+the debug overlay, hitboxes and Echo Loop's [room editor](room-editor.md). Fold it to reach the
+game on a narrow screen. Close with F4.
+
+**Record run** starts a separate game at its design resolution with a seed and a blank player.
+Tap, step and inspect the scene. Change a knob and step again. **Replay** checks each tick with
+the changes you made at that point. **Try edits** applies your new values from the start and shows
+the first difference. **Export** downloads the original timeline including edits made before its
+last tick. If a check differs, **Export failure** keeps just the prefix through the first difference,
+the edits under test and the original expectation. It reproduces the same failure from one file.
+While recording, Tab reaches only the recording controls. Enter on a section heading
+opens or closes it without recording a game input. The inspector reads the recording's
+clock and [silent mixer](animation-cues.md#temporary-game-mix). **Exit run** or Escape
+discards the test player and returns focus to **Record run**. F4 closes the inspector.
+The live game uses your usual saves, so switch to Record run before trying a move you
+want to discard.
+
+```bash
+node scripts/replay.mjs --in echo-loop-1-7.json
+node scripts/replay.mjs --in echo-loop-1-7.json --set Feel.speed=90
+```
+
+The [replay guide](replay.md) covers the MCP tool `replay_case`, compatible builds and the
+numeric fields to check. The recording omits the inspector's free-form text, contact data and
+worker details. Games that require sensors or location can be inspected live.
+
+**Input owners** lists the card's active pointers, key sources and named actions. **Body contacts**
+samples up to 96 moving bodies and 32 contacts per world. **Actor decisions** shows the paths and
+queues reported by actor budgets. **Worker jobs** covers the app's shared worker pools, including
+other cards. Test with `node scripts/inspector.cjs --dev` or a bundled build.
 
 ## Working on people: the loop
 

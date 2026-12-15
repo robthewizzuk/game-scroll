@@ -16,22 +16,19 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GAME_MODULES } from '../src/game-modules.js';
+import { inspectGame } from './lib/game-source.mjs';
 import { GLYPHS } from '../src/kit/pixel-glyphs.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), GAMES = join(ROOT, 'src', 'games');
-// Games a maintainer has read and that do need what a rule flags (the rule's third entry names the list): a change
-// to one of them is then not flagged again for it. A new game is still flagged, and is added here once it is checked.
-const CHECKED = {
-  precise: ['treasure-drop'],   // (the chest is a spot on the ground to walk to: it needs the 10 m)
-};
+// A maintainer checked that the chest is a spot on the ground to walk to and needs the 10 m.
+const PRECISE_LOCATION = ['treasure-drop'];
 
 const RULES = [
   // network
   [/\bfetch\s*\(/, 'network: fetch()'],
   [/\b(XMLHttpRequest|WebSocket|EventSource|WebTransport|RTCPeerConnection|RTCDataChannel)\b/, 'network: $1'],
   [/\bsendBeacon\b/, 'network: navigator.sendBeacon'],
-  [/\b(import\s*\(|importScripts)/, 'loads code: dynamic import'],
+  [/\bimportScripts\b/, 'loads code: dynamic import'],
   [/\b(Worker|SharedWorker)\s*\(|\bserviceWorker\b/, 'background worker'],
   [/\bcreateElement\s*\(\s*['"`](script|iframe|img|link|a|form|object|embed|video|audio|source)['"`]/i, 'creates a <$1> element (can load from the network)'],
   [/\bcreateElement\s*\(\s*(?!['"`](canvas|script|iframe|img|link|a|form|object|embed|video|audio|source)['"`])/i, 'creates an element other than a <canvas> (games draw on canvases only)'],
@@ -43,7 +40,6 @@ const RULES = [
   [/\bdocument\.cookie\b/, 'storage: document.cookie'],
   [/\bCapacitor\b|@capacitor\//, 'native: Capacitor (use the kit: haptics, sensors, share...)'],
   [/\bnavigator\s*\.\s*geolocation\b|\bGeolocation\b/, 'location: reads it directly (use api.location(), which rounds it and asks at play time)'],
-  [/\blocation\s*:\s*['"`]precise['"`]/, "location: 'precise' (about 10 m). Check the game really needs walk-around precision; 'coarse' is enough to seed a level", 'precise'],
   [/\b(window\.(parent|top|opener)|postMessage|BroadcastChannel)\b/, 'talks to other windows ($1)'],
   // hiding what code does
   [/\beval\s*\(|\bFunction\s*\(|\bconstructor\s*\.\s*constructor\b|\[\s*['"`]constructor['"`]\s*\]/, 'runs code from a string'],
@@ -52,9 +48,6 @@ const RULES = [
   [/\b(atob|btoa|unescape|decodeURIComponent)\b/, 'decodes hidden strings ($1)'],
   [/\\x[0-9a-f]{2}|\\u\{?[0-9a-f]{4}/i, 'escaped characters in a string (often used to hide code)'],
   [/\b(Reflect|Proxy|__proto__|defineProperty|getOwnPropertyDescriptor)\b/, 'changes how objects work ($1)'],
-  [/\bimport\b[^;]*?\bfrom\s*['"`](?!\.\.?\/)/, 'imports a package from outside the app (only ../gamescroll.js is allowed)'],
-  [/\bimport\s*['"`](?!\.\.?\/)/, 'imports a package from outside the app'],
-  [/\brequire\s*\(/, 'require() (use import from the kit)'],
   [/\b__(gs|hd)\b/, 'uses the app\'s test hooks (__$1)'],
   [/\bdocument\s*\.\s*(querySelector|querySelectorAll|getElementById|getElementsBy\w+|body|documentElement)\b/, 'reaches into the app\'s page (document.$1)'],
 ];
@@ -193,10 +186,9 @@ export function stripStrings(s) {
 }
 
 export function lint(file) {
-  const src = stripComments(readFileSync(file, 'utf8')), code = stripStrings(src).split('\n'), out = [];
+  const raw = readFileSync(file, 'utf8'), src = stripComments(raw), code = stripStrings(src).split('\n'), out = [];
   const id = basename(file, '.js'), lines = src.split('\n'), flag = (rules, text, i) => {
-    for (const [re, why, checked] of rules) {
-      if (checked && CHECKED[checked].includes(id)) continue;
+    for (const [re, why] of rules) {
       const m = text.match(re);
       if (m) out.push({ line: i + 1, why: why.replace('$1', m[1] || m[0]).replace('$2', m[2] || ''), code: lines[i].trim().slice(0, 120) });
     }
@@ -205,17 +197,15 @@ export function lint(file) {
     flag(RULES, line, i); flag(CODE_RULES, code[i] ?? '', i);
     for (const [re, why] of WARN_RULES) { const m = (code[i] ?? '').match(re); if (m) out.push({ line: i + 1, warn: true, why: why.replace('$1', m[1] || m[0]), code: lines[i].trim().slice(0, 120) }); }
   });
-  // Shared modules: only the ones games are given (src/game-modules.js), without their hidden exports.
-  const SRC = join(ROOT, 'src');
-  src.split('\n').forEach((line, i) => {
-    for (const m of line.matchAll(/\bimport\s*(?:\{([^}]*)\}|\*\s*as\s+\w+|\w+)?\s*(?:from\s*)?['"`](\.\.?\/[^'"`]+)['"`]/g)) {
-      const abs = resolve(dirname(file), m[2]);
-      if (!abs.startsWith(SRC) || abs.startsWith(GAMES)) continue;
-      const key = abs.slice(SRC.length + 1).split('\\').join('/');
-      if (!GAME_MODULES.includes(key)) { out.push({ line: i + 1, why: `imports src/${key}, which is app-only (games may import: ${GAME_MODULES.join(', ')})`, code: line.trim().slice(0, 120) }); continue; }
-      if (!/^\s*import\s+gs\s+from\b/.test(line)) out.push({ line: i + 1, why: `import gs from '../gamescroll.js' (games use everything through gs)`, code: line.trim().slice(0, 120) });
-    }
-  });
+  // Use the catalogue's rules for imports, fixed kit names, the game api and location.
+  try {
+    const { location, locationLine } = inspectGame(raw, file);
+    if (location === 'precise' && !PRECISE_LOCATION.includes(id))
+      out.push({ line: locationLine, why: "Check the game needs 'precise' location (about 10 m). 'coarse' is enough to seed a level.", code: lines[locationLine - 1].trim().slice(0, 120) });
+  } catch (e) {
+    if (!e.line) throw e;
+    out.push({ line: e.line, why: e.why, code: lines[e.line - 1].trim().slice(0, 120) });
+  }
   return out;
 }
 

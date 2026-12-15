@@ -1,0 +1,95 @@
+<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><title>Daylight shadows</title>
+<script type="module">
+// Run with detail-test.cjs --page sunref --webgpu. Compare the same moving sun shadows
+// against the unrolled filter, including fine bars, two heights and a glossy receiver.
+// ?up uses the shorter rotating pattern. ?depth=forward tests conventional depth.
+import gs, { loadParts } from '../../src/gamescroll.js';
+import { prepareGPU, setGpuPick } from '../../src/kit/gpu.js';
+const Q = new URLSearchParams(location.search), up = Q.has('up');
+const width = +(Q.get('w') || 240), height = +(Q.get('h') || 320);
+const next = () => new Promise(r => requestAnimationFrame(r));
+const checks = [], info = {}, out = {};
+const check = (name, ok, note = '') => checks.push({ name, ok: !!ok, note: String(note) });
+function compare(a, b) {
+  let peak = 0, changed = 0, big = 0, sum = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    let m = 0;
+    for (let k = i; k < i + 3; k++) { const d = Math.abs(a[k] - b[k]); sum += d; m = Math.max(m, d); }
+    if (m) changed++;
+    if (m > 8) big++;
+    peak = Math.max(peak, m);
+  }
+  return { peak, changed, big, mean: +(sum * 4 / (3 * a.length)).toFixed(6) };
+}
+try {
+  setGpuPick('webgpu'); await loadParts();
+  const G = await prepareGPU();
+  if (!G) throw Error('WebGPU not available');
+  const HD = window.__hd, T = gs.THREE;
+  const { PCSS } = await import('../../src/kit/hd3d-gpu.js');
+  const { NOWAIT } = await import('../../src/kit/nowait.js');
+  NOWAIT.on = false;
+  Object.assign(HD, { force: 2, grain: 0, hold: false, still: false, upscale: up, upscaler: 'sgsr2', scale: up ? .7 : 1, spread: false });
+  const device = G.r.backend.device, create = device.createShaderModule, calls = [], reference = [];
+  device.createShaderModule = function(d) {
+    if (d.code.includes('textureSampleCompare')) calls.push(d.code);
+    return create.call(this, d);
+  };
+  for (const mode of ['original', 'loop']) {
+    PCSS.reference = mode === 'original';
+    calls.length = 0;
+    const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const v = new gs.hd.HDView({ bg: '#d0dde8', fog: 0, env: .08, amb: .18 });
+    const sun = gs.hd.sun('#fff1da', 3.1, 14, [-.83, .87, .6]); sun.softShadows(2); v.sun = sun;
+    v.scene.add(sun, sun.target);
+    v.air({ wet: .28, haze: .0005, mist: .001 });
+    const box = (w, h, d, c, x, y, z, rough = .79) => {
+      const m = new T.Mesh(new T.BoxGeometry(w, h, d), gs.hd.pbr(c, { rough }));
+      m.castShadow = m.receiveShadow = true; m.position.set(x, y, z); v.scene.add(m);
+      return m;
+    };
+    box(26, .3, 20, '#d5cec5', 0, -.15, 0).castShadow = false;
+    for (let i = -6; i <= 6; i++) box(.09, 2.6, .1, '#304761', i * .49, 1.3, -1.3);
+    box(6, .15, .18, '#384863', 0, 2.34, -1.3);
+    const tower = box(1, 3, 1, '#d98958', -1, 1.5, 1.45, .25);
+    box(1.75, .18, 1.75, '#578282', 2, 2.25, .1);
+    const ball = new T.Mesh(new T.SphereGeometry(.7, 24, 20), gs.hd.pbr('#277b91', { rough: .18, metal: .56 }));
+    ball.castShadow = ball.receiveShadow = true; ball.position.set(.48, .7, 1.85); v.scene.add(ball);
+    v.cam.aspect = width / height; v.cam.far = 40;
+    const pose = i => {
+      v.cam.position.set(4 - i * .25, 4.2, 6.2 + i * .03); v.cam.lookAt(0, 1, .3); v.cam.updateProjectionMatrix();
+      tower.rotation.y = .23 + i * .129; tower.position.x = -1 + i * .06; sun.follow(0, 0, 0);
+      v.shadowsDirty();
+    };
+    const draw = async () => { v.t = 0; v.render(ctx, width, height); await next(); };
+    const pixels = () => ctx.getImageData(0, 0, width, height).data;
+    pose(0);
+    for (let i = 0; i < 12; i++) await draw();
+    const frames = [];
+    for (let i = 0; i < 9; i++) {
+      pose(i); await draw(); frames.push(pixels());
+      if (i === 0 || i === 8) out[mode + i] = canvas.toDataURL();
+    }
+    const text = calls.reduce((a, b) => a.length > b.length ? a : b, '');
+    const counts = PCSS.n.value.toArray();
+    info[mode] = { counts, shaderBytes: text.length, compares: text.split('textureSampleCompare').length - 1 };
+    check(mode + ' uses the requested pattern', counts.join() === (up ? '5,7' : '8,12'), counts);
+    check(mode + ' draws each new pose', compare(frames[0], frames.at(-1)).mean > 1);
+    if (PCSS.reference) reference.push(...frames);
+    else {
+      const errors = info.errors = frames.map((f, i) => compare(f, reference[i]));
+      check('nine poses agree with the original', errors.every(x => x.mean < .05 && x.big < width * height * .001));
+      check('the lit shader has one filter loop', info.loop.compares > 0 &&
+        info.loop.compares < info.original.compares && info.loop.shaderBytes < info.original.shaderBytes);
+      tower.castShadow = false; v.shadowsDirty();
+      for (let i = 0; i < 5; i++) await draw();
+      const difference = compare(frames.at(-1), pixels());
+      check('removing the shadow changes the ground', difference.big > width * height * .001, difference.big);
+    }
+    v.free();
+  }
+  device.createShaderModule = create;
+} catch (e) { window.result = { error: e.stack || e.message }; }
+window.result ||= { checks, info, out };
+</script>

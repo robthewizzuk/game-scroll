@@ -16,6 +16,7 @@ import { BufferAttribute, BufferGeometry, BoxGeometry, Color, DoubleSide, Dynami
   PlaneGeometry, Quaternion, Vector3 } from 'three';
 import { Quads, asphaltMat, paintMat, groundTex, LANE } from './city.js';
 import { CITY_CARS, Fleet } from './city-cars.js';
+import { anyStreetCopy } from './city-instances.js';
 import { WATER_Y, SEA_BED, planWater } from './city-coast.js';
 import { makeNoise, rng } from './math.js';
 
@@ -480,7 +481,7 @@ export class WayTraffic {
     const lg = (z, w) => { const g = new BoxGeometry(w, .16, .08); g.translate(0, .72, z); return g; };
     this.head = new InstancedMesh(lg(2.16, 1.45), new MeshBasicMaterial({ color: '#fff3d6', toneMapped: false }), Math.max(1, count));
     this.tail = new InstancedMesh(lg(-2.18, 1.5), new MeshBasicMaterial({ color: '#ff2c1c', toneMapped: false }), Math.max(1, count));
-    for (const m of [this.head, this.tail]) { m.instanceMatrix.setUsage(DynamicDrawUsage); m.frustumCulled = false; m.name = 'way car lamps'; ways.group.add(m); }
+    for (const m of [this.head, this.tail]) { m.gsVisibleFrom = anyStreetCopy; m.instanceMatrix.setUsage(DynamicDrawUsage); m.frustumCulled = false; m.name = 'way car lamps'; ways.group.add(m); }
     this.reset();
   }
   // roads weighted by their length and lanes

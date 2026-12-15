@@ -41,7 +41,7 @@ export function bakeSet(nameOrGraph, look, size, seed) {
     if (g.m) put(g.m, L.m);
     if (g.e && L.e) put(g.e, L.e);
     // (worker: while a card loads, a recipe that isn't saved yet is painted off the main thread; the same pixels)
-  }, { metal: hasMetal, emissive: hasEmit, strength: 2, worker: saved ? null : ['recipe', isGraph ? { graph: nameOrGraph, size, seed } : { name: nameOrGraph, K, size, seed }] });
+  }, { metal: hasMetal, emissive: hasEmit, strength: 2, pixelsOnly: true, worker: saved ? null : ['recipe', isGraph ? { graph: nameOrGraph, size, seed } : { name: nameOrGraph, K, size, seed }] });
   // (kept for next time once its layers are in: a worker may still be painting them)
   if (!saved) { const put = () => cache.put(key, set.canvases), w = set.core.wait; if (w) w.then(put); else put(); }
   sets.set(key, set); built();

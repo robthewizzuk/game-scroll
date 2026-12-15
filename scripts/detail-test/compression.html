@@ -1,0 +1,75 @@
+<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><title>Shared GPU textures</title>
+<script type="module">
+// Test the actual compression adapter as the renderer binds two repeats,
+// repaints their source and disposes them on different frames.
+import * as T from 'three/webgpu';
+import { installPack, packing } from '../../src/kit/pack.js';
+const checks = [], info = {};
+const check = (name, ok) => checks.push({ name, ok });
+try {
+  const renderer = new T.WebGPURenderer();
+  await renderer.init();
+  const backend = renderer.backend;
+  if (!backend.isWebGPUBackend) throw Error('WebGPU required');
+  installPack(renderer);
+
+  const target = new T.RenderTarget(128, 64), scene = new T.Scene();
+  renderer.setRenderTarget(target);
+  const camera = new T.OrthographicCamera(-1, 1, .5, -.5, .1, 10);
+  camera.position.z = 2;
+  const draw = async () => {
+    renderer.render(scene, camera);
+    const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, 128, 64);
+    const sample = x => [...pixels.slice(4 * (32 * 128 + x), 4 * (32 * 128 + x) + 3)];
+    return [sample(32), sample(96)];
+  };
+  const settle = async () => {
+    const deadline = performance.now() + 10000;
+    while (renderer.gsPacking && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
+    if (renderer.gsPacking) throw Error('texture queue did not drain');
+  };
+  await draw();
+  const baseline = renderer.info.memory.textures;
+  const canvas = document.createElement('canvas'), g = canvas.getContext('2d');
+  canvas.width = canvas.height = 128;
+  const paint = c => { g.fillStyle = c; g.fillRect(0, 0, canvas.width, canvas.height); };
+  paint('#ff0000');
+  const a = new T.CanvasTexture(canvas);
+  a.userData.gsPack = 'srgb'; a.colorSpace = T.SRGBColorSpace;
+  a.wrapS = T.RepeatWrapping;
+  const b = a.clone(); b.repeat.x = 4;
+  const geometry = new T.PlaneGeometry();
+  const cards = [a, b].map((map, i) => {
+    const plane = new T.Mesh(geometry, new T.MeshBasicNodeMaterial({ map }));
+    plane.position.x = i - .5; scene.add(plane);
+    return plane;
+  });
+  const matches = (pixels, k) => pixels.every(p => p[k] > 240 && p[(k + 1) % 3] < 8 && p[(k + 2) % 3] < 8);
+  info.plain = await draw();
+  check('both first draws use red', matches(info.plain, 0));
+  await settle();
+  info.compressed = await draw();
+  check('both red after packing', matches(info.compressed, 0));
+  const first = backend.get(a).texture;
+  info.format = first.format;
+  check('one shared compressed texture', packing.packed === 1 && first === backend.get(b).texture);
+  check('two live Three textures', renderer.info.memory.textures === baseline + 2);
+  paint('#00ff00');
+  a.needsUpdate = true;
+  await draw();
+  await settle();
+  info.repainted = await draw();
+  check('both repeats update to green', matches(info.repainted, 1));
+  check('replaced the shared image once', first !== backend.get(a).texture &&
+    backend.get(a).texture === backend.get(b).texture && packing.packed === 1);
+  scene.remove(cards[0]); cards[0].material.dispose(); a.dispose();
+  info.remaining = await draw();
+  check('second repeat still green', matches([info.remaining[1]], 1) && renderer.info.memory.textures === baseline + 1);
+  scene.remove(cards[1]); cards[1].material.dispose(); b.dispose();
+  check('last release returns to the baseline', renderer.info.memory.textures === baseline && packing.packed === 0 && !packing.failed);
+  geometry.dispose();
+  renderer.setRenderTarget(null);
+  target.dispose(); renderer.dispose();
+  window.result = { checks, info, out: {} };
+} catch (e) { window.result = { error: e.stack || String(e) }; }
+</script>

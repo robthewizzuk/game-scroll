@@ -156,7 +156,11 @@ function lower(kit) {
     for (const { g: game, at } of g.show) {
       out.push(`\`src/games/${game.id}.js\` (${game.title || game.id}, ${game.tag || game.style}, ${game.size} lines):`, '', '```js');
       const want = [...new Set(at.map(u => u.line))].slice(0, 8); let last = -9;
-      for (const ln of want) { if (ln > last + 1 && last > 0) out.push('// …'); for (let x = Math.max(ln - 1, last + 1); x <= ln; x++) out.push(game.src[x - 1].replace(/\s+$/, '').slice(0, 150)); last = ln; }
+      for (const ln of want) {
+        if (ln > last + 1 && last > 0) out.push('// …');
+        for (let x = Math.max(ln - 1, last + 1); x <= ln; x++) out.push(game.src[x - 1].slice(0, 150).trimEnd());
+        last = ln;
+      }
       out.push('```', '');
     }
   }
@@ -181,6 +185,12 @@ function indexLines() {
 }
 
 const argv = process.argv.slice(2), CHECK = argv.includes('--check'), NEW = argv.includes('--new');
+if (argv.includes('--help') || argv.includes('-h')) {
+  console.log('node scripts/kit-guides.mjs [--check | --new <kit> | <kit>]\nWith no arguments, regenerate the kit guides and index.');
+  process.exit(0);
+}
+const unknown = argv.find(a => a.startsWith('-') && !['--check', '--new'].includes(a));
+if (unknown) { console.error(`Unknown option ` + unknown); process.exit(1); }
 const one = argv.find(a => !a.startsWith('--'));
 if (NEW) {
   if (!one || !KITS.find(k => k.kit === one)) { console.error(`--new <kit>: the kit must be in src/gamescroll.d.ts's GS first (kits: ${KITS.map(k => k.kit).join(' ')})`); process.exit(1); }

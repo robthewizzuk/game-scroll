@@ -7,13 +7,15 @@ For any change outside `src/games/`: a kit, `gs`, the app, a check. (Making or f
 
 | What | Where |
 | --- | --- |
-| What games get (`gs`), and which parts load on first use (`GROUPS`) | `src/gamescroll.js`; the lazy chunks are `src/gs-3d.js`, `gs-action.js`, `gs-play.js`, `gs-smart.js` |
+| What games get (`gs`) and which parts load on first use | `src/gamescroll.js`, [3D loading groups and disk budgets](loading-groups.md), [streamed requirements](manifest-analysis.md) |
 | The kits | `src/kit/`: one file a kit, or a family (`hd3d*.js` Next Gen view, `hd3d-gpu*.js` its WebGPU side, `city*.js`, `models/`) |
 | How kits find each other | `src/kit/links.js` |
 | Types of all of `gs` | `src/gamescroll.d.ts` |
 | The app (feed, cards, settings, saves) | `src/main.js` and the other files in `src/` |
 | Checks and tools | `scripts/` (kit tests: one file a kit in `scripts/kit-tests/`) |
 | The studio: dev tools that show and measure what the engine makes (people's fit, torture sheets, clips, before/after, review) | `scripts/studio/`, `node scripts/studio.mjs`, [studio.md](studio.md) |
+| Visual room editing and path previews | [Room editor](room-editor.md), `src/room-editor.js`, `scripts/lib/room-source.mjs` |
+| Measuring WebGPU sky and cloud lighting | [Procedural clouds](procedural-clouds.md), `scripts/detail-test/cloud-cost.html` |
 | The PR check, and which job runs for which file | `.github/workflows/game-pr-check.yml`, table in `scripts/check-changed.mjs` |
 | A page for each kit; the long guide; testing | `docs/kits/`, `docs/maker-kit.md`, `docs/testing.md` |
 | Phone and desktop shells, native plugins, the api | `android/`, `ios/`, `desktop/`, `plugins/`, `workers/` |
@@ -52,7 +54,7 @@ A change to a picture is proved with `scripts/look-compare.cjs` (same section), 
 A new kit, method or option is done when all of these are:
 
 1. The code in `src/kit/`, reached from `src/gamescroll.js` (or its chunk file; a part that loads on first use
-   also goes in `GROUPS` and in the lazy list of [making-a-game.md](making-a-game.md)).
+   also goes in `GROUPS`, or `src/gs-3d-parts.js` for 3D, and in the lazy list of [making-a-game.md](making-a-game.md)).
 2. Its types in `src/gamescroll.d.ts` (`npm run types-check`).
 3. Its page: `node scripts/kit-guides.mjs --new <kit>` starts one, you write what to know in the top half, then
    `node scripts/kit-guides.mjs` remakes the rest and the index. The long form goes in `docs/maker-kit.md`.
@@ -91,3 +93,11 @@ texture workers finish. Use it with `warmVisibleFirst` on the view. `openingStyl
 settled card start reusable city materials in slices. Test with a bundled production build,
 a fresh browser profile and hardware acceleration. Time Play through the first draw after
 a real input, check movement, and check that Deploy takes Long Shadow into the mission.
+
+For a repeatable route see [Cold launch to the first touch response](testing.md#cold-launch-to-the-first-touch-response).
+The app keeps the last 30 local play traces. Frame Lab shows the active attempt and can export them.
+The timestamps share one clock and can overlap. A covered draw records work under the loading
+screen. `ready` means input is enabled. `input`, `afterUpdate` and `afterInput` mark delivery
+to the game, a following simulation step and a following draw. A handler accepting a touch
+alone cannot prove that the game did something with it. Use the exercise and journey checks
+for game state. The draw callback also precedes display on the physical screen.

@@ -157,22 +157,48 @@ export function floats(a, from = 0, count = a.count - from) {
 }
 /** A run of a list's points as plain floats, always a new Float32Array (yours to change). */
 export function floatsOf(a, from = 0, count = a.count - from) { const f = floats(a, from, count); return f === a.array ? f.slice() : f; }
+// Copy whole records as words where alignment permits. This also
+// avoids decoding and encoding every half-float colour on each level.
+function picked(from, stride, src) {
+  const to = new from.constructor(src.length * stride), bytes = stride * from.BYTES_PER_ELEMENT;
+  if ((bytes === 8 || bytes === 12 || bytes === 16) && !(from.byteOffset & 3)) {
+    const w = bytes / 4, a = new Uint32Array(from.buffer, from.byteOffset, from.byteLength / 4);
+    const b = new Uint32Array(to.buffer, to.byteOffset, to.byteLength / 4);
+    for (let i = 0, j = 0; i < src.length; i++, j += w) {
+      const k = src[i] * w;
+      b[j] = a[k]; b[j + 1] = a[k + 1];
+      if (w > 2) b[j + 2] = a[k + 2];
+      if (w > 3) b[j + 3] = a[k + 3];
+    }
+  } else if (bytes === 6 && !(from.byteOffset & 1)) {
+    const a = new Uint16Array(from.buffer, from.byteOffset, from.byteLength / 2);
+    const b = new Uint16Array(to.buffer, to.byteOffset, to.byteLength / 2);
+    for (let i = 0, j = 0; i < src.length; i++, j += 3) {
+      const k = src[i] * 3;
+      b[j] = a[k]; b[j + 1] = a[k + 1]; b[j + 2] = a[k + 2];
+    }
+  } else for (let i = 0; i < src.length; i++) for (let q = 0; q < stride; q++) to[i * stride + q] = from[src[i] * stride + q];
+  return to;
+}
+
 /**
  * The points numbered in `src` out of some of a geometry's lists, as new lists kept the same way (bytes
  * stay bytes, lists read at two offsets stay one list): { name: attribute }. For a second geometry made
  * from a part of the first (a coat of fur over a body).
  */
 export function pickLists(geometry, names, src) {
-  const out = {}, bufs = new Map(), m = src.length;
+  const out = {}, bufs = new Map();
   for (const name of names) {
     const a = geometry.attributes[name]; if (!a) continue;
     if (a.isInterleavedBufferAttribute) {
       let b = bufs.get(a.data);
-      if (!b) { const st = a.data.stride, from = a.data.array, to = new from.constructor(m * st); for (let i = 0; i < m; i++) for (let q = 0; q < st; q++) to[i * st + q] = from[src[i] * st + q]; bufs.set(a.data, b = new InterleavedBuffer(to, st)); }
+      if (!b) {
+        const st = a.data.stride;
+        bufs.set(a.data, b = new InterleavedBuffer(picked(a.data.array, st, src), st));
+      }
       out[name] = new InterleavedBufferAttribute(b, a.itemSize, a.offset, a.normalized); continue;
     }
-    const s = a.itemSize, from = a.array, to = new from.constructor(m * s); for (let i = 0; i < m; i++) for (let q = 0; q < s; q++) to[i * s + q] = from[src[i] * s + q];
-    out[name] = new BufferAttribute(to, s, a.normalized);
+    out[name] = new BufferAttribute(picked(a.array, a.itemSize, src), a.itemSize, a.normalized);
   }
   return out;
 }

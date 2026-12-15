@@ -15,6 +15,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { buildSamples, SAMPLE_RATE } from './zzfx.js';
 import { lazy } from './lazy.js';
 import { register, own } from './cleanup.js';
+import { withPresets } from './mix-presets.js';
 import { SETS, VOICES, KITS, voiceFor, makeVoice, makeKit } from './instruments.js';
 import { cast as castVoice, wantOf, describe as describeVoice } from './voices.js';
 import { fxOf, pcm16, shape, canShape, wordTimes, goodMarks, marksFrom, mouthTrack } from './voice-fx.js';
@@ -23,7 +24,7 @@ import { respell, spoken, casual as chatty } from './say-words.js';
 import { deliveries } from './voice-memory.js';
 import { caster, bend, blocked, edgeLoss, muffleOf, Room } from './acoustics.js';
 import { linksFor } from './links.js';
-import { onScale } from './tick.js';
+import { isolatedClock, onScale } from './tick.js';
 
 /* ---------- notes ---------- */
 const NOTE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
@@ -645,48 +646,91 @@ export function music({ tempo = 120, vol = 1, swing = 0, layers = null, set = 'c
       step++; next += stepLen();
     }
   }
+  // A muted scheduler would still wake after the recording yields and start
+  // playing on the real card. Model just the playhead on the replay clock.
+  let cursors;
+  const position = c => c.pos + (c.playing ? (performance.now() - c.time) * tempo * c.rate / 30000 : 0);
+  function cursor() {
+    const clock = isolatedClock();
+    if (!clock) return null;
+    cursors ||= new WeakMap();
+    let c = cursors.get(clock);
+    if (!c) cursors.set(clock, c = { playing: false, paused: false, pos: 0, rate: 1, intensity: 0 });
+    return c;
+  }
   const m = {
-    get playing() { return !!timer; },
+    get playing() { return cursor()?.playing ?? !!timer; },
     /** Starts from the top, or from step `at` (a car radio tuning in half way through a song). */
-    start(at = 0) { if (timer) return m; if (ahead) ahead = false; else close(); step = Math.max(0, at | 0); next = 0; timer = setInterval(tick, TICK); setTimeout(tick, 0); playing.add(m); held.delete(m); return m; },
+    start(at = 0) {
+      const c = cursor();
+      if (c) { if (!c.playing) { c.pos = Math.max(0, at | 0); c.time = performance.now(); c.playing = true; c.paused = false; } return m; }
+      if (timer) return m;
+      if (ahead) ahead = false; else close();
+      step = Math.max(0, at | 0); next = 0; timer = setInterval(tick, TICK); setTimeout(tick, 0);
+      playing.add(m); held.delete(m); return m;
+    },
     /** How many steps the tune takes before it repeats (its longest part; a song then goes round from loopFrom). */
     get length() { return longest; },
     /** The step a song goes back to when it reaches its end (0: the top). */
     get loopFrom() { return from; },
     /** Seconds a step lasts now (an eighth note at the tempo and speed()). */
-    get stepTime() { return stepLen(); },
-    stop() { clearInterval(timer); timer = 0; ahead = false; close(); playing.delete(m); held.delete(m); return m; },
+    get stepTime() { return 30 / tempo / (cursor()?.rate ?? rate); },
+    stop() {
+      const c = cursor();
+      if (c) { c.playing = c.paused = false; return m; }
+      clearInterval(timer); timer = 0; ahead = false; close(); playing.delete(m); held.delete(m); return m;
+    },
     /** Holds the tune where it is (resume() carries on from the same step). The app does this on pause. */
     pause() {
+      const c = cursor();
+      if (c) { if (c.playing) { c.pos = position(c); c.playing = false; c.paused = true; } return m; }
       if (!timer) return m;
       // carry on later from the first step that hasn't sounded yet (those after it were only written ahead)
       const now = audio()?.ctx.currentTime ?? 0, e = log.find(x => x[1] > now); if (e) step = e[0];
       clearInterval(timer); timer = 0; close(); playing.delete(m); held.add(m); return m;
     },
-    resume() { if (timer || !held.has(m)) return m; held.delete(m); next = 0; timer = setInterval(tick, TICK); setTimeout(tick, 0); playing.add(m); return m; },
+    resume() {
+      const c = cursor();
+      if (c) { if (c.paused) { c.time = performance.now(); c.paused = false; c.playing = true; } return m; }
+      if (timer || !held.has(m)) return m;
+      held.delete(m); next = 0; timer = setInterval(tick, TICK); setTimeout(tick, 0); playing.add(m); return m;
+    },
     /** Plays faster (x > 1) or slower, for rising tension. */
-    speed(x) { rate = Math.max(.25, Math.min(4, x)); return m; },
+    speed(x) {
+      const c = cursor(), n = Math.max(.25, Math.min(4, x));
+      if (c) { c.pos = position(c); c.time = performance.now(); c.rate = n; }
+      else rate = n;
+      return m;
+    },
     /** Fades one part in or out: m.layer('drums', 1) or m.layer('lead2', 0, 2) (fade seconds). */
-    layer(name, level = 1, fade = .6) { for (const tr of tracks) if (tr.name === name) { tr.to = Math.max(0, Math.min(1, level)); tr.fade = fade; } return m; },
+    layer(name, level = 1, fade = .6) { if (!isolatedClock()) for (const tr of tracks) if (tr.name === name) { tr.to = Math.max(0, Math.min(1, level)); tr.fade = fade; } return m; },
     /**
      * Sets how intense the music is, 0..1: each part named in `layers` comes in once intensity
      * reaches its number (layers: { drums: .3, lead2: .7 }), so combat can build the tune up.
      */
-    intensity(x, fade = 1) { intensity = Math.max(0, Math.min(1, x)); if (layers) for (const [n, at] of Object.entries(layers)) m.layer(n, intensity >= at ? 1 : 0, fade); return m; },
-    get level() { return intensity; },
+    intensity(x, fade = 1) {
+      const c = cursor(), level = Math.max(0, Math.min(1, x));
+      if (c) { c.intensity = level; return m; }
+      intensity = level;
+      if (layers) for (const [n, at] of Object.entries(layers)) m.layer(n, intensity >= at ? 1 : 0, fade);
+      return m;
+    },
+    get level() { return cursor()?.intensity ?? intensity; },
     /**
      * Where the tune is as the player hears it, in steps (a fraction: 4.5 is half way through the fifth
      * eighth note), or -1 while it isn't playing. For pulsing a picture on the beat: Math.floor(m.pos / 2)
      * is the beat. It allows for the phone's sound delay (gs.sound.delay()).
      */
     get pos() {
+      const c = cursor();
+      if (c) return c.playing ? position(c) : -1;
       const a = timer && log.length ? audio() : null; if (!a) return -1;
       const t = a.ctx.currentTime - delay(); let e = null;
       for (const x of log) { if (x[1] > t) break; e = x; }
       return e ? e[0] + Math.min(1, (t - e[1]) / stepLen()) : -1;
     },
     /** True once the set's instruments are in (a tune started before then plays in the chip sound until they are). */
-    get tuned() { return !wantsTone || built; },
+    get tuned() { return !wantsTone || (!isolatedClock() && built); },
   };
   Object.defineProperty(m, TUNE, { value() { if (timer || gate) return; const a = audio(); if (!a) return; open(a); tuneUp(true); ahead = true; } });
   return m;
@@ -793,6 +837,7 @@ if (typeof document !== 'undefined') {
 const P3 = p => ({ x: p?.x || 0, y: p?.z == null ? 0 : (p.y || 0), z: p?.z == null ? (p?.y || 0) : p.z });
 const OLD_MUFFLE = { gain: 1, hz: 700 };   // muffled: true, as it has always sounded
 const NO_WAY = Object.freeze({ k: 0, edge: 0, tilt: 0, via: null, path: 0, delta: 0, wall: 0 });
+let listenerContext;
 export class Ears {
   /**
    * ref: distance at full volume; max: past this it doesn't get quieter; rolloff: how fast it falls; hrtf: false for plain stereo (cheaper).
@@ -815,6 +860,7 @@ export class Ears {
     this.at = this.flat ? { x: pos.x || 0, y: pos.y || 0, z: 0 } : { x: pos.x || 0, y: pos.y || 0, z: pos.z || 0 };
     const a = audio();
     if (a) {
+      listenerContext = a.ctx;
       const L = a.ctx.listener, p = this.flat ? P3(pos) : { x: pos.x, y: pos.y, z: pos.z || 0 }, f = forward; this.pos = p;
       try {
         if (L.positionX) { const t = a.ctx.currentTime; L.positionX.setTargetAtTime(p.x, t, .02); L.positionY.setTargetAtTime(p.y, t, .02); L.positionZ.setTargetAtTime(p.z, t, .02);
@@ -987,7 +1033,18 @@ function hrtfRoom(ctx, len, pn) {
   hrtf.push({ end: now + len + .1, pn }); return true;
 }
 function hrtfFree(pn) { const i = hrtf.findIndex(h => h.pn === pn); if (i >= 0) hrtf.splice(i, 1); }
-register('ears', { stop: () => { for (const h of [...loops]) h.stop(); const a = audio(); try { a?.ctx.listener.positionX?.setValueAtTime(0, a.ctx.currentTime); } catch { /* ok */ } } });
+register('ears', { stop() {
+  for (const h of [...loops]) h.stop();
+  // Leaving a card that never placed the listener must not open or resume audio.
+  const ctx = listenerContext; listenerContext = null;
+  if (!ctx) return;
+  try {
+    const l = ctx.listener;
+    if (!l.positionX) { l.setPosition(0, 0, 0); l.setOrientation(0, 0, -1, 0, 1, 0); return; }
+    for (const k of ['positionX', 'positionY', 'positionZ', 'forwardX', 'forwardY', 'upX', 'upZ']) l[k].setValueAtTime(0, ctx.currentTime);
+    l.forwardZ.setValueAtTime(-1, ctx.currentTime); l.upY.setValueAtTime(1, ctx.currentTime);
+  } catch { /* old audio */ }
+} });
 
 /* ---------- mixer: channels, ducking, rooms, muffle ---------- */
 // Every game sound goes through a channel ('sfx' for effects, 'music' for music(), Tone.js and
@@ -1003,6 +1060,12 @@ register('ears', { stop: () => { for (const h of [...loops]) h.stop(); const a =
 let playBus = 'sfx';
 const BUSES = ['sfx', 'music', 'voice'];
 let mix = null;
+// A player's switch must also silence notes already scheduled and loops
+// that keep playing. Ducking or changing a game's mix cannot override it.
+sound.onMusicChange(() => {
+  const v = mix?.musicOut;
+  if (v) v.gain.setTargetAtTime(sound.music ? 1 : 0, v.context.currentTime, .005);
+});
 function mixGraph() {
   const a = audio(); if (!a) return null;
   if (mix && mix.ctx === a.ctx) return mix;
@@ -1016,14 +1079,21 @@ function mixGraph() {
   echoGain.gain.value = 0; fb.gain.value = 0; muffle.connect(delay); delay.connect(fb); fb.connect(delay); delay.connect(echoGain); echoGain.connect(a.out);
   // (how loud the game is, everything but the voices: a voice speaks up over it, say()'s effort)
   const meter = ctx.createAnalyser(); meter.fftSize = 32768;
-  mix = { ctx, input, slow, muffle, verb, verbGain, delay, fb, echoGain, meter, buses: new Map(), roomKey: '' };
+  const musicOut = ctx.createGain(); musicOut.gain.value = sound.music ? 1 : 0;
+  musicOut.connect(input); musicOut.connect(meter);
+  mix = { ctx, input, slow, muffle, verb, verbGain, delay, fb, echoGain, meter, musicOut, buses: new Map(), roomKey: '' };
   for (const b of BUSES) channelNode(b);
   return mix;
 }
 function channelNode(name) {
   const m = mixGraph(); if (!m) return null;
   let g = m.buses.get(name);
-  if (!g) { g = m.ctx.createGain(); g.connect(m.input); if (name !== 'voice') g.connect(m.meter); m.buses.set(name, g); g.level = 1; }
+  if (!g) {
+    g = m.ctx.createGain();
+    if (name === 'music') g.connect(m.musicOut);
+    else { g.connect(m.input); if (name !== 'voice') g.connect(m.meter); }
+    m.buses.set(name, g); g.level = 1;
+  }
   return g;
 }
 /** The input of a channel (kit use: where tone(), noise() and zzfx() play into). */
@@ -1079,7 +1149,7 @@ const ROOMS = {
   cave: { reverb: .45, size: 3.2, echo: .2, delay: .3 },
   pipe: { reverb: .2, size: .5, echo: .4, delay: .09 },
 };
-export const mixer = {
+const mixControls = {
   /** A channel's volume, 0..1 (default 1), fading over `fade` seconds. */
   volume(name, v, fade = .1) { const g = channelNode(name); if (g) { g.level = Math.max(0, Math.min(1, +v || 0)); setLevel(g, g.level, fade); } return mixer; },
   /** Dips a channel to `to` (of its volume) for `hold` seconds, then brings it back over `back` seconds. */
@@ -1145,10 +1215,11 @@ export const mixer = {
     cap.max = CAP;
     if (!mix) return mixer;
     for (const g of mix.buses.values()) { g.level = 1; setLevel(g, 1, .05); }
-    mixer.room('none'); mixer.muffle(0, .05); mixer.place(null, .05);
+    mixControls.room('none'); mixControls.muffle(0, .05); mixControls.place(null, .05);
     return mixer;
   },
 };
+export const mixer = withPresets(mixControls, CAP);
 register('mixer', { stop: () => mixer.reset() });
 
 /* ---------- speech: text to speech ---------- */
@@ -1629,7 +1700,7 @@ function partsOf(text, { pitch = 1, rate = 1, volume = 1, lang = 'en-GB', voice 
  * wanted now are written first.
  */
 export function prepare(text, o = {}) {
-  if (!OWN || shapedOk === false || o.fresh) return Promise.resolve(false);
+  if (isolatedClock() || !OWN || shapedOk === false || o.fresh) return Promise.resolve(false);
   const parts = partsOf(text, o); if (!parts) return Promise.resolve(false);
   const never = new Promise(() => {});
   return Promise.all(parts.filter(p => typeof p !== 'number').map(p => ownClip(p, -1, never).then(c => c ? c.all || c : null).catch(() => null)))
@@ -1659,6 +1730,7 @@ function turnAt(gap) {
 // (answers wait in line: each for the one before it to start, then for that line to end; stopTalking() clears the line)
 let turnTail = Promise.resolve(), turnsWaiting = 0, turnEpoch = 0;
 export function say(text, { onWord = null, ...o } = {}) {
+  if (isolatedClock()) return Promise.resolve(false);
   if (o.after && (talkingNow > 0 || turnsWaiting > 0) && o.turned == null) {
     const gap = turnGap(text, o), before = turnTail, epoch = turnEpoch;
     let started = null; turnTail = new Promise(r => { started = r; }); turnsWaiting++;
@@ -1705,7 +1777,7 @@ export function say(text, { onWord = null, ...o } = {}) {
   return line;
 }
 /** Stops speaking straight away (and drops the answers waiting their turn). */
-export function stopTalking() { turnEpoch++; turnsWaiting = 0; turnTail = Promise.resolve(); hushTalk(false); }
+export function stopTalking() { if (isolatedClock()) return; turnEpoch++; turnsWaiting = 0; turnTail = Promise.resolve(); hushTalk(false); }
 function hushTalk(ringOut) {
   talkGen++; speakingUntil = 0;
   if (cancelTalk) { cancelTalk(); cancelTalk = null; }
@@ -1715,7 +1787,7 @@ function hushTalk(ringOut) {
   try { if (TTS) TTS.stop(); else globalThis.speechSynthesis?.cancel(); } catch { /* none */ }
 }
 /** True while a line is being spoken. */
-export const talking = () => talkingNow > 0;
+export const talking = () => !isolatedClock() && talkingNow > 0;
 /** Whether lines with a size or fx are being shaped: true once one has played that way, false where the phone can't (and in a browser), null before the first try. */
 export const shaped = () => shapedOk;
 register('speech', { stop: stopTalking, pause: stopTalking });

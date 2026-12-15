@@ -151,16 +151,41 @@ More in docs/maker-kit.md: "Fixed game tick".
 
 ## In real games
 
-8 games use it (`node scripts/examples.mjs gs.physics` lists them). The shortest:
+9 games use it (`node scripts/examples.mjs gs.physics` lists them). The shortest:
 
-`src/games/pin-pull.js` (Pin Pull, Casual · Puzzle, 118 lines):
+`src/games/merge-drop.js` (Merge Drop, wall, 121 lines):
 
 ```js
 const { Feel } = gs.effects;
 const { Physics } = gs.physics;
 // …
+  function makeWalls() {
+    if (walls) for (const w of walls) phys.remove(w);
+// …
+    walls = [
+      phys.box(mid, BOT + 10, RGT - L + 60, 20, { fixed: true, friction: .6, tag: 'wall' }),
+      phys.box(L - 6, 60 + hgt / 2, 12, hgt, { fixed: true, friction: .2, tag: 'wall' }),
+      phys.box(RGT + 6, 60 + hgt / 2, 12, hgt, { fixed: true, friction: .2, tag: 'wall' }),
+// …
+  function add(x, y, lv, vx = 0, vy = 0) {
+    const thing = phys.circle(x, y, SIZES[lv], { bounce: K.bounce, friction: K.friction, density: 1, tag: 'ball' });
+// …
+      const lv = a.lv + 1, mx = (a.thing.x + b.thing.x) / 2, my = (a.thing.y + b.thing.y) / 2, vx = (a.thing.vx + b.thing.vx) / 2, vy = (a.thing.vy +
+      phys.remove(a.thing); phys.remove(b.thing);
+// …
+    reset() {
+      phys?.free?.(); phys = new Physics({ gravity: K.gravity }); walls = null; makeWalls();
+```
+
+`src/games/pin-pull.js` (Pin Pull, Casual · Puzzle, 128 lines):
+
+```js
+const { Feel } = gs.effects;
+const { Physics } = gs.physics;
+// …
+  function load() {
     phys?.free?.();
-    phys = new Physics({ gravity: 900 });
+    phys = new Physics({ gravity: K.gravity }); settleT = 0;
 // …
       const c = mirror ? cols - 1 - c0 : c0, ch = L[r][c0], x = ox + c * cs + cs / 2, y = oy + r * cs + cs / 2;
       if (ch === '#') { cells.push({ x, y }); phys.box(x, y, cs, cs, { fixed: true, friction: .1 }); }
@@ -172,34 +197,6 @@ const { Physics } = gs.physics;
     }
     phys.onHit((a, b) => {
 // …
-      feel.update(dt); if (feel.frozen) return;
-      t += dt; phys.step(dt);
-// …
-      best.gone = true; pulls++;
-      for (const q of best.parts) phys.remove(q.body);
-```
-
-`src/games/path-doodle.js` (Path Doodle, rock, 133 lines):
-
-```js
-const { Ready } = gs.rounds;
-const { Physics } = gs.physics;
-// …
-      const x = nextX, k = Math.random();
-      if (k < .35) { const h = 30 + Math.random() * 60; rocks.push({ x, h, thing: phys.box(x, H - h / 2, 18, h, { fixed: true, tag: 'rock' }) }); }
-// …
-    ink -= cost;
-    const thing = phys.line([[last[0], last[1]], [wx, y]], { friction: .2 });
-// …
-      phys?.free?.();
-      phys = new Physics({ gravity: 420, scale: 20 });
-// …
-      // a little starting ledge
-      const ledge = phys.line([[0, 60], [70, 74]], { friction: .2 });
-// …
-      segs.push({ a: [0, 60], b: [70, 74], age: -3, thing: ledge });
-      ball = phys.circle(14, 48, R, { bounce: .15, friction: .4, density: 1, tag: 'ball' });
-// …
-      if (ball.vx < 55) ball.force(8, 0);            // it always wants to roll on
-      phys.step(dt);
+    best.gone = true; pulls++; settleT = 0;
+    for (const q of best.parts) phys.remove(q.body);
 ```

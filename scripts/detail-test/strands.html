@@ -1,0 +1,299 @@
+<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><title>Strand drawing</title>
+<canvas width="512" height="320"></canvas>
+<script type="module">
+// Run with CHANNEL=chrome node scripts/detail-test.cjs --page strands --webgpu [--q pairs=36]
+// Both actors share one dressed mesh. Compare the actual WebGPU hair shader
+// and the order of its blended ribbons, on a still camera and in motion.
+import gs, { loadParts } from '../../src/gamescroll.js';
+import { prepareGPU, setGpuPick } from '../../src/kit/gpu.js';
+const out = {}, info = {}, checks = [];
+const check = (name, ok, note = '') => checks.push({ name, ok: !!ok, note: String(note) });
+const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+const { width, height } = canvas;
+function different(a, b) {
+  let n = 0;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++;
+  return n;
+}
+function difference(a, b) {
+  const peak = [0, 0, 0, 0];
+  let pixels = 0, channels = 0, total = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    let changed = false;
+    for (let c = 0; c < 4; c++) {
+      const d = Math.abs(a[i+c] - b[i+c]);
+      if (!d) continue;
+      changed = true; channels++; total += d; peak[c] = Math.max(peak[c], d);
+    }
+    if (changed) pixels++;
+  }
+  return { pixels, channels, peak, total };
+}
+// Even adding a zero-area triangle before the unchanged full head
+// moves a few pixels on Apple WebGPU. Measure this with a degenerate
+// prefix, then check every channel exactly with matching triangle order
+// on each side of the change. Zero the rejected triangles in place for
+// the original, or move them to the end for the compact drawing order.
+function controls(T, full) {
+  const ids = full.index.array, uv = full.attributes.uv;
+  const zero = ids.slice(), grouped = new ids.constructor(ids.length);
+  let lo = 0, hi = ids.length;
+  for (let i = 0; i < ids.length; i += 6) {
+    if (uv.getX(ids[i]) <= .125) {
+      for (let j = i; j < i + 6; j++) grouped[lo++] = ids[j];
+    } else {
+      zero.fill(0, i, i + 6);
+      for (let j = i + 5; j >= i; j--) grouped[--hi] = ids[j];
+    }
+  }
+  const prefix = new ids.constructor(ids.length + 3 * 32);
+  prefix.set(ids, 3 * 32);
+  function mesh(index) {
+    const g = new T.BufferGeometry();
+    for (const [key, a] of Object.entries(full.attributes)) g.setAttribute(key, a);
+    g.setIndex(new T.BufferAttribute(index, 1));
+    g.boundingSphere = full.boundingSphere;
+    return g;
+  }
+  const wide = mesh(ids);
+  wide.setIndex(full.index);
+  wide.setAttribute('skinIndex', new T.BufferAttribute(new Uint16Array(full.attributes.skinIndex.array), 4));
+  return { zero: mesh(zero), grouped: mesh(grouped), prefix: mesh(prefix), wide };
+}
+// Allow at most one pixel in a thousand to change, and a sum below
+// 0.001 code values per RGB channel. Also compare with the measured
+// prefix noise so a chip with exact rendering has a tighter check.
+function close(delta, noise) {
+  const limit = width * height / 1000;
+  return delta.pixels <= Math.min(limit, 2 * noise.pixels + 8) &&
+    delta.total <= Math.min(3 * limit, 3 * noise.total + 32);
+}
+try {
+  setGpuPick('webgpu');
+  await loadParts();
+  if (!await prepareGPU()) throw Error('WebGPU did not start');
+  const HD = window.__hd, T = gs.THREE, { human } = gs.models;
+  const Q = new URLSearchParams(location.search);
+  Object.assign(HD, { force: +(Q.get('tier') || 2), scale: 1, grain: 0, upscale: false, hold: false,
+    still: false, spread: false, motion: false, traced: false, detail: false, pack: false, bundle: false });
+  const solis = (await import('../../src/games/solis-bay.js')).default;
+  const look = solis.openingCast()[Q.get('lead') === 'nadia' ? 1 : 0];
+  await human.ready([look]);
+  const v = new gs.hd.HDView({ bg: '#a4bccb', fog: 0, amb: .55 });
+  const sun = new T.DirectionalLight('#ffefdb', 2.6);
+  sun.position.set(-.7, 1, .6);
+  const random = Math.random;
+  let left, right;
+  try {
+    Math.random = gs.math.rng(82);
+    left = human(look); right = left.twin();
+    v.scene.add(sun, left, right);
+    left.position.x = -.205; right.position.x = .205;
+    for (const actor of [left, right]) actor.rig.update(0);
+  } finally { Math.random = random; }
+  const full = left.strands.geometry, y = left.bones.head.getWorldPosition(new T.Vector3()).y + .08;
+  const cam = v.cam;
+  cam.fov = 34; cam.aspect = width / height; cam.near = .05; cam.far = 10; cam.updateProjectionMatrix();
+  function point(x) {
+    cam.position.set(x, y + .04, .93);
+    cam.lookAt(0, y, 0); cam.updateMatrixWorld();
+  }
+  // Set the cap for each twin separately. A large nominal screen keeps
+  // both at LOD 0 so no body fade or automatic cap can mask the test.
+  function show(enabled, a, b) {
+    HD.strandCull = enabled;
+    for (const [actor, cap] of [[left, a], [right, b]]) {
+      HD.strandShare = cap;
+      actor.see(cam, 24000);
+      if (actor.lod !== 0 || actor.strands.userData.gsKeep !== cap) throw Error('Unexpected strand share');
+    }
+  }
+  const draw = async () => {
+    v.t = 0; v.render(ctx, width, height);
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    return ctx.getImageData(0, 0, width, height).data;
+  };
+  async function steady() {
+    let last, repeats = 0, delta;
+    for (let i = 0; i < 48; i++) {
+      const pixels = await draw();
+      delta = last ? different(pixels, last) : -1;
+      repeats = delta === 0 ? repeats + 1 : 0;
+      if (repeats >= 2 && !v.detailPending?.()) return pixels;
+      last = pixels;
+    }
+    throw Error('Stationary view did not settle, ' + delta + ' channels changed');
+  }
+
+  point(0);
+  const control = controls(T, full);
+  info.indices = { full: full.index.count };
+  for (const cap of [.0625, .125, .125001]) {
+    show(false, cap, 1);
+    check('Both twins restore the full list at ' + cap, [left, right].every(a => a.strands.geometry === full));
+    const expected = await steady();
+    if (cap === .125) {
+      out.reference = canvas.toDataURL();
+      left.strands.geometry = right.strands.geometry = control.wide;
+      const diff = difference(expected, await steady());
+      check('Compact joint indices match the original at rest', !diff.channels, JSON.stringify(diff));
+      const a = full.attributes.skinIndex, backend = v._gpuChain.r.backend;
+      info.joints = { vertices: a.count, cpu: a.array.byteLength,
+        gpu: backend.get(a.data).buffer.size, original: backend.get(control.wide.attributes.skinIndex).buffer.size };
+      check('Four bytes per point on the phone and GPU', info.joints.cpu === a.count * 4 && info.joints.gpu === a.count * 4);
+    }
+    show(true, cap, 1);
+    const selected = left.strands.geometry;
+    info.indices[cap] = selected.index.count;
+    check('Only the capped twin can change at ' + cap, right.strands.geometry === full &&
+      (cap > .125 ? selected === full : selected.index.count > 0 && selected.index.count < full.index.count));
+    const reduced = await steady(), delta = difference(expected, reduced);
+    if (cap === .125) out.reduced = canvas.toDataURL();
+    if (cap > .125) check('No change above cutoff', !delta.channels, JSON.stringify(delta));
+    else {
+      left.strands.geometry = control.zero;
+      const zero = difference(expected, await steady());
+      left.strands.geometry = control.grouped;
+      const grouped = difference(reduced, await steady());
+      check('Zeroed and regrouped controls at ' + cap, !zero.channels && !grouped.channels, JSON.stringify({ zero, grouped }));
+      left.strands.geometry = control.prefix;
+      const noise = difference(expected, await steady());
+      check('Stationary camera at ' + cap, close(delta, noise), JSON.stringify({ delta, noise }));
+    }
+    show(false, cap, 1);
+    const repeatFull = difference(expected, await steady());
+    show(true, cap, 1);
+    const repeatShort = difference(reduced, await steady());
+    check('Both pictures repeat after switching at ' + cap, !repeatFull.channels && !repeatShort.channels,
+      JSON.stringify({ repeatFull, repeatShort }));
+  }
+
+  async function move(enabled, geometry) {
+    point(0); show(enabled, 1, .125); v.cut?.();
+    await steady();
+    const frames = [];
+    for (const x of [.04, .09, .15, .22]) {
+      point(x); show(enabled, 1, .125);
+      if (geometry) right.strands.geometry = geometry;
+      frames.push(await draw());
+    }
+    return frames;
+  }
+  const reference = await move(false), zero = await move(false, control.zero), prefix = await move(false, control.prefix);
+  const wide = await move(false, control.wide), grouped = await move(false, control.grouped), reduced = await move(true);
+  const differences = reduced.map((frame, i) => ({
+    delta: difference(frame, reference[i]), noise: difference(prefix[i], reference[i])
+  }));
+  check('The camera moved', different(reduced[0], reduced.at(-1)) > 1000);
+  check('Compact joint indices match the original in motion', reference.every((frame, i) => !different(frame, wide[i])));
+  check('Moving camera matches both controls exactly', reduced.every((frame, i) =>
+    !different(reference[i], zero[i]) && !different(frame, grouped[i])));
+  check('Moving camera with the capped twin on the right', differences.every(d => close(d.delta, d.noise)), JSON.stringify(differences));
+  check('Reversing the caps swaps the shorter list', left.strands.geometry === full && right.strands.geometry !== full);
+  out.moved = canvas.toDataURL();
+  const visible = await steady();
+  right.strands.visible = false;
+  const changed = different(visible, await steady());
+  check('Hiding the right strands changes the picture', changed > 100, changed + ' channels differ');
+  out.hidden = canvas.toDataURL();
+  // Optional paired timings. The GPU's passes may overlap on Apple
+  // hardware. Read just the one scene stamp and independently measure
+  // the entire frame from CPU submission through GPU completion.
+  const pairs = Math.min(500, Math.floor(+Q.get('pairs')));
+  if (pairs > 0) {
+    right.strands.visible = true;
+    const r = v._gpuChain.r, { device, trackTimestamp: timed } = r.backend;
+    const inspector = r.inspector, begin = inspector.beginRender, off = HD.info.gpuOff;
+    let scene;
+    inspector.beginRender = function (id, source, ...args) {
+      if (source === v.scene) scene = id;
+      return begin.call(this, id, source, ...args);
+    };
+    HD.info.gpuOff = true; // the test resolves the timestamps after each frame
+    async function time(enabled, x) {
+      await new Promise(requestAnimationFrame);
+      point(x); show(enabled, .125, .125); v.t = 0; scene = null;
+      const start = performance.now();
+      v.render(ctx, width, height);
+      await device.queue.onSubmittedWorkDone();
+      const frame = performance.now() - start;
+      if (scene == null) throw Error('Skipped scene');
+      if (timed) await r.resolveTimestampsAsync('render');
+      const stamp = timed ? r.backend.timestampQueryPool.render.timestamps.get(scene) : null;
+      return { frame, stamp, triangles: HD.info.tris };
+    }
+    try {
+      const full = [], reduced = [];
+      for (let i = -4; i < pairs; i++) {
+        const x = .18 * Math.sin(i * .3), first = !!(i % 2);
+        const a = await time(first, x), b = await time(!first, x);
+        if (i >= 0) { full.push(first ? b : a); reduced.push(first ? a : b); }
+      }
+      function median(values) {
+        const s = values.sort((a, b) => a - b);
+        return +((s[Math.floor((pairs - 1) / 2)] + s[Math.floor(pairs / 2)]) / 2).toFixed(3);
+      }
+      function compare(key) {
+        const delta = full.map((f, i) => f[key] - reduced[i][key]);
+        return { full: median(full.map(f => f[key])), reduced: median(reduced.map(f => f[key])),
+          saved: median(delta), faster: delta.filter(d => d > 0).length };
+      }
+      const stamps = timed && [...full, ...reduced].every(f => f.stamp > 0 && f.stamp < 2 * f.frame + 2);
+      info.medians = { pairs, gpu: device.adapterInfo?.vendor, fullTriangles: full[0].triangles,
+        reducedTriangles: reduced[0].triangles, sceneMs: stamps ? compare('stamp') : null, frameMs: compare('frame') };
+    } finally { inspector.beginRender = begin; HD.info.gpuOff = off; }
+  }
+  if (Q.has('weights')) {
+    // Compare just the weights. The second assembly supplies its original
+    // floats, while the actual actor, colours, lights and shader stay put.
+    let raw;
+    try { HD.slim = false; raw = human(look).strands.geometry.attributes.skinWeight; }
+    finally { HD.slim = true; }
+    const old = new T.BufferGeometry(), packed = full.attributes.skinWeight;
+    for (const [k, a] of Object.entries(full.attributes)) old.setAttribute(k, a);
+    old.setIndex(full.index); old.boundingSphere = full.boundingSphere; old.setAttribute('skinWeight', raw);
+    check('Weight opt out', raw.array instanceof Float32Array && !raw.normalized &&
+      packed.array instanceof Uint16Array && packed.normalized && raw.count === packed.count);
+    let error = 0;
+    for (let j = 0; j < raw.array.length; j++) error = Math.max(error, Math.abs(raw.array[j] - packed.array[j] / 65535));
+    check('Weight error within one step', error < 1 / 65535 + 1e-7, error);
+    const mesh = left.strands, position = full.attributes.position, p = new T.Vector3();
+    check('Translucent strands leave depth intact', mesh.material.transparent && !mesh.material.depthWrite);
+    // Sample every 31st centre on both versions after posing the bones.
+    function project() {
+      const points = [];
+      for (let i = 0; i < position.count; i += 62) {
+        mesh.applyBoneTransform(i, p.fromBufferAttribute(position, i)).applyMatrix4(mesh.matrixWorld).project(cam);
+        points.push(p.x * width / 2, p.y * height / 2);
+      }
+      return points;
+    }
+    right.visible = false; left.position.x = 0;
+    for (const [x, z, yaw, tilt] of [[0,.37,0,0],[-.18,.42,.18,.13],[.14,.48,-.39,.17],
+      [-.19,.32,.23,-.15],[.26,.49,.39,.12],[0,.60,-.61,-.18]]) {
+      cam.position.set(x, y + .018, z); cam.lookAt(0, y - .01, 0); cam.updateMatrixWorld();
+      const { head, hairR, hairB2 } = left.bones;
+      head.rotation.y = yaw; head.rotation.x = tilt;
+      if (hairR) hairR.rotation.x = tilt;
+      if (hairB2) hairB2.rotation.y = yaw;
+      show(false, 1, 1);
+      const picture = await steady(), a = project();
+      mesh.geometry = old;
+      const delta = difference(picture, await steady()), b = project();
+      mesh.geometry = full;
+      let shift = 0;
+      for (let i = 0; i < a.length; i += 2) shift = Math.max(shift, Math.hypot(a[i] - b[i], a[i+1] - b[i+1]));
+      const same = !different(picture, await steady());
+      check('Moving close-up at ' + z, same && shift < .01 && !delta.peak[3] &&
+        delta.pixels < width * height / 1000 && delta.total < 3 * width * height / 1000, JSON.stringify({ shift, delta, same }));
+    }
+    const backend = v._gpuChain.r.backend;
+    info.weights = { gpu: backend.get(packed).buffer.size, original: backend.get(raw).buffer.size };
+    check('Weight upload halved', info.weights.gpu * 2 === info.weights.original);
+    old.dispose();
+  }
+  v.free();
+  for (const geometry of Object.values(control)) geometry.dispose();
+  window.result = { out, info, checks };
+} catch (e) { window.result = { error: String(e?.stack || e) }; }
+</script>

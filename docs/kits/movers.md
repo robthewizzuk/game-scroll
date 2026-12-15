@@ -58,11 +58,28 @@ and effects. `TopDown` is eight-way walking that slides along walls.
 `cam.update(dt, hero)`, then draw the world between `cam.begin(c)` and `cam.end(c)`; `cam.layer(c,
 .3, drawHills, { repeat: [W, 0] })` for parallax; taps go through `cam.toWorld(x, y)`.
 
+For [framing guides](animation-cues.md), make `new gs.camera2d.FrameGuide(W, H, { score: api.scoreArea(), thumbs })`.
+Its `safe` rectangle stays below the score badge and clear of the controls. Use `guide.frame(subjects)`
+to plan a 2D shot and `guide.draw(c, projected)` to check it.
+
 ## In real games
 
-1 game uses it (`node scripts/examples.mjs gs.movers` lists them). The shortest:
+2 games use it (`node scripts/examples.mjs gs.movers` lists them). The shortest:
 
-`src/games/critter-quest.js` (Critter Quest, Advance · RPG, 1254 lines):
+`src/games/hop-quest.js` (Hop Quest, Advance · Platformer, 142 lines):
+
+```js
+const { Feel } = gs.effects;
+const { Platformer } = gs.movers;
+// …
+  // Hero physics (coyote time, jump buffer, variable jump) from gs.movers.Platformer; x/y are its centre.
+  const p = new Platformer({ w: 8, h: 11, jump: K.jump, jumpTime: K.jumpTime, run: K.run, fall: 400 });
+// …
+      if (latch && !latchJumped) { latchT -= dt; if (latchT <= 0) latch = false; }
+      p.update(dt, world, { x: dir, jump: !!(latch || self.khold) });
+```
+
+`src/games/critter-quest.js` (Critter Quest, Advance · RPG, 1293 lines):
 
 ```js
 const { TileMap } = gs.tiles;

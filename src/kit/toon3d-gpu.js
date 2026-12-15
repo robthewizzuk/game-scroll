@@ -9,7 +9,7 @@
 // mixed in after it, and the last pass only lays the ink on top. scripts/look-compare.cjs --webgpu
 // draws the Console scenes both ways and compares them.
 // Kit use only.
-import { RenderPipeline, NodeMaterial, LightingModel, Layers, Scene, OrthographicCamera, UnsignedByteType, NoToneMapping, Color, Vector2, Vector3, Vector4 } from 'three/webgpu';
+import { NodeUpdateType, RenderPipeline, NodeMaterial, LightingModel, Layers, Scene, OrthographicCamera, UnsignedByteType, NoToneMapping, Color, Vector2, Vector3, Vector4 } from 'three/webgpu';
 import {
   pass, context, uniform, vec2, vec3, vec4, float, mix, smoothstep, min, max, dot, abs, floor, mod, fwidth, select, If, Fn,
   normalView, positionView, diffuseColor, materialReference, modelViewProjection, screenUV, screenCoordinate, sRGBTransferOETF,
@@ -87,6 +87,9 @@ function chainFor(r) {
   let ch = chains.get(r); if (ch) return ch;
   const normals = new NodeMaterial(); normals.fragmentNode = vec4(normalView.mul(.5).add(.5), 1); normals.vertexNode = SNAPPED; normals.gsRaw = true;
   const sp = pass(NO_SCENE, NO_CAM, { samples: 4, type: UnsignedByteType }), ip = pass(NO_SCENE, NO_CAM, { samples: 0, type: UnsignedByteType });
+  // The feed can draw two cards in one RAF. Three defaults to one update
+  // per frame, which repeats the first card's colour and outlines on both.
+  sp.updateBeforeType = ip.updateBeforeType = NodeUpdateType.RENDER;
   ip.overrideMaterial = normals; ip.setLayers(L0);
   // The colour pass has four samples a pixel, and only the one picture they are joined into is read afterwards
   // (the ink's depth comes from the second pass): the samples themselves, colour and depth, are thrown away at
@@ -135,5 +138,9 @@ export function draw(r, v, pw, ph, { ink, cel }) {
   if (bg?.isColor) { r.setClearColor(CLEAR.copy(bg).convertLinearToSRGB(), 1); scene.background = null; }
   scene.fog = null;
   ch.sp.scene = ch.ip.scene = scene; ch.sp.camera = ch.ip.camera = v.cam;
-  try { (v.ink !== false ? ch.ink : ch.plain).render(); } finally { scene.fog = fog; scene.background = bg; ch.sp.scene = ch.ip.scene = NO_SCENE; }
+  try { (v.ink !== false ? ch.ink : ch.plain).render(); }
+  finally {
+    scene.fog = fog; scene.background = bg;
+    ch.sp.scene = ch.ip.scene = NO_SCENE; ch.sp.camera = ch.ip.camera = NO_CAM;
+  }
 }

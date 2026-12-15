@@ -7,6 +7,7 @@
 // places and bridges the hollows. Like the rest of the sculpting it needs no three.js and runs in background
 // workers. Kit use only.
 import { Loft, smax, ss, bump } from './field.js';
+import { sculptHypot3 } from './sculpt-math.js';
 
 const abs = Math.abs;
 // a slice: height, half width, its front and its back (z), where it is widest (z), how square in front and behind (2 round .. 4 boxy), its middle (x)
@@ -83,7 +84,7 @@ export const neckRows = nk => [[1.44, .067 * nk, .063, -.018], [1.5, .0605 * nk,
 // along the back too: the floor crosses it squarely, so the edge lies straight across the nape; in front and at the sides the floor is below the body)
 export const EGG = [.0885, .09, .09];
 /** How far outside the opening of a round-necked top a point is (metres; negative inside it). The top's edge is where this is 0 on the body. */
-export const neckOpening = (x, y, z) => { const u = x / EGG[0], v = (y - 1.545) / EGG[1], w = (z - .004) / EGG[2], k = Math.hypot(u, v, w) || 1e-9; return smax((k - 1) * k / Math.hypot(u / EGG[0], v / EGG[1], w / EGG[2]), (1.513 - .4 * (z + .08) - y) * .93, .008); };
+export const neckOpening = (x, y, z) => { const u = x / EGG[0], v = (y - 1.545) / EGG[1], w = (z - .004) / EGG[2], k = sculptHypot3(u, v, w) || 1e-9; return smax((k - 1) * k / sculptHypot3(u / EGG[0], v / EGG[1], w / EGG[2]), (1.513 - .4 * (z + .08) - y) * .93, .008); };
 /**
  * What a trunk's cloth shows of the body under it, as a height to add (metres; a fold function): the furrow of
  * the spine between the muscles of the back, the shoulder blades, the two sides of a chest and the dip between them.

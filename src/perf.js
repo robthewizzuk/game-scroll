@@ -25,13 +25,14 @@
 // also kept for the QA panel, even in test builds, which send nothing (REAL in hearts.js).
 import { Capacitor } from '@capacitor/core';
 import { store } from './util.js';
-import { HEARTS_URL, REAL, deviceId } from './hearts.js';
-import { playstats } from './playstats.js';
+import { HEARTS_URL, REAL } from './hearts.js';
+import { playstats, onSharingChange, confirmSharing } from './playstats.js';
+import { reportBatch, trimCounters, cleanCounters, dictionary, MAX_COUNTERS } from './report-batch.js';
 import { power } from './kit/power.js';
 import { heat as heatPlan } from './kit/heat.js';
 import { hintFrame } from './kit/perfhint.js';
 import { memory, onMemory } from './kit/memory.js';
-import { appHealth, judgeExit, memoryNote } from './exits.js';
+import { appHealth, sessionExits, memoryNote } from './exits.js';
 import { desktop, handheld } from './desktop.js';
 import { gpuName, chipLabel, onGpuLoss } from './kit/gpu.js';
 import { TRACE } from './kit/trace-guard.js';
@@ -42,19 +43,29 @@ const EXIT_KEY = 'gs_perf_exit', BUILD_KEY = 'gs_perf_build';   // the newest ex
 // says so (visibilitychange starts the count again, below) and a pause says so (gap()), so a longer gap with the app on screen
 // all along is the page stuck: counted, as a freeze. Up to 1 s had been taken as "away" and left out, and a 5 s stall (Android's
 // "isn't responding") never reached the report (Rob's Fold, Solis Bay, 2026-11-23)
-const SLOW_MS = 25, FREEZE_MS = 70, GAP_MS = 60_000, FLUSH_MS = 60_000, MAX_ERRORS = 10;
+const SLOW_MS = 25, FREEZE_MS = 70, GAP_MS = 60_000, FLUSH_MS = 60_000, MAX_ERRORS = 10, MAX_LOCAL = 2000;
 export const BUILD = typeof __APP_BUILD__ === 'string' ? __APP_BUILD__ : 'dev';
 
 // r rounds, f frames, ms their time, w work time, sl slow, h freezes, x the longest; hk time with the phone's heat known, hw of it warm, hh hot
 const blank = () => ({ r: 0, f: 0, ms: 0, w: 0, sl: 0, h: 0, x: 0, hk: 0, hw: 0, hh: 0 });
-let pending = store.get(PENDING_KEY, null) || { games: {}, errors: [] };   // not sent yet: games by 'id|form|version'
-let local = store.get(LOCAL_KEY, {}) || {};                                // this phone, all time: id -> counts
+const saved = store.get(PENDING_KEY, null);
+const pending = {
+  games: dictionary(saved?.games) ? saved.games : {},
+  errors: Array.isArray(saved?.errors) ? saved.errors.filter(e => typeof e?.msg === 'string'
+    && Number.isSafeInteger(e.n) && e.n > 0).slice(0, MAX_ERRORS) : [],
+  $retry: saved?.$retry,
+};
+const reports = reportBatch('/perf', PENDING_KEY, pending, confirmSharing);
+const phone = store.get(LOCAL_KEY, {});
+const local = dictionary(phone) ? phone : {};    // this phone, all time: id -> counts
+for (const rows of [pending.games, local]) cleanCounters(rows, ['r', 'f', 'ms', 'w', 'sl', 'h', 'x']);
+trimCounters(pending.games); trimCounters(local, MAX_LOCAL);
 // (Everyone's totals are not fetched by the app: its QA panel holds this phone's numbers only, and everyone's are on
 // the report page, docs/crash-reports.md. The copy a build from before that kept on the phone is dropped.)
 try { localStorage.removeItem('gs_perf_global'); } catch (_) { /* storage unavailable */ }
-// (the Mac and Windows app reports as 'mac' or 'windows', so its numbers aren't taken for a browser's)
-let info = { platform: desktop && (desktop.os === 'mac' || desktop.os === 'windows') ? desktop.os : Capacitor.getPlatform(), model: 'unknown', os: '', app: BUILD };
-let current = '', curVer = '', playing = false, lastFrame = 0, flushing = false, saveT = 0;
+// Keep the desktop app separate from a browser on the same computer.
+let info = { platform: ['mac', 'windows', 'linux'].includes(desktop?.os) ? desktop.os : Capacitor.getPlatform(), model: 'unknown', os: '', app: BUILD };
+let current = '', curVer = '', playing = false, lastFrame = 0, saveT = 0, consent = 0;
 
 const sending = () => (REAL || !!perf.outbox) && !!HEARTS_URL && playstats.enabled;
 /** The version of a game's file (the short hash from the catalogue), '' for a game built into the app. */
@@ -69,7 +80,15 @@ let formNow = '';
 const form = () => formNow || (formNow = Math.min(innerWidth, innerHeight) >= 600 ? 'wide' : 'phone');
 if (typeof addEventListener === 'function') addEventListener('resize', () => { formNow = ''; });
 // Frames come in at 60-120 a second: save to storage at most every few seconds.
-const save = () => { if (!saveT) saveT = setTimeout(() => { saveT = 0; store.set(PENDING_KEY, pending); store.set(LOCAL_KEY, local); }, 3000); };
+const save = () => { if (!saveT) saveT = setTimeout(() => { saveT = 0; reports.save(); store.set(LOCAL_KEY, local); }, 3000); };
+
+function counters(rows, id) {
+  if (!Object.hasOwn(rows, id)) {
+    trimCounters(rows, (rows === local ? MAX_LOCAL : MAX_COUNTERS) - 1);
+    rows[id] = blank();
+  }
+  return rows[id];
+}
 
 /** Phone model and OS from the Device plugin (falls back to the browser's guess on the web). */
 (async () => {
@@ -104,7 +123,7 @@ export function engine(ua = typeof navigator !== 'undefined' ? navigator.userAge
 
 /** v: the game file's version; at: when it happened (seconds since 1970) where that is known and isn't now. */
 function addError(kind, game, msg, where, v = game && game === current ? curVer : verOf(game), at = 0) {
-  if (!msg) return;
+  if (!msg || !playstats.enabled) return;
   const list = pending.errors, e = at ? null : list.find(x => x.kind === kind && x.game === game && x.msg === msg && x.place === where && (x.v || '') === v && !x.at);
   if (e) e.n++;
   else if (list.length < MAX_ERRORS) list.push({ kind, game, msg, place: where, n: 1, ...(v ? { v } : {}), ...(at ? { at } : {}) });
@@ -114,7 +133,7 @@ function addError(kind, game, msg, where, v = game && game === current ? curVer 
 // A lost graphics chip, once it is known how it ended: on the game that was up when it went
 let lossAt = null;
 onGpuLoss(e => {
-  if (e.kind === 'lost') { lossAt = { game: current, reason: e.reason, message: e.message }; return; }
+  if (e.kind === 'lost') { if (playstats.enabled) lossAt = { game: current, reason: e.reason, message: e.message }; return; }
   const l = lossAt; lossAt = null; if (!l) return;
   const end = e.backend === 'webgpu' ? 'back on WebGPU' : e.backend === 'webgl' ? 'WebGL from then on' : 'no 3D until the app restarted';
   // (lost while reflections were ray traced: the 3D kit has switched the tracing off, src/kit/trace-guard.js)
@@ -122,33 +141,52 @@ onGpuLoss(e => {
   addError('gpu', l.game, `WebGPU device lost (${l.reason})${l.message ? ': ' + l.message.slice(0, 90) : ''} · ${end}${rt}`, [chipLabel(gpuName()), engine()].filter(Boolean).join(' · ').slice(0, 80));
 });
 
-function openMarker() { store.set(OPEN_KEY, { game: current, ver: curVer, playing, app: BUILD, at: Date.now(), mem: memory.level }); }
+function openMarker() {
+  if (confirmSharing()) store.set(OPEN_KEY, { game: current, ver: curVer, playing, app: BUILD, at: Date.now(), mem: memory.level });
+}
+
+function clearReports() {
+  pending.games = {}; pending.errors = [];
+  reports.clear();
+}
+onSharingChange(enabled => {
+  consent++; lastFrame = 0; lossAt = null;
+  // Exclude Android history from a period with sharing off. The local
+  // frame counters and this phone's QA panel keep working throughout.
+  store.set(EXIT_KEY, Date.now());
+  if (!enabled) { clearReports(); store.set(OPEN_KEY, null); }
+  else if (typeof document !== 'undefined' && document.visibilityState !== 'hidden') openMarker();
+});
+if (!playstats.enabled) { clearReports(); store.set(OPEN_KEY, null); }
 
 /**
  * How the last session ended. was: the open marker it left (null if it had gone to the background).
  * health: for tests, in place of asking the phone.
  */
 async function lastTime(was, health) {
-  const seen = store.get(EXIT_KEY, 0) || 0, sameBuild = store.get(BUILD_KEY, '') === BUILD;
+  const at = Date.now(), ticket = consent, previous = store.get(BUILD_KEY, '');
   store.set(BUILD_KEY, BUILD);
+  if (!playstats.enabled) { store.set(EXIT_KEY, at); return; }
+  const seen = store.get(EXIT_KEY, 0) || 0;
   const h = health === undefined ? await appHealth(seen) : health;
+  if (ticket !== consent || !playstats.enabled) return;
   if (h?.robot) info = { ...info, robot: true };
-  let told = false;   // the phone has its own record of how that session ended
-  if (h?.known) {
-    let newest = seen;
-    for (const x of h.exits || []) {
-      if (!(x.at > seen)) continue;
-      newest = Math.max(newest, x.at);
-      if (was && x.at >= was.at - 2000) told = true;
-      // (an exit from before an update belongs to the build that was running then: left out)
-      const j = sameBuild ? judgeExit(x, was, h.web) : null;
-      if (j) addError('crash', j.game, j.msg, j.place, j.ver, j.at);
-    }
-    if (newest > seen) store.set(EXIT_KEY, newest);
+  // A newer read may have finished while the native plugin was starting.
+  const handled = Math.max(seen, store.get(EXIT_KEY, 0) || 0);
+  let { newest, told, crashes } = sessionExits(was, h, handled);
+  if (previous === BUILD && (!was?.app || was.app === BUILD)) {
+    for (const j of crashes) addError('crash', j.game, j.msg, j.place, j.ver, j.at);
+  } else if (previous) {
+    // An update mustn't move old exit records onto the new build, even if
+    // the phone only makes those records available on a later launch.
+    newest = Math.max(newest, at);
   }
-  // Nothing from the phone about it (iPhone, the web, Android 10 and older): the marker is all there is.
-  if (!told && was && was.app === BUILD) addError('crash', was.game || '', (was.playing ? 'App closed while playing' : 'App closed while open') + memoryNote(was), '', was.ver || '');
-  store.set(PENDING_KEY, pending);
+  // Never file a delayed Android reason on top of a marker already reported.
+  if (!told && was && was.app === BUILD) {
+    addError('crash', was.game || '', (was.playing ? 'App closed while playing' : 'App closed while open') + memoryNote(was), '', was.ver || '');
+    newest = Math.max(newest, at, was.at);
+  }
+  if (reports.save() && newest > handled) store.set(EXIT_KEY, newest);
 }
 
 function count(c, dt, work, budget, heat) {
@@ -159,11 +197,58 @@ function count(c, dt, work, budget, heat) {
   if (heat >= 0) { c.hk = (c.hk || 0) + dt; if (heat === 1) c.hw = (c.hw || 0) + dt; else if (heat > 1) c.hh = (c.hh || 0) + dt; }
 }
 
+// Rotate before the POST. New frames need their own maximum, and a repeat
+// of an error during the POST must increment a fresh counter as well.
+function take() {
+  const keys = Object.keys(pending.games).filter(k => pending.games[k]?.f > 0 && pending.games[k].ms >= .5);
+  if (!keys.length && !pending.errors.length) return;
+  const f = keys.length ? keys[0].split('|')[1] : form();
+  const games = {}, mine = [], errors = pending.errors.slice(0, MAX_ERRORS).map(e => ({ ...e, n: Math.min(50, e.n) }));
+  for (const k of keys) {
+    const [id, kf, v] = k.split('|'), c = pending.games[k];
+    if (kf !== f || Object.hasOwn(games, id)) continue;
+    games[id] = { ...c, ms: Math.round(c.ms), w: Math.round(c.w), x: Math.round(c.x),
+      hk: Math.round(c.hk || 0), hw: Math.round(c.hw || 0), hh: Math.round(c.hh || 0), ...(v ? { v } : {}) };
+    mine.push(k);
+    if (mine.length === 40) break;
+  }
+  const data = { info: { ...info, form: f }, games, errors };
+  // Leave room for device and batch in the Worker's 12,000-byte envelope.
+  // A full list of non-ASCII error messages can otherwise overflow it.
+  const utf8 = new TextEncoder();
+  while (utf8.encode(JSON.stringify(data)).length > 11_800) {
+    if (mine.length) delete games[mine.pop().split('|')[0]];
+    else if (errors.length) errors.pop();
+    else return;
+  }
+  for (const k of mine) delete pending.games[k];
+  for (let i = 0; i < errors.length; i++) pending.errors[i].n -= errors[i].n;
+  pending.errors = pending.errors.filter(e => e.n > 0);
+  return data;
+}
+
+// Studio's view of all unsent work. Keep the packet itself immutable.
+function waiting() {
+  const batch = reports.retry;
+  if (!batch) return pending;
+  const games = { ...pending.games };
+  for (const [id, c] of Object.entries(batch.games)) {
+    const k = id + '|' + batch.info.form + '|' + (c.v || ''), total = { ...blank(), ...games[k] };
+    for (const f in total) total[f] = f === 'x' ? Math.max(total[f], c[f]) : total[f] + (c[f] || 0);
+    games[k] = total;
+  }
+  return { games, errors: [...batch.errors.map(e => ({ ...e })), ...pending.errors] };
+}
+
 export const perf = {
   /** A game came up in the feed ('' for none). */
   shown(id) { if (id !== current) heatPlan.forget(); current = id || ''; curVer = verOf(current); playing = false; lastFrame = 0; if (document.visibilityState !== 'hidden') openMarker(); },
   /** A round started or ended. */
-  started(id) { current = id; curVer = verOf(id); playing = true; lastFrame = 0; (pending.games[key(id, curVer)] ||= blank()).r++; (local[id] ||= blank()).r++; openMarker(); save(); },
+  started(id) {
+    current = id; curVer = verOf(id); playing = true; lastFrame = 0;
+    if (playstats.enabled) counters(pending.games, key(id, curVer)).r++;
+    counters(local, id).r++; openMarker(); save();
+  },
   ended() { playing = false; lastFrame = 0; openMarker(); },
 
   /**
@@ -181,8 +266,8 @@ export const perf = {
       heatPlan.frame(dt, work); hintFrame(work, heatPlan.gpuMs, budget);
     }
     const heat = power.thermal == null ? -1 : power.heat;   // -1: this phone doesn't say (the web)
-    count(pending.games[key(id, id === current ? curVer : verOf(id))] ||= blank(), dt, work, budget, heat);
-    count(local[id] ||= blank(), dt, work, budget, heat);
+    if (playstats.enabled) count(counters(pending.games, key(id, id === current ? curVer : verOf(id))), dt, work, budget, heat);
+    count(counters(local, id), dt, work, budget, heat);
     save();
   },
   /** Something paused frames on purpose (a dialog): don't count the gap as a freeze. */
@@ -202,7 +287,7 @@ export const perf = {
   /** Tests: how a session that left this marker and these records from the phone would be reported. */
   lastTime,
   /** What is waiting to be sent. */
-  get waiting() { return pending; },
+  get waiting() { return waiting(); },
   /** The phone's heat as it is read here (tests set it). */
   power,
 
@@ -211,32 +296,11 @@ export const perf = {
   info: () => ({ ...info, form: form() }),
 
   async flush(keepalive = false) {
-    if (!sending()) { if (Object.keys(pending.games).length || pending.errors.length) { pending = { games: {}, errors: [] }; store.set(PENDING_KEY, pending); } return; }
-    if (flushing) return;
-    // Batches go out per screen size, since a Fold can be used folded and unfolded in one minute,
-    // and with one version of a game each (a game that updated mid-minute waits for the next).
-    const keys = Object.keys(pending.games);
-    const f = keys.length ? keys[0].split('|')[1] : form();
-    const ids = new Set(), mine = keys.filter(k => { const [id, kf] = k.split('|'); if (kf !== f || ids.has(id) || ids.size >= 40) return false; ids.add(id); return true; });
-    const games = Object.fromEntries(mine.map(k => {
-      const c = pending.games[k], [id, , v] = k.split('|');
-      return [id, { ...c, ms: Math.round(c.ms), w: Math.round(c.w), x: Math.round(c.x), hk: Math.round(c.hk || 0), hw: Math.round(c.hw || 0), hh: Math.round(c.hh || 0), ...(v ? { v } : {}) }];
-    }));
-    const errors = pending.errors.slice();
-    if (!mine.length && !errors.length) return;
-    flushing = true;
-    try {
-      const body = JSON.stringify({ device: deviceId(), info: { ...info, form: f }, games, errors });
-      const r = perf.outbox ? (perf.outbox.push(JSON.parse(body)), { ok: true, status: 200 })
-        : await fetch(HEARTS_URL + '/perf', { method: 'POST', keepalive, headers: { 'Content-Type': 'application/json' }, body });
-      if (r.ok || (r.status >= 400 && r.status < 500 && r.status !== 429)) {
-        // Drop what was sent. Frames counted meanwhile are lost for this minute, which is fine.
-        for (const k of mine) delete pending.games[k];
-        pending.errors = pending.errors.filter(e => !errors.includes(e));
-        store.set(PENDING_KEY, pending);
-      }
-    } catch (_) { /* offline: try again later */ }
-    finally { flushing = false; }
+    if (!sending()) {
+      if (reports.retry || Object.keys(pending.games).length || pending.errors.length) clearReports();
+      return;
+    }
+    return reports.flush(take, keepalive, perf.outbox);
   },
 };
 
@@ -250,7 +314,7 @@ if (typeof document !== 'undefined') {
   addEventListener('error', e => { if (e.error || e.message) perf.error(e.error || e.message); });
   addEventListener('unhandledrejection', e => { if (!e.defaultPrevented) perf.error(e.reason ?? 'unhandled rejection'); });   // (stopped: what a lost graphics chip left in flight, kit/gpu.js)
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') { lastFrame = 0; store.set(OPEN_KEY, null); clearTimeout(saveT); saveT = 0; store.set(PENDING_KEY, pending); store.set(LOCAL_KEY, local); perf.flush(true); }
+    if (document.visibilityState === 'hidden') { lastFrame = 0; store.set(OPEN_KEY, null); clearTimeout(saveT); saveT = 0; reports.save(); store.set(LOCAL_KEY, local); perf.flush(true); }
     else { lastFrame = 0; openMarker(); }
   });
   addEventListener('pagehide', () => store.set(OPEN_KEY, null));

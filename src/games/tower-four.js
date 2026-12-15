@@ -65,6 +65,18 @@ function best(c, who) {
 }
 const brain = new Search({ moves, play, turn: s => s.t, over: s => s.win >= 0, score: worth });
 
+// The original game saved only after Quill replied. An old position therefore has an
+// equal number of beads and belongs to the human, even on a reader without migrations.
+function position(v) {
+  const t = v?.t === undefined ? 0 : v.t;
+  if ((t !== 0 && t !== 1) || typeof v?.c !== 'string' || !/^[012]{64}$/.test(v.c)) return null;
+  const c = [...v.c].map(Number);
+  if (c.filter(x => x === 1).length !== c.filter(x => x === 2).length + t || !c.includes(0)
+    || c.some((x, i) => x && i >= 16 && !c[i - 16])
+    || LINES.some(l => c[l[0]] && l.every(i => c[i] === c[l[0]]))) return null;
+  return { c, t, win: -1 };
+}
+
 function make(api) {
   const K = gs.tweak('Feel', { think: [.65, .2, 1.5, 'seconds before Quill replies'] });
   const _strip = [{ name: 'You', col: '#f2a01e', score: 0 }, { name: 'Quill', col: '#22a79c', score: 0 }];
@@ -126,37 +138,48 @@ function make(api) {
   const tell = () => api.score(_strip[0].score);
   async function drop(p) {
     const who = s.t, next = play(s, p), m = bead(next.cell, who), y = m.position.y, from = RISE * 4 + 1.6;
+    // A legal tap commits the bead before it falls. A restart during Quill's
+    // reply must continue on the other side of that move exactly once.
+    s = next; line = next.line;
+    if (s.win < 0) api.save({ c: s.c.join(''), t: s.t });
+    else {
+      // Leaving during the final animation must not erase an uncredited win.
+      if (s.win === 0) { api.score(4); api.win(); }
+      // Older apps erase the schema on clear. Leave an explicit v2
+      // completion there so a previous turn cannot win the next sync.
+      if (api.clearSave.versioned) api.clearSave();
+      else api.save({ complete: true });
+    }
     m.position.y = from;
     await T.tween(.2 + (from - y) * .05, k => { m.position.y = from + (y - from) * k; }, { ease: 'in' });
     m.position.y = y; sounds.clink(1.2); sounds.clack(.5); haptic(who ? 'light' : 'medium');
-    s = { c: next.c, t: next.t, win: next.win }; line = next.line; refresh(); tell();
+    refresh(); if (s.win !== 0) tell();
   }
   async function finish() {
     state = 'done';
     if (line) { for (const cell of line) beads.get(cell).material = lit[s.win]; const mid = seat(line[1]), end = seat(line[2]); T.puff({ x: (mid.x + end.x) / 2, y: (mid.y + end.y) / 2, z: (mid.z + end.z) / 2 }, { col: WHO[s.win].col, glow: true, n: 22, speed: 2, up: 1.6, size: .2 }); }
     dial.result(s.win === 0 ? true : s.win === 2 ? 'draw' : false);
-    if (s.win === 0) { sounds.gong(); haptic('success'); api.score(4); api.win(); } else sounds.thud(1.2);
-    await T.wait(1.9); api.clearSave(); T.stop(); api.over();
+    if (s.win === 0) { sounds.gong(); haptic('success'); } else sounds.thud(1.2);
+    await T.wait(1.9); T.stop(); api.over();
   }
   async function turn(p) {
     state = 'busy';
-    await drop(p); if (s.win >= 0) return finish();
+    if (p != null) { await drop(p); if (s.win >= 0) return finish(); }
     const reply = await T.think(brain, s, { time: 280, depth: 4, skill: dial, wait: K.think });
     await drop(reply); if (s.win >= 0) return finish();
-    api.save({ c: s.c.join('') }); state = 'you';
+    state = 'you';
   }
 
   return {
     reset() {
       if (!T) setup();
       T.reset();
-      const v = api.load(null), c = v && typeof v.c === 'string' && /^[012]{64}$/.test(v.c) ? [...v.c].map(Number) : null;
-      const ok = c && c.filter(x => x === 1).length === c.filter(x => x === 2).length && c.includes(0)
-        && c.every((v, i) => !v || i < 16 || c[i - 16])
-        && !LINES.some(l => c[l[0]] && l.every(i => c[i] === c[l[0]]));
-      s = { c: ok ? c : new Array(64).fill(0), t: 0, win: -1 }; state = 'you'; line = null;
-      layout(); refresh(); if (ok) tell();
+      const loaded = position(api.load(null));
+      s = loaded || { c: new Array(64).fill(0), t: 0, win: -1 }; state = s.t ? 'busy' : 'you'; line = null;
+      layout(); refresh(); if (loaded) tell();
+      if (s.t) T.run(async () => { await T.wait(0); if (s === loaded) await turn(null); });
     },
+    inspect() { return { turn: s.t, cells: s.c.slice(), ready: state === 'you' && !T.busy }; },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       if (!T.update(dt)) return;
@@ -171,13 +194,15 @@ function make(api) {
     },
     down(x, y, id) { T.down(x, y, id); },
     move(x, y, pressed, id) { T.move(x, y, pressed, id); },
+    cancel(id) { T?.cancel?.(id); },
     up(x, y, id) {
       const tap = T.up(x, y, id); if (!tap || tap.chip || state !== 'you' || T.busy) return;
       const hit = T.over(tap.x, tap.y, hitters);
       let p = hit ? hit.userData.peg : T.nearest(tap.x, tap.y, hitters.map((h, i) => ({ ...peg(i), y: height(s.c, i) * RISE + .4 })), 30);
       if (p == null || p < 0) return;
       if (s.c[p + 48]) { haptic('warning'); return T.say('That peg is full'); }
-      T.run(() => turn(p));
+      const before = s;
+      T.run(() => { if (s === before) return turn(p); });
     },
   };
 }
@@ -190,6 +215,10 @@ export default {
   retro: true, era: 'board', pal: 'grape', music: { mood: 'puzzle', vol: .5 },
   w: 300, h: 460, maxW: 600, maxH: 680,
   goal: 4,
+  save: { version: 2, migrate(v, from) {
+    const old = { c: v?.c, t: 0 };
+    if (from === 1 && position(old)) return old;
+  } },
   hint: 'Tap a peg to line up four beads in any direction before Quill does, watching for pulsing rings where either side could win.',
   creator: 'Game Scroll',
   make,

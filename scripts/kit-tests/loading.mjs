@@ -67,6 +67,14 @@ import assert from 'node:assert/strict';
   const flat = m.mips[0][(3 * 8 + 2) * 4], edge = m.mips[0][(3 * 8 + 4) * 4];
   assert.ok(flat >= 51 && flat <= 54 && edge > flat + 10, 'surfaceMath: the small copies are rougher only where the bumps under them disagree (' + flat + ' on the flat, ' + edge + ' at the step)');
   assert.equal(surfaceMath(new Uint8ClampedArray(12 * 12 * 4), new Uint8ClampedArray(12 * 12 * 4), 12, 2).mips, null, 'surfaceMath: no small copies for a size that does not halve evenly');
+  for (const size of [1, 2, 3, 8, 12, 16, 64, 128, 512]) {
+    const h = new Uint8ClampedArray(size * size * 4), rough = h.slice();
+    for (let i = 0; i < h.length; i++) { h[i] = (i * 9181 + (i >> 5)) & 255; rough[i] = (i * i + (i >> 1)) & 255; }
+    for (const strength of [.37, 3.2]) {
+      const { out, mips } = surfaceMath(h, rough, size, strength);
+      assert.deepEqual(surfaceMath(h, rough, size, strength, true), { out, mips }, 'compact maps match all levels at ' + size);
+    }
+  }
   // a recipe painted as plain numbers (what the worker runs) repeats exactly and changes with the seed
   const { paintRecipe } = await import('../../src/kit/models/recipe-paint.js'), { JS } = await import('../../src/kit/models/ops.js'), { RECIPES, lookK } = await import('../../src/kit/models/recipes.js');
   const K = lookK(RECIPES.planks, RECIPES.planks.look, JS);
@@ -122,6 +130,8 @@ import assert from 'node:assert/strict';
     const now = sculptVersions(), plus = name => sculptVersions(f => read(f) + (f.endsWith(name) ? '\n// a line more' : '')), V = v => JSON.parse(v.__GS_SCULPT_HUMAN__), C = v => JSON.parse(v.__GS_SCULPT_CREATURE__);
     assert.ok(/^[0-9a-f]{16}$/.test(V(now)) && /^[0-9a-f]{16}$/.test(C(now)) && V(now) !== C(now), 'a number each for people and creatures: ' + V(now) + ', ' + C(now));
     assert.deepEqual(sculptVersions(), now, 'the same from the same files');
+    const math = plus('models/sculpt-math.js');
+    assert.ok(V(math) !== V(now) && C(math) !== C(now), 'the numerical reference is part of both sculpt caches');
     for (const other of ['models/wear.js', 'models/human.js', 'kit/hd3d.js', 'src/main.js']) assert.deepEqual(plus(other), now, 'code that sculpts nothing leaves what is kept alone: ' + other);
     assert.ok(V(plus('models/human-head.js')) !== V(now) && V(plus('models/human-paint.js')) !== V(now) && V(plus('models/field.js')) !== V(now), 'a change to how a head is shaped, a face painted or a surface found: people are made again');
     assert.ok(C(plus('models/creature-shapes.js')) !== C(now) && V(plus('models/creature-shapes.js')) === V(now), 'a change to creatures alone leaves people kept');

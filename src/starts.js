@@ -10,6 +10,16 @@ import { store } from './util.js';
 const K = 'gs_starts', MOST = 30;
 const list = store.get(K, []);
 
+// The animation timestamp is for pacing. A long make() can finish between
+// that timestamp and this callback. Measure on the same clock as reset().
+export function startFrame(s, at = performance.now()) {
+  const st = s.starting;
+  const label = s.loading || s.asleep ? 'making' + (s.what ? ' (' + s.what + ')' : '')
+    : st.phase !== 'warm' ? 'cover'
+    : (st.stepped ? 'first step' : 'first frames') + (st.hard && st.what ? ' (waiting for ' + st.what + ')' : '');
+  startPart(st, at, label);
+}
+
 /** The app: a start's time from now on is `label`'s (the time since the last call is the last label's). */
 export function startPart(st, now, label) {
   if (st.lab !== undefined && st.lt != null && now > st.lt) {

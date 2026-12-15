@@ -12,6 +12,9 @@ import { feedBrain, resetRecommendations } from './feedsignals.js';
 import { desktop, handheld, consoleMode } from './desktop.js';
 import { padConnected } from './kit/gamepad.js';
 import { update } from './update.js';
+import { saveControls, drawSaveStatus, watchSaveStatus } from './kit/save-ui.js';
+import { leftHanded, setLeftHanded } from './kit/control-owner.js';
+import { hudTextScale, setHudTextScale, hudCaptions, setHudCaptions } from './kit/hud-prefs.js';
 // (what Settings calls the thing the app runs on)
 const dev = handheld ? 'handheld' : desktop ? 'computer' : 'phone';
 
@@ -47,7 +50,7 @@ function updatesRow() {
 /** opts: { stream, cached(): {games, bytes, max}, clear(): Promise, arTest(): opens the AR test scene }
  *  Sound & haptics live in their own sheet (the 🔊 button, src/feel.js), not here. */
 export function openSettings({ stream, cached, clear, arTest }) {
-  const el = document.createElement('dialog'); el.className = 'qa-panel settings';
+  const el = document.createElement('dialog'); el.className = 'qa-panel settings'; el.setAttribute('aria-label', 'Settings');
   document.body.appendChild(el);
   const render = note => {
     const c = cached();
@@ -66,6 +69,22 @@ export function openSettings({ stream, cached, clear, arTest }) {
              <div class="qa-actions"><button class="set-clear"${c.games ? '' : ' disabled'}>Clear cache</button></div>`
           : `<p class="qa-help">This is a test build with every game built in, so there's nothing to cache.</p>`}
         ${note ? `<p class="set-note" role="status">${note}</p>` : ''}
+      </section>
+      <section class="set-row">
+        <h3>Game saves</h3>
+        ${saveControls(true)}
+      </section>
+      <section class="set-row">
+        <h3>Touch controls</h3>
+        <label class="set-toggle"><input type="checkbox" class="set-left" ${leftHanded() ? 'checked' : ''}> Left-handed controls</label>
+        <p class="qa-help">In supported games, move with your right thumb and use your left for actions.</p>
+      </section>
+      <section class="set-row">
+        <h3>Game text and captions</h3>
+        <p class="qa-help">Choose a larger size for labels and instructions in supported games.</p>
+        <div class="qa-actions set-fps set-text" role="group" aria-label="Game text size">${[1, 1.25, 1.5, 2].map(n => `<button data-scale="${n}" aria-pressed="${n === hudTextScale()}" class="${n === hudTextScale() ? 'on' : ''}">${n * 100}%</button>`).join('')}</div>
+        <label class="set-toggle"><input type="checkbox" class="set-captions" ${hudCaptions() ? 'checked' : ''}> Sound captions</label>
+        <p class="qa-help">Show short descriptions of important sounds in games that provide them.</p>
       </section>
       <section class="set-row">
         <h3>Frame rate</h3>
@@ -121,9 +140,20 @@ export function openSettings({ stream, cached, clear, arTest }) {
     el.querySelector('.set-check')?.addEventListener('click', () => { el.close(); import('./handheld.js').then(m => m.handheldCheck()); });
     el.querySelectorAll('.set-fps button[data-fps]').forEach(b => b.addEventListener('click', () => { setFpsPick(b.dataset.fps); render(); }));
     el.querySelector('.set-loc').addEventListener('change', e => { geoSettings.enabled = e.target.checked; });
+    el.querySelector('.set-left').addEventListener('change', e => setLeftHanded(e.target.checked));
+    el.querySelector('.set-captions').addEventListener('change', e => setHudCaptions(e.target.checked));
+    const sizes = el.querySelectorAll('.set-text button[data-scale]');
+    sizes.forEach(button => button.addEventListener('click', () => {
+      setHudTextScale(+button.dataset.scale);
+      for (const b of sizes) {
+        b.setAttribute('aria-pressed', String(b === button));
+        b.classList.toggle('on', b === button);
+      }
+    }));
     el.querySelector('.set-stats')?.addEventListener('change', e => { playstats.enabled = e.target.checked; });
     el.querySelector('.set-forget')?.addEventListener('click', () => { resetRecommendations(); render(); });
     bindUpdates(el);
+    drawSaveStatus(el);
     el.querySelector('.set-clear')?.addEventListener('click', async e => {
       e.target.disabled = true; await clear(); render('Cache cleared. Games will download again as you play them.');
     });
@@ -137,7 +167,8 @@ export function openSettings({ stream, cached, clear, arTest }) {
     if (!el.open || !row || k === shown) return;
     shown = k; row.outerHTML = updatesRow(); bindUpdates(el);
   }) : null;
-  el.addEventListener('close', () => { stop?.(); el.remove(); });
+  const stopSaves = watchSaveStatus(el);
+  el.addEventListener('close', () => { stop?.(); stopSaves(); el.remove(); });
   render(); el.showModal();
   if (update.here) update.refresh();
 }

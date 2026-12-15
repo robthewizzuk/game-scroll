@@ -19,6 +19,7 @@ import { sharePage, shareGame, idFromPath } from './src/sharepage.js';
 import { cleanPerf, perfPage, perfReport, steerGroups, steerRule, maintain } from './src/perf.js';
 import { plausible, cleanSecs } from './src/scores.js';
 import { kept, left, forget, COUNT_INTO_KEPT } from './src/kept.js';
+import { testReports } from './test-reports.mjs';
 
 x509.cryptoProvider.set(crypto);
 const ok = msg => console.log('  ✓ ' + msg);
@@ -124,7 +125,7 @@ const rejects = async (p, re) => { await assert.rejects(p, e => re.test(e.messag
   assert.equal(cleanPerf({ info: { platform: 'web', robot: true } }, known).info.platform, 'web');
   assert.equal(cleanPerf({ info: { platform: 'mac' } }, known).info.platform, 'mac', 'the desktop app says which computer');
   assert.equal(cleanPerf({ info: { platform: 'windows' } }, known).info.platform, 'windows');
-  assert.equal(cleanPerf({ info: { platform: 'linux' } }, known).info.platform, 'web');
+  assert.equal(cleanPerf({ info: { platform: 'linux' } }, known).info.platform, 'linux');
   assert.deepEqual(cleanPerf({ errors: [{ kind: 'gpu', game: 'mini-golf', msg: 'WebGPU device lost (unknown) · back on WebGPU', place: 'Adreno (TM) 830 · Chrome 142' }] }, known, T).errors,
     [['gpu', 'mini-golf', 'WebGPU device lost (unknown) · back on WebGPU', 'Adreno (TM) 830 · Chrome 142', 1, '', 0]], 'a lost graphics chip is kept as its own kind');
   ok('perf batches drop unknown games, clean text and keep numbers consistent');
@@ -563,6 +564,8 @@ await run({}, async url => {
   const totals = await (await fetch(url + '/perf')).json(), mine = totals.games.filter(x => x.game === g3);
   assert.deepEqual(mine.map(x => [x.platform, x.rounds]), [['android', 3]]); assert.ok(!totals.errors.some(x => x.msg === 'TypeError: robot only'));
   ok('reports say which version of the game\'s file, how hot the phone was and when a crash happened, and test robots are kept apart');
+  await testReports(url, post, run_, IP);
+  ok('play and performance receipts survive a lost reply, expiry, rollback, concurrent retries and old clients');
 });
 
 await run({ ENFORCE: 'on' }, async url => {

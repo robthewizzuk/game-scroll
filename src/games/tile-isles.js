@@ -90,6 +90,9 @@ function make(api) {
 
   return {
     reset() {
+      // Draw the bag seed before making the table. A cached room and a new room use
+      // different amounts of decorative randomness, even on the same device.
+      const fresh = Math.floor(Math.random() * 1e9);
       if (!T) setup();
       T.reset();
       for (const m of tiles || []) m.removeFromParent();
@@ -99,12 +102,14 @@ function make(api) {
         && v.at === v.p.length / 2 + 1 + (v.held == null ? 0 : 1)
         && new Set(v.p.filter((_, i) => i % 2 === 0)).size === v.p.length / 2
         && !v.p.some((index, i) => i % 2 === 0 && cells[index] === home);
-      seed = ok ? v.seed : Math.floor(Math.random() * 1e9); bag = rng(seed).shuffle(BAG);
+      seed = ok ? v.seed : fresh; bag = rng(seed).shuffle(BAG);
       stand(home, VILLAGE); placed = ok ? v.p.slice() : [];
       for (let k = 0; k < placed.length; k += 2) if (cells[placed[k]].data.t == null) stand(cells[placed[k]], placed[k + 1]);
       at = ok ? v.at : 1; now = ok ? v.now : bag[0]; held = ok && Number.isInteger(v.held) && v.held >= 0 && v.held < 4 ? v.held : null; score = ok ? Math.max(0, v.score | 0) : 0;
       state = 'you'; pops = []; look(); if (score) api.score(score);
     },
+    replayFields: ['placed', 'at', 'held', 'now', 'busy'],
+    inspect() { return { placed: placed.slice(), at, held, now, busy: state === 'busy' }; },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       if (!T.update(dt)) return;

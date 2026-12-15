@@ -41,6 +41,13 @@ import assert from 'node:assert/strict';
     assert.ok(S.period > 3 && S.period < 8 && S.feel > 2 && S.H0 > .4, 'shore waves every ' + S.period.toFixed(1) + ' s, ' + S.H0.toFixed(2) + ' m');
     let called = null; s.gpuStep(null); s.gpuStep({ r: 'r', fx: { seaStep: (r, look, t) => { called = [r, look === s.look, t]; }, seaFree: () => {} } });
     assert.deepEqual(called, ['r', true, s.t], 'on WebGPU the fine waves are stepped with the sea\'s clock');
+    assert.ok(s.wetMesh.visible, 'the shore draws wet sand');
+    run(s, .2, { x: 0, y: 0, z: -800 });
+    assert.ok(!s.wetMesh.visible, 'a fully dry inland patch skips the transparent draw');
+    run(s, .2, c);
+    assert.ok(s.wetMesh.visible, 'wet sand returns at the coast');
+    run(s, .2, { x: 0, y: 0, z: 800 });
+    assert.ok(!s.wetMesh.visible, 'there is no wet-sand draw out at sea');
     s.dispose(); assert.ok(!s.mesh.parent && !s.wetMesh.parent && !view.sims.includes(s), 'dispose()');
   }
   // open water (no bed): the swell alone, as Water's; a fresher wind, longer and higher waves; no wet sand

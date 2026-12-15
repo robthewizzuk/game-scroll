@@ -3,7 +3,7 @@
 // browser: node scripts/detail-test.cjs --page cascades --webgpu.
 import assert from 'node:assert/strict';
 
-const { cascadeSizes, CASCADES, D0, SPACING } = await import('../../src/kit/hd3d-gpu-cascades.js');
+const { cascadeSizes, CascadesNode, CASCADES, D0, SPACING } = await import('../../src/kit/hd3d-gpu-cascades.js');
 {
   const S = cascadeSizes(544, 860);
   assert.equal(S.cascades.length, CASCADES);
@@ -34,4 +34,34 @@ const { cascadeSizes, CASCADES, D0, SPACING } = await import('../../src/kit/hd3d
   const a = cascadeSizes(544, 860, 8).rays, b = cascadeSizes(544, 860, 12).rays;
   assert.ok(b < a * .5 && b > a * .4, `${b} against ${a}`);
 }
-console.log('gs.hd screen-space radiance cascades: sizes ok');
+{
+  // Exercise real Three nodes and texture resizes, with a recording renderer instead of a device.
+  const { PerspectiveCamera, HalfFloatType, LinearFilter } = await import('three/webgpu');
+  const { vec4 } = await import('three/tsl');
+  const image = {}, input = { build() {}, sample: () => vec4(0), value: { image } };
+  const node = new CascadesNode(input, input, input, new PerspectiveCamera());
+  node.setup({ getSharedContext: () => ({}) });
+  const calls = [];
+  const renderer = new Proxy({
+    render: quad => calls.push(quad.material.name),
+    compute: jobs => calls.push(jobs),
+  }, { get: (r, key) => r[key] ?? (() => {}) });
+  const jobs = node.jobs;
+  assert.equal(jobs.gsPart, 'bounce light', 'the chip timer must include the whole batch');
+  assert.ok(node.atl.every(t => t.isStorageTexture && t.type === HalfFloatType && t.magFilter === LinearFilter));
+  for (const [width, height, spacing] of [[240, 320, 8], [241, 321, 8], [544, 860, 11], [544, 860, 16], [240, 320, 8]]) {
+    Object.assign(image, { width, height }); node.spacing = spacing; calls.length = 0;
+    node.updateBefore({ renderer });
+    const s = cascadeSizes(width, height, spacing);
+    assert.equal(calls.length, CASCADES + 1, 'one colour pass per level then one compute pass');
+    assert.equal(calls.at(-1), jobs, 'reuse the same jobs across resizes and effect steps');
+    assert.deepEqual(jobs.slice(0, CASCADES).map(j => j.name), ['Cascade 3', 'Cascade 2', 'Cascade 1', 'Cascade 0']);
+    assert.deepEqual(jobs.slice(0, CASCADES).map(j => j.count), s.cascades.map(c => c.atlas[0] * c.atlas[1]).reverse());
+    assert.deepEqual(jobs.slice(CASCADES).map(j => j.count), Array(5).fill(s.probes), 'gather and all four smoothing steps');
+  }
+  let disposed = 0;
+  for (const j of jobs) j.addEventListener('dispose', () => disposed++);
+  node.dispose();
+  assert.equal(disposed, jobs.length);
+}
+console.log('gs.hd screen-space radiance cascades: sizes, batch order, timing attribution, reuse and disposal ok');

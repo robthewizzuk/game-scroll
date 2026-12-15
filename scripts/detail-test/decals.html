@@ -79,10 +79,11 @@ try {
     // a lamp's light beside the marks is the same with them (the lamps' loop stops at the decals in a cell, never before a lamp)
     v.clearDecals(); v.lampLights(30);
     const lamp = [{ x: .4, y: .9, z: .2, col: '#ffb070', i: 2.2, reach: 4 }];
-    for (let i = 0; i < 10; i++) { v.placeLamps(lamp, 0, 0, 0, 0); await draw(); }
+    let t = 0;
+    for (let i = 0; i < 10; i++) { v.placeLamps(lamp, 0, 0, 0, t += .05); await draw(); }
     const lit = grab();
-    const many = []; for (let i = 0; i < 60; i++) { const a = i * 2.4, r = 1.2 + (i % 5) * .5; many.push(v.decal(floor, [Math.cos(a) * r + .4, 0, Math.sin(a) * r * .6 + .2], [0, 1, 0], { size: .25, paint: ring, key: 'ring' })); }
-    for (let i = 0; i < 8; i++) { v.placeLamps(lamp, 0, 0, 0, 0); await draw(); }
+    const many = []; for (let i = 0; i < 60; i++) { const a = i * 2.4, r = 1.2 + (i % 5) * .5; many.push(v.decal(floor, [Math.cos(a) * r + .4, 0, Math.sin(a) * r * .6 + .2], [0, 1, 0], { size: .25, angle: a, paint: ring, key: 'ring' })); }
+    for (let i = 0; i < 8; i++) { v.placeLamps(lamp, 0, 0, 0, t += .05); await draw(); }
     const litMarked = grab(); out.lamp = pic(litMarked);
     const lmask = new Uint8Array(W * H); for (let i = 0, p = 0; i < lit.length; i += 4, p++) lmask[p] = Math.abs(litMarked[i] - lit[i]) + Math.abs(litMarked[i + 1] - lit[i + 1]) + Math.abs(litMarked[i + 2] - lit[i + 2]) > 30 ? 1 : 0;
     info.lamp = diff(litMarked, lit, lmask);
@@ -106,11 +107,14 @@ try {
     info.shaders = made.length;
     check('decals made and cleared mid-run build no shader', made.length === 0, made.length ? made.slice(0, 6).join(', ') : 'none');
 
-    // life: a mark fades, then it is gone
+    // The first draw advances the clock by its actual frame time. Sample
+    // at fixed ages in the last 30% of life, even at a different frame rate.
     const d = v.decal(floor, [0, 0, .5], [0, 1, 0], { size: .6, colour: '#101010', life: 1 }); await draw();
-    const a0 = d.alpha; v.tickDecals(.8); const a1 = d.alpha; v.tickDecals(.3); await draw();
-    info.life = { start: a0, at08: +a1.toFixed(3), left: v.decals.length, inGrid: v.gsGrid?.length ?? -1 };
-    check('a mark with a life fades and then goes', a0 === 1 && a1 > 0 && a1 < .5 && v.decals.length === 0 && info.life.inGrid === 0, JSON.stringify(info.life));
+    const a0 = d.alpha; v.tickDecals(d.left - .2); const a1 = d.alpha;
+    v.tickDecals(.1); const a2 = d.alpha; v.tickDecals(.11); await draw();
+    info.life = { start: a0, at08: +a1.toFixed(3), at09: +a2.toFixed(3), left: v.decals.length, inGrid: v.gsGrid?.length ?? -1 };
+    check('a mark with a life fades and then goes', a0 === 1 && Math.abs(a1 - 2 / 3) < 1e-6 && Math.abs(a2 - 1 / 3) < 1e-6 &&
+      v.decals.length === 0 && info.life.inGrid === 0, JSON.stringify(info.life));
 
     // past the atlas's 16 pictures, the rest are meshes
     const keep = [];
@@ -125,9 +129,10 @@ try {
     const scorch = (g, s) => { const m = s / 2, r = g.createRadialGradient(m, m, 0, m, m, m); r.addColorStop(0, 'rgba(8,6,4,1)'); r.addColorStop(.45, 'rgba(30,22,16,.85)'); r.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = r; g.fillRect(0, 0, s, s); };
     const splat = (g, s) => { g.fillStyle = 'rgba(40,150,220,.9)'; for (let i = 0; i < 9; i++) { const a = i * 2.4, r = s * (.1 + (i % 3) * .07); g.beginPath(); g.arc(s / 2 + Math.cos(a) * s * .18, s / 2 + Math.sin(a) * s * .18, r, 0, 7); g.fill(); } };
     const poster = (g, s) => { g.fillStyle = '#f2e6c8'; g.fillRect(s * .1, s * .02, s * .8, s * .96); g.fillStyle = '#c03a28'; g.fillRect(s * .18, s * .1, s * .64, s * .3); g.fillStyle = '#28303a'; for (let i = 0; i < 5; i++) g.fillRect(s * .18, s * (.48 + i * .09), s * (.64 - (i % 2) * .2), s * .04); };
-    for (let i = 0; i < 40; i++) v.decal(floor, [Math.sin(i * 1.7) * 3, 0, Math.cos(i * 2.3) * 1.6 + .2], [0, 1, 0], { size: .3 + (i % 4) * .2, paint: i % 3 ? scorch : splat, key: i % 3 ? 'scorch' : 'splat' });
+    for (let i = 0; i < 40; i++) v.decal(floor, [Math.sin(i * 1.7) * 3, 0, Math.cos(i * 2.3) * 1.6 + .2], [0, 1, 0], { size: .3 + (i % 4) * .2, angle: i * 2.4, paint: i % 3 ? scorch : splat, key: i % 3 ? 'scorch' : 'splat' });
     for (let i = 0; i < 4; i++) v.decal(wall, [-2.4 + i * 1.6, 1.5, -1.85], [0, 0, 1], { size: [.9, 1.2, .3], angle: 0, paint: poster, key: 'poster' });
-    for (let i = 0; i < 10; i++) { v.placeLamps([{ x: .4, y: 1.2, z: .4, col: '#ffb070', i: 2.4, reach: 5 }], 0, 0, 0, 0); await draw(); }
+    const show = [{ x: .4, y: 1.2, z: .4, col: '#ffb070', i: 2.4, reach: 5 }];
+    for (let i = 0; i < 10; i++) { v.placeLamps(show, 0, 0, 0, t += .05); await draw(); }
     out.show = c.toDataURL();
   }
   info.backend = HD.info.backend;

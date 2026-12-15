@@ -242,12 +242,13 @@ export function sunMask(r, depthTex, cam, o) {
     MASK.quad.material = MASK.smooth ||= smoothMaterial(); MASK.quad.name = 'Sun mask smoothing';
     r.setRenderTarget(rt); MASK.quad.render(r);
   } finally { const rt = MASK.rt; rt.viewport.set(0, 0, MS, MS); rt.scissor.set(0, 0, MS, MS); rt.scissorTest = false; RendererUtils.restoreRendererState(r, state); }
-  U.VP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); MASK.owner = o.owner;
+  U.VP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+  if (sunMaskOwner() !== o.owner) MASK.owner = o.owner ? new WeakRef(o.owner) : null;
   MASK.ms += performance.now() - t0; MASK.frames++;
 }
 /** Whether materials read the mask this frame (it is this view's, from its last frame). */
 export function sunMaskOn(on) { U.on.value = on ? 1 : 0; }
-export const sunMaskOwner = () => MASK.owner;
+export const sunMaskOwner = () => MASK.owner?.deref() ?? null;
 /** The capsules for the next mask (sunmask.js binCapsules has filled the two lists). */
 export function sunCaps() { capT.needsUpdate = true; gridT.needsUpdate = true; return { caps: capT.image.data, grid: gridT.image.data }; }
 /** The CPU's time for the mask's passes since the last call, and how many. */

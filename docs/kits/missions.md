@@ -76,11 +76,14 @@ From [Car radio](../maker-kit.md#car-radio):
 
 2 games use it (`node scripts/examples.mjs gs.missions` lists them). The shortest:
 
-`src/games/long-shadow.js` (Long Shadow, village, 4148 lines):
+`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
 
 ```js
 const { Solid } = gs.characters;
 const { Mission } = gs.missions;
+// …
+    if ((mid === 'm1' && !mission.flags.extract) || (mid === 'm5' && !mission.flags.relocate)) return null;
+    const list = mission.nests, i = list.indexOf(nestId);
 // …
         if (s.route) { const r = s.route[s.ri]; if (Math.hypot(r[0] - s.x, r[1] - s.y) > .2) { const d = Math.hypot(r[0] - s.x, r[1] - s.y), k = Math.
         if (s.sending) { s.send += dt; if (s.send > 60) mission.fail('The call went through. The column is coming.'); }
@@ -99,26 +102,32 @@ const { Mission } = gs.missions;
 // …
       if (car && car.on && !car.stopped) {
         if (car.x < 30) { car.stopped = true; mission.fail('The armoured car reached the bridge.'); }
-// …
-      // losing
-      if (me.dead || me.hp <= 0) mission.fail('Wren is down.');
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
 
 ```js
 const { Impacts, Particles3D } = gs.fx3d;
 const { WorldSave } = gs.missions;
 // …
     shots = new Shots({ gravity: 0, push: 12, link: false });
-    worldSave = new WorldSave(api, { every: 10, link: false });
+    worldSave = new WorldSave(api, { every: 10, link: false, slots: 0 });
 // …
-        saveWired = true;
-        worldSave.keep(
+    stamps.add(district);
+    worldSave.soon(.1);
 // …
-      }
-      worldSave.load();
+      scoreMusic?.sting('win');
+      worldSave?.now(true);
 // …
-      lastDistrictName = nextDistName;
-      worldSave.update(sdt);
+    camRig?.shake(0.6);
+    worldSave?.now(true);
+// …
+    sounds.click();
+    worldSave?.soon(0.5);
+// …
+    awardRep(job.rep, `+${job.rep} REP · +$${pay}`, '#68f8c4');
+    worldSave.now();
+// …
+        updateAtmosphere(0, true);
+        worldSave?.soon(0.1);
 ```

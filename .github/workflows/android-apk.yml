@@ -47,6 +47,8 @@ jobs:
         run: node scripts/qnn-pin.mjs --check
 
       - name: Build the web app
+        env:
+          GS_RELEASE: '1'
         run: npm run build
 
       - name: Copy it into the Android project
@@ -63,6 +65,9 @@ jobs:
           ls -l game-scroll.apk
           # Qualcomm's NPU libraries are never in our APK: it downloads them when a game first wants them (plugins/npu QnnRuntime.java)
           if unzip -Z1 game-scroll.apk | grep libQnn; then echo "::error::QNN libraries in the APK (above)"; exit 1; fi
+
+      - name: Check the packaged catalogue reader and Play Games configuration
+        run: node scripts/release-status.mjs game-scroll.apk ${{ github.ref == 'refs/heads/main' && '--publishing' || '' }}
 
       - uses: actions/upload-artifact@v7
         with:

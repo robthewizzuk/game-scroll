@@ -234,12 +234,14 @@ function make(api) {
 }
 ```
 
-- `api.save(data)` replaces the save. `data` must be JSON (numbers, strings, booleans, arrays,
-  plain objects) and at most 8 KB as JSON text. It returns `false`, and saves nothing, if not.
+- `api.save(data)` accepts up to 8,192 UTF-8 bytes of JSON. `true` means the current session has
+  accepted the turn. Local storage and cloud sync can still be pending. A rejected write returns
+  `false`. See [saving and recovery](save-reliability.md).
 - `api.load(fallback)` returns a fresh copy of the save, or `fallback` when there is none.
-- `api.clearSave()` deletes it.
+- `api.clearSave()` records a deletion. An unreadable or newer save or a failed migration
+  blocks both writes and deletes until the slot can safely be read.
 - A game can only see its own save. Saves ride along in the player's Game Center / Play Games cloud
-  save, so they follow the player to a new phone. If two phones saved, the newer save wins.
+  save when [cloud sync](cloud-sync.md) succeeds. The merge preserves the newer schema.
 - Save at moments that matter (a level cleared, game over), not every frame.
 - Best scores and credits are already saved by the app: don't keep them in your save.
 
@@ -268,7 +270,8 @@ export default {
 ### A bigger save that stays on the phone
 
 For things too big for the cloud save that wouldn't be missed on a new phone (a world the player
-built, drawings, recorded runs to race against) there is a second slot, up to 512 KB of JSON:
+built, drawings, recorded runs to race against) there is a second slot of 524,288 UTF-8 bytes.
+Read it before writing it. An accepted write goes to the database asynchronously.
 
 ```js
 function make(api) {
@@ -465,6 +468,19 @@ tune.start(); tune.speed(1.2); tune.stop();
 
 Every control takes `down(x, y, id)`, `move(x, y, pressed, id)`, `up(x, y, id)`, just like your game,
 so you can pass input straight through. Fingers are tracked by id, so two thumbs work together.
+
+Use [`ActionMap`](action-maps.md) to name the action behind each input. Bind a stick or button, keys,
+a controller or a motion signal, then call `actions.update(dt, gs.pad.pad())` once per game tick.
+Read `actions.pressed('jump')` for a tap or `actions.read('walk').x` for an axis. Return `actions`
+on the game so checks can sample it. Use `actions.setContext('menu')` when the same controls change jobs.
+For a [remap](action-maps.md#remap-a-move), `actions.bind(name, binding)` replaces the whole binding.
+If the game also tracks an unfinished drag, pass `{ onReset: dropDraft }` to the constructor. The map
+calls it synchronously on a binding replacement, context change or reset.
+
+An interrupted touch calls `cancel(id)` instead of `up`. On pause, blur or exit, `cancel()` drops all inputs.
+Clear any charge or pending move here, without firing it. Call `actions.cancel(id)` and `actions.reset()`
+from your game's cancellation and reset handlers. A `twoThumb` layout can opt into the left-handed setting
+with `{ handed: true }`. Base your hints on `pad.mirrored` and call `pad.layout(w, h)` after a resize.
 
 ```js
 // one stick that appears wherever the thumb lands
@@ -735,6 +751,65 @@ update(dt) { crowd.update(dt); }                             // read bat.x, bat.
 - `Brain(start, { state: { enter, update(dt), exit } })`: `go(name)`, `is(name)`, `time` in the state.
 - All of Yuka is there as `gs.ai.YUKA` (fuzzy logic, goals, vision cones, nav meshes).
 
+### Actor budgets
+
+Use `gs.ai.ActorBudget` to spread optional work across ticks. For a village of couriers, let a few
+choose a new route on each tick. Move everyone along their current route every tick. Do the same
+for scoring, collisions, clocks and other rules.
+
+```js
+const { ActorBudget, Crowd } = gs.ai;
+// In reset(), with the player, depot and NavGrid ready
+const budget = new ActorBudget({ name: 'Couriers', paths: 2, perception: 6 });
+const couriers = new Crowd({
+  budget,
+  near: a => Math.hypot(a.x - player.x, a.y - player.y) < 160,
+  perceive(a) {
+    a.tag.waiting = parcels.some(p => Math.hypot(p.x - a.x, p.y - a.y) < 40);
+    return a.tag.waiting ? 'parcel nearby' : 'return to depot';
+  },
+});
+for (const q of starts) couriers.add(q.x, q.y, { tag: {} }).hunt(depot, nav);
+// In update(dt)
+couriers.update(dt);
+```
+
+Each crowd owns one budget. A call to `crowd.update(dt)` still moves every agent. The budget limits
+`hunt` route refreshes and optional `perceive` callbacks. `wantsPerception(agent)` can skip a request.
+Nearby agents have a three-tick head start. Older requests then go first, with ties broken by stable
+agent ID. A queued agent follows the last route until its turn, and a fresh query uses the current
+goal. A missing route keeps the existing direct approach. To wait for a route instead, use the
+standalone form below. Existing crowds without a budget keep their usual update schedule.
+
+```js
+// In reset(), each walker has a unique id and a destination.
+const work = new gs.ai.ActorBudget({ paths: 2, distant: 8, every: 4 });
+const jobs = {
+  near: a => Math.hypot(a.x - player.x, a.y - player.y) < 160,
+  wantsPath: a => a.needsRoute,
+  path(a) {
+    a.route = nav.path(a.x, a.y, a.to.x, a.to.y);
+    a.needsRoute = !a.route;
+    return { route: a.route, decision: a.route ? 'walk' : 'wait', fallback: a.route ? '' : 'wait' };
+  },
+  show: (a, elapsed) => a.sprite.advance(elapsed),
+};
+// In update(dt)
+work.update(dt, walkers, jobs);
+```
+
+Use one `work.update` for that group each simulation tick. Give each actor a unique integer or
+short string `id` that stays with it. On the next tick a missing actor or a withdrawn request leaves
+the queue. The order is perception, paths and finally display. The default limits are eight perception
+calls and two path calls per tick. `show` runs every tick for nearby actors (everyone if `near` is
+omitted). Distant actors get at most 16 display updates in total per tick, each actor at most once
+every four ticks. Their `elapsed` includes skipped time. `work.detail(4, 8)` lowers distant display
+cost without affecting either query queue. `work.clear()` starts a new round.
+
+Keep these callbacks synchronous. A job can return a short decision string, an array of route
+points or `{ decision, route, blocked, fallback }` for Studio. The game keeps the actual outcome.
+Studio measures time and copies at most 12 points per route. Only tick counts and IDs affect the
+queue order. For reproducible runs use a fixed tick and deterministic callbacks.
 
 ### Behaviour trees and wants
 
@@ -1097,9 +1172,10 @@ icon(c, 'key', x, y, 16, { pixel: true, color: PAL[3] });           // hard pixe
 
 ## Game controllers
 
-A pad already works in every game: the d-pad and left stick are the arrow keys, A is Space, B is
-`x`, X is `z`, Y is `c`, Start pauses. In the feed, A plays and up / down move between games. For
-analog control:
+By default, the D-pad and left stick send arrow keys. An active `leftStick` binding on the game's
+[action map](action-maps.md) takes the stick directly. The D-pad keeps sending arrows.
+A sends Space, B sends `x`, X sends `z`, Y sends `c` and Start pauses. In the feed, A plays and
+up / down move between games. You can also read the analogue values directly.
 
 ```js
 const { pad, pads, rumble } = gs.pad;
@@ -2023,11 +2099,20 @@ and effects. `TopDown` is eight-way walking that slides along walls.
 `cam.update(dt, hero)`, then draw the world between `cam.begin(c)` and `cam.end(c)`; `cam.layer(c,
 .3, drawHills, { repeat: [W, 0] })` for parallax; taps go through `cam.toWorld(x, y)`.
 
+For [framing guides](animation-cues.md), make `new gs.camera2d.FrameGuide(W, H, { score: api.scoreArea(), thumbs })`.
+Its `safe` rectangle stays below the score badge and clear of the controls. Use `guide.frame(subjects)`
+to plan a 2D shot and `guide.draw(c, projected)` to check it.
+
 ## Animation, dialogue and replays
 
 `gs.anim.Animator` keeps track of which frame to draw: states with `frames`, `fps`, `loop`, `then`
 (where a one-shot goes next) and `events` on frames (`on('step', ...)`). Pick the state each frame
 with `anim.update(dt, 'run')` or play one with `anim.play('punch')`.
+
+Use [`gs.anim.Cues`](animation-cues.md) to attach timed markers to a sprite state, a bone clip, a pose
+or a cutscene. Supply the track as `cues` and the clip advances it for you. A marker has an `id`
+and an `at` time in seconds. Add `until` to make a range. For an optional sound caption, add
+`caption` to that range and call `hud.caption(c, cues, box)` in your draw function.
 
 `gs.story.Story(script)` runs a conversation written in ink (inklestudios.com/ink): `next()` gives
 `{ text, tags, choices }`, `choose(i)`, `vars` for ink variables, `ended`. `Typewriter` reveals the
@@ -3199,6 +3284,11 @@ frame; change `wind.x`, `wind.z` any time. `impostor(geometry, material)` bakes 
 a tree: a few crossed cards with pictures of the real tree, lit live. Use it as the last `gs.props`
 level: `lod: [[90, mid], [240, imp.geometry, imp.material]]` (a level can have a material of its own).
 
+**Distant walkers** (`gs.city`). Parcel Dash opts into `new City(view, { farPoses: true })`. In a crowd
+with more than three full people, a calm walker well outside the picture and over 11 metres from the
+camera and player may skip one pose. The view catches up before drawing a newly visible walker.
+Movement and reactions run as usual. Leave this off for games that read individual joint positions.
+
 **Cities** (`gs.city`, 3D): `new City(view, { seed, blocks: 6, style: 'downtown' | 'oldtown' | 'harbour' | 'suburb' })`
 makes a made-up city from a seed: streets and junctions with traffic lights, buildings with lit windows,
 shops, roof tanks and fire escapes, parks, trees and lamps, cars that keep to their lanes, stop at
@@ -3263,6 +3353,13 @@ momentum, and moving focus with arrows or a controller (`key()`), and sends `tap
 and `back` events. `ui.each((node, box) => ...)` hands you every visible box with its state
 (`pressed`, `focused`, `press` for a bounce, your own `data`) and you paint it however your game
 looks. `wrap(c, text, width)` splits text into lines.
+
+For [accessible canvas controls and translated labels](accessible-hud.md), make a `gs.ui.Hud(api, { messages })`
+and return it as `hud` on the game. Use `hud.safeBox(W, H)` to keep clear of the score. Draw with
+`hud.label(c, hud.text('hint'), box)` to respect the player's text size. Call `hud.set(regions, status)`
+when a control or the game state changes. Each region has an id, a name, a game-space box and a callback
+for the same move a touch would make. The list order is the focus order. The host exposes only the playing
+card's controls. These helpers work independently of Yoga.
 
 **An on-screen keyboard** (`gs.ui.Keyboard`, ready at once): for a game where the player types a name, a word or a
 prompt for `gs.models.generate`. Give it a box in game units (`Keyboard.height(w)` is a good height for a width) and
@@ -3461,6 +3558,10 @@ stunned, inside a box), `mixer.voices(48)` (how many sounds at once: 32). `mixer
 stands in, for effects and voices only: `new Ears({ level })` sets it from the level by itself, or set
 it for a place you know (`{ tail: 3.5, wet: .4 }` is a cathedral). It all goes back to normal when the round ends.
 
+To make a temporary change, use `const restore = mixer.push({ volume: { music: .35 }, muffle: .2 })`.
+Call `restore()` on both completion and interruption. Presets can overlap and finish in any order.
+`mixer.settings()` gives a copy of the current game mix.
+
 **Speech** (`gs.sound.say('Watch out!', { pitch, rate, lang })`): characters talk with the phone's own
 voices (no sound files; iPhone and Android speech, the browser's on the web). It returns a promise
 that ends when the line is said, dips the music while it talks, follows the player's mute and stops
@@ -3563,6 +3664,18 @@ first; on WebGPU hundreds cost no draws, as boxes in the lamps' grid), `v.causti
 and caves pick up the colour of their walls and windows (several blend as the camera, or
 `v.probeAt`, moves; bake once after building the level: it returns a promise and joins a frame or two later), `v.bounce(box)` adds bounce light over a level (a grid of probes: a red wall tints the floor, light from a door fills a room; WebGL and WebGPU), `v.room(box)` gives shiny things in a room box-projected reflections of that room, `v.detail(meshes)` asks for cluster detail on meshes under 8,000 triangles (big meshes get it by themselves, still or moving, copies, several materials, cut-outs, skinned and morphing: each part is drawn only as finely as shows, see docs/nextgen-3d.md; `v.detail(meshes, false)` draws them whole), what is fully hidden behind other things is left out of the frame by itself (occlusion culling, from the last frame's own depth: nothing to list; `mesh.userData.noOcclude = true` always draws a mesh, and `v.occluders(boxes)` adds big solid boxes of your own, as `gs.city` does for its buildings), and `v.shafts = 1` adds sun shafts streaming
 past whatever blocks the sky (not on the lowest tier).
+
+For a room built from planes and boxes, `const bounce = v.surfaceBounce?.({ sun, spacing: .6 })`
+lets you use `bounce?.add(floor).add(wall, { face: '+z' }).block(crate)`. Here the floor is a plane
+and the wall is a box. Each needs its own standard material. Camera movement reuses the result
+on WebGL and WebGPU. [Light on fixed surfaces](nextgen-3d.md#light-on-fixed-surfaces) explains
+the setup cost, limits and using a shallow glowing fluid as a light source.
+
+For light that changes during play, `v.liveBounce = 'screen'` adds diffuse bounce from visible surfaces
+on WebGPU high and ultra. Keep the room playable with direct or baked light alone. For a streamed
+game use `if (gs.hd.HD.screenBounce) v.liveBounce = { kind: 'screen', strength: .8, radius: 4 };`
+so older apps keep their usual lighting. `radius` is the reach in scene units. Call `v.cut()` after
+a camera jump. [Next Gen lighting](nextgen-3d.md) covers the other choices and their cost.
 
 ## Fixed game tick
 
@@ -3981,7 +4094,8 @@ update(dt) { camp.on = lit; gas.wind.x = 1.5; gas.update(dt);
   fast it moves), `gas.sees(ax, ay, az, bx, by, bz)` (how much can be seen through the smoke between two
   points, 1..0: can the guard see you?), `gas.smokeIn(box)` (how smoky a room is), `gas.glow`
   (`{ x, y, z, power }`: where its fire is and how much of it, for a light of your own),
-  `gas.backend` (`'gpu'` or `'cpu'`). On WebGPU the answers are a few frames old and four cells coarse.
+  `gas.backend` (`'gpu'` or `'cpu'`). WebGPU answers trail play by a few frames. `smokeAt()` and
+  `sees()` use averages over 2 × 2 × 2 cells. Other questions use 4 × 4 × 4 cells.
 - Make the gas once, with the scene, and `clear()` it in `reset()`. Keep the box no bigger than the
   smoke needs: the cells get bigger with the box. View: an `HDView` (Next Gen, Board) for the WebGPU
   version; in a Console or AR view it runs the smaller one.
@@ -4001,6 +4115,8 @@ update(dt) { camp.on = lit; gas.wind.x = 1.5; gas.update(dt);
 let go of when they are not. Use it for levels a game should build only once the player picks one (a
 campaign's missions, the inside of a house), for a world bigger than a phone can hold at once (squares of
 it made round the player as they walk, and freed behind), and for ground in tiles that are finer close by.
+Check `r.signal.aborted` before publishing the result of background work. Releasing a part or
+abandoning its build cancels that signal.
 
 ```js
 const { Regions } = gs.regions;
@@ -4865,6 +4981,10 @@ update(dt) { clock.update(dt); town.update(dt); folk.update(dt); night.update(dt
   do: 'work' }, ...] }`). Read `doing`, `moving`, `inside` (a building id: indoors), `x`, `z`, `turn`.
   `folk.hold(person, 6, hero)` stops one to talk, `folk.near(x, z, r)`, `folk.at(building)`, `folk.of(job)`.
   After a wait everyone is where the clock says.
+- To limit distant rendering, give `gs.town.Folk` its own `budget: new gs.ai.ActorBudget({ distant: 8, every: 4 })`
+  and a `near` function such as `p => Math.hypot(p.x - hero.x, p.z - hero.z) < 20`. Conversations and changes
+  of visibility update immediately. A distant person's displayed position and ground height may wait.
+  Their actual position, schedule, shop hours and arrival events still update every tick. See [Actor budgets](#actor-budgets).
 - Sleep and wait: `folk.rest('dawn', hero)` gives `{ ok, done }`, or `{ ok: false, why: 'danger' }` with a monster
   within 30 m. Fade the screen while `clock.waiting`.
 - Shops: `open` by their hours and their keeper (shut while the keeper is away or hiding), `buy(id, n, wallet,

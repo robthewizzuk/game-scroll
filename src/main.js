@@ -21,21 +21,25 @@ import { checkTrophies } from './kit/trophies.js';
 import { services } from './kit/services.js';
 import { initWallet, toast, shopHTML, bindShop } from './kit/wallet-ui.js';
 
-import { haptic, want } from './kit/device.js';
+import { haptic, deviceSession } from './kit/device.js';
 import { pollPads } from './kit/gamepad.js';
 import { padNav } from './padnav.js';
 import { computer } from './kit/speed.js';
-import { stopAll, pauseAll, resumeAll, ownedBy, release } from './kit/cleanup.js';
+import { stopAll, pauseAll, resumeAll, lifetime, ownedBy, ownedRound, drawGame, releasePass, release } from './kit/cleanup.js';
 import * as slices from './kit/slices.js';
-import { stats as jobStats } from './kit/jobs.js';
-import { tickRate, runTicks, beforeDraw, resetTicks } from './kit/tick.js';
+import { stats as jobStats, withJobOptions } from './kit/jobs.js';
+import { tick, tickRate, runTicks, beforeDraw, resetTicks } from './kit/tick.js';
 import { getready, waiting as kitsWaiting, Steady } from './kit/getready.js';
-import { startPart, startDone, starts as startList } from './starts.js';
+import { syncHud } from './hud-host.js';
+import { playInput } from './play-input.js';
+import { cardTiming, shown, playPressed, markPlay, gateTrace, finishStart, drawn, playTraces } from './first-play.js';
+import { startFrame, startPart, startDone, starts as startList } from './starts.js';
 import { hitchFrame, hitches as hitchList } from './hitches.js';
 import { hitchNote } from './kit/hitchnotes.js';
 // Things a game may leave running (music, the camera for face tracking, motion moves): stopped when a round ends or the player leaves.
 const stopKits=stopAll;   // every kit registers its own stop (src/kit/cleanup.js)
 import { remote } from './remote.js';
+import { versionGame, gameVersion } from './game-version.js';
 import { openSettings } from './settings.js';
 import { nativeARProbe, nativeARSupported } from './kit/native-ar.js';
 import { hearts } from './hearts.js';
@@ -65,7 +69,7 @@ import { desktop, consoleMode } from './desktop.js';
 import { startHandheld } from './handheld.js';
 import { WEB, appOnly, getAppHTML, webHint } from './web.js';
 import { update } from './update.js';
-import { onGpuLoss, gpuMending, glStats, webgpu as webgpuNow, gpuWait, gpuPending, GPU_AT_PLAY } from './kit/gpu.js';
+import { onGpuLoss, gpuMending, glStats, webgpu as webgpuNow, gpuWait, gpuPending, setGpuPick, GPU_AT_PLAY } from './kit/gpu.js';
 import { covers } from './covers.js';
 import { PIPES, primePipes, releasePipes, playingPipes, pipeStats, pipeNotes, savePipes, forgetPipes } from './kit/pipes.js';
 import { TEXTS, textStats, saveTexts, forgetTexts, textsRead, peekTexts, _t as textsInside } from './kit/texts.js';
@@ -80,9 +84,10 @@ import BUNDLED,{fresh as FRESH} from 'virtual:bundled-games';
 const GAMES = BUNDLED.filter(g => g && g.id && g.make).map(g => ({ likes: 300 + hash(g.id) % 6000, ...g }));
 const STREAM = remote.enabled;
 perf.versionOf = id => STREAM ? remote.version(id) : '';   // reports say which version of a game's file they are about
-const playable = g => STREAM ? remote.def(g) : g;   // null while a streamed game is still downloading
+let feedOwner = {};
+const playable = (g,owner=feedOwner) => STREAM ? remote.def(g, owner) : g;   // null while a streamed game is still downloading
 let booted = false;
-if (STREAM) remote.init(meta => { const g = { likes: 300 + hash(meta.id) % 6000, ...meta }; GAMES.push(g); return g; },
+if (STREAM) await remote.init(meta => { const g = { likes: 300 + hash(meta.id) % 6000, ...meta }; GAMES.push(g); return g; },
   (added, updated) => { if (booted) catalogueChanged(added, updated); });
 // The phone and driver steering list (src/steer.js): what this device is kept off (WebGPU, HDR, ray tracing...),
 // matched once at start, from the saved catalogue's list or the app's own. The 3D kit waits for it before it makes
@@ -93,6 +98,7 @@ startSteer(STREAM ? remote.steer() : null, BUILD, engine()).then(st => { if (boo
 const feed=document.getElementById('feed');
 startHandheld(feed);   // (the desktop app: on a handheld, mouse swipes on the feed and Settings › Check this handheld: src/handheld.js)
 let slides=[],active=null,filter='all',lastId=null,io,solo=false;   // (solo, tests: the game picked with __gs.only(id, true) goes on one card, not six)
+deviceSession.active=()=>speed.offscreen?null:active;
 // Guest: while the phone test tour's bot plays (src/tour.js; the driver is further down), nothing it does
 // is kept. Cards made meanwhile get saves and brains that go nowhere (guest is the function that makes
 // them), and a round pays no credits, sets no best, sends no score or play stats and teaches no brain.
@@ -104,7 +110,10 @@ let guest=null;
 // on this phone. The first time there is nothing to go by, so the bar eases along and never quite fills.
 const LOADS=store.get('gs_loads',{});
 const loadFrac=s=>{const n=s.passes||0,of=LOADS[s.def.id];return Math.min(.96,of>1?n/of:1-Math.exp(-n/6))};
-const loadDone=s=>{const n=s.passes||0;s.passes=0;if(n<2||LOADS[s.def.id]===n)return;LOADS[s.def.id]=n;const k=Object.keys(LOADS);if(k.length>400)delete LOADS[k[0]];store.set('gs_loads',LOADS)};
+const loadDone=s=>{
+  if(s.starting)startFrame(s);   // time waiting for the next frame separately from making the game
+  const n=s.passes||0;s.passes=0;if(n<2||LOADS[s.def.id]===n)return;LOADS[s.def.id]=n;const k=Object.keys(LOADS);if(k.length>400)delete LOADS[k[0]];store.set('gs_loads',LOADS);
+};
 // Makes the game. A game whose kit is still loading (the physics engine is a few MB, so it loads the
 // first time it's needed) throws an error carrying e.kitLoading: show a "loading" screen until it's in,
 // then make the game again. A kit that fails to load, or a game that throws while it's being made or
@@ -117,8 +126,8 @@ const stubGame=(s,msg,what='')=>({reset(){},update(){},draw(c){const w=s.w||s.de
 // builder that has used the frame's share stops the pass, like a library that isn't in yet, and the next
 // pass gets what is already built straight back. A pass that is stopped must leave nothing of the game
 // behind (a game that keeps its world between makes, `if (!view) setup()`, would find it half built), so
-// each pass runs on a fresh copy of the game's file, and the copy that reaches the end is the game from
-// then on: KEPT has its make(), and cards of the game made later share what it built, as they always did.
+// each pass runs on a fresh copy. A successful card keeps this copy through
+// s.game until it leaves the feed. The catalogue must not retain its world.
 const SLICED=new Set(['nextgen','ar','board']);
 // A card's next pass waits while the feed is being swiped (a finger on it, or still moving): each pass is a few
 // milliseconds of building every frame, and the 3D cards loading below kept at it all through a swipe past them.
@@ -128,7 +137,6 @@ function whenStill(fn){const go=()=>{if(settling())setTimeout(go,100);else fn()}
 const passWhen=(s,fn)=>s.starting?fn():whenStill(fn);
 // the milliseconds of each frame the making of a game may take under its loading screen (the bar's sheen moves on its own)
 const WAKE_SHARE=40;
-const KEPT=new WeakMap();   // definition -> make() of the copy that finished loading
 const BUSY=new WeakMap();   // definition -> the promise of work a card of it left with the workers, while it is out
 function joinWork(def,more){
   const also=BUSY.get(def);
@@ -140,16 +148,16 @@ function joinWork(def,more){
 }
 let copies=0;
 // a fresh copy of the game's file: its definition, a promise of it (the test build fetches the file again), or null
-const freshCopy=def=>{try{return(STREAM?remote.fresh(def.id):FRESH[def.id]?.(++copies))||null}catch(e){return null}};
+const freshCopy=def=>{try{return(STREAM?remote.fresh(def):FRESH[def.id]?.(++copies))||null}catch(e){return null}};
 // slice false: a game swapped in mid-round by hot reload is made in one go, so the round it was in can be put back
 function bootGame(s,slice=true){
-  s.failed=null;resetTicks(s);
+  s.failed=null;resetTicks(s);markPlay(s,'making');
   // a 3D game is made once the shared WebGPU renderer is (made on the first Play: GPU_AT_PLAY), so its kits pick the right one
   const dev=usesHD(s.def)?gpuWait():null;
   if(dev){const turn=s.turn=(s.turn||0)+1;s.loading=true;s.what='Graphics';s.game=stubGame(s,'Loading…',s.what);dev.then(()=>{if(s.dropped||s.turn!==turn||s.asleep)return;s.what='';bootGame(s,slice);s.dirty=true;renderOverlay(s)});return}
   s.passes=(s.passes||0)+1;
-  const turn=s.turn=(s.turn||0)+1,kept=KEPT.get(s.def);   // (turn: a pass that was asked for before this one is out of date)
-  if(slice&&!kept&&SLICED.has(s.def.era)){
+  const turn=s.turn=(s.turn||0)+1;   // (turn: a pass that was asked for before this one is out of date)
+  if(slice&&SLICED.has(s.def.era)){
     const f=freshCopy(s.def);
     if(f&&f.then){
       s.loading=true;s.game=stubGame(s,'Loading…',s.what||'');
@@ -158,11 +166,12 @@ function bootGame(s,slice=true){
     }
     if(f&&typeof f.make==='function'){makeGame(s,f.make,true,slice);return}
   }
-  makeGame(s,kept||s.def.make,false,slice);
+  makeGame(s,s.def.make,false,slice);
 }
 // One pass of make() + reset(). fresh: on a copy of the game's file that nothing else has seen, so the
 // kit's builders may stop it; otherwise it runs to the end (work can still be left with the workers).
 function makeGame(s,make,fresh,slice){
+  s.replay=null;
   // (a game being played leaves a loading neighbour a smaller share of each frame)
   // (a game being made under its own loading screen takes most of each frame: nothing else is moving, and the wait is the player's)
   if(slice)slices.begin(s,s.starting?(s.def.progressiveStart?100:WAKE_SHARE):active&&active!==s&&(active.state==='playing'||active.starting)?3:6,!fresh);else slices.forget(s);
@@ -170,9 +179,9 @@ function makeGame(s,make,fresh,slice){
     // (a game made again after "Loading…" is a new game: tell it the size its card already has, as fit() told the first.
     // Always, even the game's own w x h: most games keep their size in the file, outside make(), so a card made after
     // one that grew (an unfolded Fold, a wide window) would otherwise still draw at the size that card had)
-    ownedBy(s,()=>{s.game=make(s.api);s.game.reset();if(s.w&&s.game.resize)s.game.resize(s.w,s.h)});
+    ownedBy(s,()=>{s.game=make(s.api);ownedRound(s,()=>s.game.reset());if(s.w&&s.game.resize)s.game.resize(s.w,s.h)});
+    markPlay(s,'made');
     let more=slices.end(s,true);
-    if(fresh)KEPT.set(s.def,make);
     // (another card of this game may have left work with the workers that this one shares: wait for that too)
     more=joinWork(s.def,more);
     if(s.waking)s.justMade=!!s.starting||s.rested==='made';   // (made by resting on its card: made and reset, and no round since)
@@ -186,7 +195,7 @@ function makeGame(s,make,fresh,slice){
   }catch(e){
     slices.end(s,false);
     if(e&&e.kitLoading){
-      release(s);   // what the unfinished pass started (a physics world, a sensor) is let go now, not when the card leaves
+      releasePass(s);   // what the unfinished pass started (a physics world, a sensor) is let go now, not when the card leaves
       s.loading=true;s.what=e.what||'';s.game=stubGame(s,'Loading…',s.what);
       const turn=s.turn;
       const next=()=>{if(s.dropped||s.turn!==turn)return;bootGame(s,slice);s.dirty=true;renderOverlay(s)};
@@ -208,7 +217,7 @@ function holdGame(s,more){
 function gameFault(s,e){console.error(s.def.id,e);perf.error(e,s.def.id);broken(s,'This game hit a problem.')}
 function broken(s,why){s.waking=false;dropReady(s);if(isFull(s))leaveFull();if(s.state==='playing')try{gameOver(s)}catch(_){}try{s.game?.dispose?.()}catch(_){}release(s);s.loading=true;s.failed=why;s.game=stubGame(s,'Tap to try again');s.dirty=true;if(s.state!=='ready'){s.state='ready';s.el.classList.remove('playing','over');feed.classList.remove('locked')}renderOverlay(s)}
 // A new round: false (and the card shows the problem) if the game threw.
-function resetGame(s){resetTicks(s);try{ownedBy(s,()=>s.game.reset());return true}catch(e){if(e&&e.kitLoading){resetLater(s,e);return false}gameFault(s,e);return false}}
+function resetGame(s){s.replay=null;resetTicks(s);try{ownedRound(s,()=>s.game.reset());return true}catch(e){if(e&&e.kitLoading){resetLater(s,e);return false}gameFault(s,e);return false}}
 // reset() asked for a lazy part or a sculpt that isn't in yet (a mission's people, when the next round is another
 // mission's: Play again after mission 1): the card says "Loading…" until it is in, and the game is reset again, as
 // a card being made waits (makeGame). The game itself is kept: a stand-in draws the wait. Play's loading screen
@@ -242,11 +251,12 @@ function makeSlide(def){
     </div>`;
   const s={def,el,canvas:el.querySelector('canvas'),screen:el.querySelector('.screen'),overlay:el.querySelector('.overlay'),scoreEl:el.querySelector('.score'),
     state:'ready',score:0,overAt:0,dirty:true,w:def.w,h:def.h};
+  cardTiming(s,STREAM?remote.takeTiming(def.id):null);
   s.ctx=s.canvas.getContext('2d');
   // a pocket game draws on its own small canvas, one canvas pixel per game pixel; present() copies that up to the card
   if(isPixel(def)){s.out=s.ctx;s.lcd=lcdOf(def);s.off=document.createElement('canvas');s.off.width=def.w;s.off.height=def.h;s.ctx=s.off.getContext('2d',s.lcd&&s.lcd.ghost?{willReadFrequently:true}:undefined)}
   s.api={
-    score:n=>{s.score=n;badge(s,n);if(def.goal&&n>=def.goal)win(s)},
+    score:n=>{if(!Number.isFinite(n))return;s.score=n;badge(s,n);if(def.goal&&n>=def.goal)win(s)},
     over:()=>gameOver(s),
     win:()=>win(s),                                     // for games with a natural win (cleared the board, etc.)
     has:id=>!!(s.run&&s.run.items.has(id)),             // is this shop item active for the current run?
@@ -270,13 +280,23 @@ function makeSlide(def){
     rerank();qaToast(`Hidden: ${def.title}`,()=>{setRating(def.id,was);rerank()});goNext(s)};
   el.querySelector('.nextbtn').onclick=()=>goNext(s);
   el.querySelector('.sharebtn').onclick=async()=>{haptic('light');const r=await shareGame(def,best(def.id));if(r==='copied')toast(el,'Link copied','info')};
-  s.overlay.onclick=e=>{if(Date.now()-s.overAt<550)return;startGame(s)};
+  s.overlay.onclick=e=>{
+    if(Date.now()-s.overAt<550)return;
+    if(e.target.closest('.daily-route'))playRoute(s);
+    else startGame(s);
+  };
   // pointer input
   const at=(e,r)=>[(e.clientX-r.left)/r.width*s.w,(e.clientY-r.top)/r.height*s.h],pt=e=>at(e,s.canvas.getBoundingClientRect());
   // Multi-touch: each finger is tracked by its pointer id, passed to the game as the last argument
   // (down(x, y, id), move(x, y, pressed, id), up(x, y, id)). One-finger games can ignore it.
-  const held=new Set();s.ahead=new Map();
-  s.canvas.addEventListener('pointerdown',e=>{if(s.state!=='playing')return;held.add(e.pointerId);lastGameInput=performance.now();soundtrack.tap();try{s.canvas.setPointerCapture(e.pointerId)}catch(_){}e.preventDefault();s.game.down&&s.game.down(...pt(e),e.pointerId)});
+  s.ahead=new Map();
+  const input=s.input=playInput(s),held=input.pointers;
+  s.canvas.addEventListener('pointerdown',e=>{
+    if(s!==active||!input.live())return;
+    lastGameInput=performance.now();soundtrack.tap();
+    try{s.canvas.setPointerCapture(e.pointerId)}catch(_){}
+    e.preventDefault();input.down(...pt(e),e.pointerId);
+  });
   // Finer touch (touch: 'fine' in the definition): a screen reads a finger more often than it draws (often
   // 240 times a second), and the browser hands over one move per refresh with the readings in between tucked
   // inside it. A game that asks gets every one of them while a finger is down, oldest first, so drawn lines
@@ -285,7 +305,7 @@ function makeSlide(def){
   // the last move's distance as a speed. Where the browser also guesses where the finger is heading, the
   // guess for the next refresh is kept for api.ahead(id), to draw the tip of a line under the finger.
   s.canvas.addEventListener('pointermove',e=>{
-    if(s.state!=='playing')return;const pressed=held.has(e.pointerId);if(pressed)lastGameInput=performance.now();
+    if(s!==active||!input.live())return;const pressed=held.has(e.pointerId);if(!pressed&&e.pointerType==='touch')return;if(pressed)lastGameInput=performance.now();
     const r=s.canvas.getBoundingClientRect();
     if(pressed){
       let pr=null;try{pr=e.getPredictedEvents?.()}catch(_){}
@@ -293,11 +313,11 @@ function makeSlide(def){
     }
     if(!s.game.move)return;
     let all=null;if(pressed&&s.def.touch==='fine')try{all=e.getCoalescedEvents?.()}catch(_){}
-    if(all&&all.length>1){for(let i=Math.max(0,all.length-FINE);i<all.length;i++){if(s.state!=='playing')break;s.game.move(...at(all[i],r),true,e.pointerId)}}
-    else s.game.move(...at(e,r),pressed,e.pointerId);
+    if(all&&all.length>1){for(let i=Math.max(0,all.length-FINE);i<all.length;i++){if(s.state!=='playing')break;input.move(...at(all[i],r),true,e.pointerId)}}
+    else input.move(...at(e,r),pressed,e.pointerId);
   });
-  const up=e=>{s.ahead.delete(e.pointerId);if(!held.delete(e.pointerId))return;if(s.state==='playing'&&s.game.up)s.game.up(...pt(e),e.pointerId)};
-  s.canvas.addEventListener('pointerup',up);s.canvas.addEventListener('pointercancel',up);
+  s.canvas.addEventListener('pointerup',e=>input.up(...pt(e),e.pointerId));
+  for(const type of ['pointercancel','lostpointercapture'])s.canvas.addEventListener(type,e=>input.cancel(e.pointerId));
   s.canvas.addEventListener('contextmenu',e=>e.preventDefault());
   el._s=s;
   el.querySelector('.caption').onclick=()=>openInfo(s);
@@ -356,16 +376,39 @@ function restWatch(s,now){
   if(on&&restAt&&now-restAt>REST.long&&!REST_LONG[s.def.id]){REST_LONG[s.def.id]=Math.round(now-restAt);store.set('gs_rest_long',REST_LONG)}
   restAt=on?now:0;
 }
+// A fresh owner on each visit. An old import can finish on returning to
+// the same card, so checking active alone would restart a second producer.
+function stopOpening(s,play=false){
+  if(!s.opening)return;
+  s.opening.release();
+  if(!play&&s.asleep)slices.forget(s);
+}
+function openingOwner(s){
+  if(s.opening?.alive)return s.opening;
+  const owner=s.opening=lifetime(s).child();
+  owner.onRelease(()=>{s.opening=null});
+  return owner;
+}
+// The early bundled read and the later rest timer can run on different
+// connections. Check before each speculative batch, including after imports.
+function canPrepare(){
+  const net=navigator.connection;
+  return !document.hidden&&memory.level<2&&!net?.saveData&&!/2g|3g/.test(net?.effectiveType||'');
+}
 function prepareOpening(s){
   // Once the card settles, start reading bundled pieces before Play. Avoid
   // speculative network work when data saving is on or a low-memory device.
-  if(s.asleep&&s.def.progressiveStart&&s.def.openingCast&&typeof __GS_CAST__==='object'&&!navigator.connection?.saveData&&!/2g|3g/.test(navigator.connection?.effectiveType||'')){
-    const here=()=>active===s&&!s.dropped&&s.asleep&&!s.starting&&!touches&&!document.hidden&&memory.level<2;
-    setTimeout(()=>{
+  if(s.asleep&&s.def.progressiveStart&&s.def.openingCast&&typeof __GS_CAST__==='object'&&canPrepare()){
+    const owner=openingOwner(s);
+    const here=()=>owner.alive&&active===s&&!s.dropped&&s.asleep&&!s.starting&&!touches&&canPrepare();
+    // Shared plans and paints can be in use on another card. Cancel the
+    // producer between jobs. The cache owns any already shared result.
+    const optional=fn=>owner.run(()=>withJobOptions({priority:'optional'},fn));
+    const timer=setTimeout(()=>{
       if(!here()||performance.now()-Math.max(scrollAt,touchAt)<150)return;
-      import('./kit/models/human.js').then(m=>m.prepareCast(s.def.openingCast(),here,true)).catch(()=>{});
+      import('./kit/models/human.js').then(m=>{if(here())return m.prepareCast(s.def.openingCast(),here,true,lifetime(s))}).catch(()=>{});
       if(s.def.openingVehicles)import('./kit/models/vehicles.js').then(({vehicle})=>{
-        if(here())vehicle.prepare(s.def.openingVehicles());
+        if(here())optional(()=>vehicle.prepare(s.def.openingVehicles()));
       }).catch(()=>{});
       if(s.def.openingStyle||s.def.openingProps)Promise.all([
         s.def.openingStyle&&import('./kit/city.js'),
@@ -379,14 +422,14 @@ function prepareOpening(s){
         while(here()&&!slices.loading()){
           slices.begin(s,4);
           let retry;
-          try{
+          try{optional(()=>{
             if(streets){city.City.prepareStreets([s.def.openingStyle]);streets=false}
             while(next<props.length){
               const [name,options]=props[next];
               models.prop(name,options);
               next++;
             }
-          }
+          })}
           catch(e){retry=e?.kitLoading}
           finally{joinWork(s.def,slices.end(s,true))}
           if(!retry)return;
@@ -394,11 +437,12 @@ function prepareOpening(s){
         }
       }).catch(()=>{});
     },180);
+    owner.onRelease(()=>clearTimeout(timer));
   }
 }
 function restLater(s){clearTimeout(readyT);if(REST.on&&s.asleep&&sleeps(s.def))readyT=setTimeout(()=>restOn(s),REST.ms)}
 function restOn(s){
-  if(s!==active||s.dropped||!s.asleep||s.starting||s.failed)return;
+  if(s!==active||s.dropped||!s.asleep||s.starting||s.failed||!canPrepare())return;
   if(!calm()){readyT=setTimeout(()=>restOn(s),200);return}
   const dev=!gpuPending();
   s.rested=dev&&smoothMaking(s.def.id)?'made':'warm';hitchNote('resting: '+s.rested+' ('+s.def.id+')');
@@ -406,8 +450,9 @@ function restOn(s){
   // Only prepare character data. No view, graphics device or game is created here.
   // The ordinary make pass will ask for the same pieces, including any still in flight.
   if(s.def.openingCast&&typeof Worker==='function'&&memory.level<2){
-    const here=()=>active===s&&!s.dropped&&s.asleep&&s.rested==='warm'&&!s.starting&&calm()&&!document.hidden&&memory.level<2;
-    import('./kit/models/human.js').then(m=>{if(here())return m.prepareCast(s.def.openingCast(),here)}).catch(()=>{});  // optional, Play retries
+    const owner=openingOwner(s);
+    const here=()=>owner.alive&&active===s&&!s.dropped&&s.asleep&&s.rested==='warm'&&!s.starting&&calm()&&canPrepare();
+    import('./kit/models/human.js').then(m=>{if(here())return m.prepareCast(s.def.openingCast(),here,false,lifetime(s))}).catch(()=>{});  // optional, Play retries
   }
   primePipes(s,s.def.id);soundtrack.ready(s.def);   // (its shaders are made ahead only where the device is made already: pipes.js)
 }
@@ -486,13 +531,42 @@ const SENSOR_WORDS={camera:'camera',mic:'microphone',steps:'step counter',pressu
 const sensorNote=d=>{if(d.era==='board'&&d.ar!==false&&!WEB)return'<div class="ov-loc">📷 Tap AR in the game to put the board in your own room. The camera is only used then, and nothing is recorded or leaves your phone.</div>';const u=(d.uses||[]).filter(k=>SENSOR_WORDS[k]);if(!u.length||d.era==='ar')return'';const w=u.map(k=>SENSOR_WORDS[k]);
   return`<div class="ov-loc">${u.includes('camera')?'📷':u.includes('mic')?'🎤':u.includes('steps')?'👟':'📱'} Uses your ${w.length>1?w.slice(0,-1).join(', ')+' and '+w[w.length-1]:w[0]}${u.includes('camera')||u.includes('mic')?'. Nothing is recorded or leaves your phone':''}.</div>`};
 const locNote=d=>d.location?`<div class="ov-loc">📍 Uses your ${d.location==='precise'?'location to walk around':'rough area (about 1 km)'}. It stays on your phone, and you can say no.</div>`:'';
+// Only an opted-in game loads the recorder and ghost code. A slow import
+// cannot replace a normal round selected in the meantime, or follow a swipe.
+async function playRoute(s){
+  if(guest||s!==active||s.starting||s.routeRequest||s.state==='playing'||!s.def.dailyRoute)return;
+  const request=s.routeRequest={};
+  try{
+    const {startDaily}=await import('./daily-ghost.js');
+    if(s.routeRequest===request&&!s.dropped&&s===active&&!s.starting&&s.state!=='playing')startGame(s,false,startDaily);
+  }catch{
+    if(s.routeRequest===request&&s===active)toast(s.el,'Daily route unavailable','info');
+  }finally{if(s.routeRequest===request)s.routeRequest=null}
+}
+function routeResult(s){
+  const r=s.replay?.status?.();
+  if(!r)return;
+  const done=['best','finished','checking'].includes(r.state);
+  const title={best:'New daily best',finished:'Route complete',checking:'Checking run…',timeout:'Time’s up',mismatch:'Run could not be verified',interrupted:'Run interrupted'}[r.state]||'Run not saved';
+  const time=n=>n.toFixed(2)+' s';
+  const line=r.best?'Best today '+time(r.best):'Best times stay on this device';
+  s.overlay.innerHTML=`<div class="ov-k">Daily route · Room ${r.room}</div><div class="ov-title">${title}</div>${done?'<div class="ov-score">'+time(r.seconds)+'</div>':''}<div class="ov-best">${line}</div><button class="play daily-route">Retry daily</button><button class="route-alt">Play normal game</button>`;
+  if(r.state==='checking'){
+    const session=s.replay;
+    session.settled().then(()=>{
+      if(s===active&&s.state==='over'&&session===s.replay&&!s.dropped&&session.status().state!=='checking')routeResult(s);
+    });
+  }
+}
 function renderOverlay(s){
   const d=s.def,cue=`<div class="swipe-cue">${NEXT_CUE}</div>`;
   if(s.failed){s.overlay.innerHTML=`<div class="ov-k">Oops</div><div class="ov-title">${d.title}</div><div class="ov-hint">${s.failed}</div><button class="play">Try again</button>${cue}`;s.overlay.hidden=false;return}
   if(s.state==='ready'){
-    if(d.uses?.includes('motion'))want('motion');
     s.overlay.innerHTML=`<div class="ov-k">${d.era==='nextgen'||d.era==='ar'?'Ready':d.era==='board'?'Take a seat':d.retro?'Insert coin':'Tap to start'}</div><div class="ov-title">${d.title}</div><div class="ov-hint">${d.hint}</div>${goalHTML(d)}${locNote(d)}${sensorNote(d)}<button class="play">${d.retro?'PRESS START':'Play'}</button>${shopHTML(d)}${cue}`;
+    if(!guest&&d.dailyRoute&&gameVersion(d))s.overlay.querySelector('.play').insertAdjacentHTML('afterend','<button class="daily-route route-alt">Daily route</button>');
     bindShop(s.overlay,d,()=>renderOverlay(s));
+  }else if(s.state==='over'&&s.daily&&s.replay?.status){
+    routeResult(s);
   }else if(s.state==='over'){
     const b=best(d.id),isNew=s.score>0&&s.score>=b&&s.newBest;
     const res=s.paid?`<div class="ov-win">${s.won==='first'?'FIRST WIN ':'WIN '}+${s.paid} CREDITS</div>`:d.goal?`<div class="ov-goal">Score ${d.goal} to win credits</div>`:'';
@@ -518,7 +592,7 @@ function goalHTML(d){
 // holds where it is, and the player taps "Carry on" to continue (the card resumes by itself on close).
 function pauseGame(s,why='away'){
   if(!s||s.state!=='playing'||s.paused)return;
-  s.paused=true;s.pauseWhy=why;pauseAll();
+  s.paused=true;s.pauseWhy=why;syncHud(null);s.input.cancel();pauseAll();
   try{s.game.pause?.()}catch(e){console.error(s.def.id,e)}
   if(why!=='info')pauseOv(s);
 }
@@ -571,7 +645,7 @@ function mendStep(s,now,step){
 // says how fun it was. Played again within 30 s +1, hearted +1 (during or within a minute of the
 // round), Meh -1, left the game-over screen within 4 s -0.5. One "again or left" signal per round.
 function funNote(s,what){
-  if(guest)return;
+  if(guest||s.daily)return;
   const id=s.api.brains,since=s.funAt?Date.now()-s.funAt:Infinity;
   if(what==='heart'){if((s.state==='playing'||since<60000)&&!s.funHeart){s.funHeart=true;sendFun(id,1)}return}
   if(what==='meh'){sendFun(id,-1);return}
@@ -581,10 +655,17 @@ function funNote(s,what){
 }
 // Play. A 2D game that is made starts at once. A Next Gen, AR or Board game, and any game still being made,
 // goes through the gate below first (getReady). now: start this instant, as tests always have (__gs.start()).
-function startGame(s,now=false){
+function startGame(s,now=false,startDaily=null){
   if(active!==s)return;
+  if(STREAM&&!guest&&!listedGame(s.def)){retireWithdrawn();return}
+  nextRequested=null;
   if(s.failed){bootGame(s);s.dirty=true;renderOverlay(s);return}   // the card's "Try again"
   if(s.starting)return;   // (pressed again while it gets ready)
+  stopOpening(s,true);
+  s.routeRequest=null;
+  s.daily=!!startDaily;s.startDaily=startDaily;
+  s.scoreEl.hidden=s.daily;   // the route draws its elapsed time in place of the score
+  if(!now||!s.loading)playPressed(s);
   if(now&&s.asleep)wake(s,false);   // (tests: the game is made now, in one go)
   if(now&&s.loading)return;
   if(!now&&(s.loading||usesHD(s.def))){getReady(s);return}
@@ -593,19 +674,20 @@ function startGame(s,now=false){
   if(!s.asleep&&(usesHD(s.def)||s.def.era==='console'))primePipes(s,s.def.id);
   const items=prepRound(s);if(!items)return;
   beginRound(s,items);
-  if(now&&usesHD(s.def)){const rate=tickRate(s.def);try{runTicks(s,rate,rate?1/rate:1/60,h=>s.game.update(h))}catch(e){console.error(s.def.id,e);perf.error(e,s.def.id)}paint(s)}   // (a 3D round is one frame old before its first touch, as after its loading screen: a game that builds its world in its first update() or draw() is ready for it)
+  if(now&&usesHD(s.def)){const rate=tickRate(s.def);try{runTicks(s,rate,rate?1/rate:1/60,h=>stepGame(s,h))}catch(e){console.error(s.def.id,e);perf.error(e,s.def.id)}paint(s)}   // (a 3D round is one frame old before its first touch, as after its loading screen: a game that builds its world in its first update() or draw() is ready for it)
   sfx(660,.08,'square',.04,300);
 }
 // A new round, up to and including the game's reset(): gives the boosts used on this run, or null if the game threw.
 function prepRound(s){
+  if(DBG)s.makerTicks=0;
   if(s.state==='over')funNote(s,'again');s.funHeart=false;
   clearPause(s);
   // Boosts the player owns for this game are used up on this run; unlocks stay on.
   // (taken only once the round has started cleanly, so a game that fails to reset costs nothing)
-  const ready=guest?[]:(Array.isArray(s.def.shop)?s.def.shop:[]).filter(it=>it&&progress.owned(s.def.id,it)>0);
+  const ready=guest||s.daily?[]:(Array.isArray(s.def.shop)?s.def.shop:[]).filter(it=>it&&progress.owned(s.def.id,it)>0);
   s.run={items:new Set(ready.map(it=>it.id))};
   s.won=false;s.paid=0;s.trophies=[];
-  if(!guest)roundStarted(s.def.id);   // before reset(): a location game may ask where the player is there (a guest gets the stand-in place)
+  if(!guest&&!s.daily)roundStarted(s.def.id);   // before reset(): a location game may ask where the player is there (a guest gets the stand-in place)
   const t0=performance.now();
   // (a game made a moment ago for this Play has just been reset by its making: unless reset() reads the shop or the
   // place, which it is only given from here, the round starts from that, without a second reset() under the loading screen)
@@ -613,14 +695,31 @@ function prepRound(s){
   s.stale=false;if(!fresh&&!resetGame(s)){roundEnded(s.def.id);return null}
   s.resetMs=performance.now()-t0;   // (a long one: the loading screen goes up before it the next time)
   s.score=0;badge(s,0);
+  if(s.daily&&!s.startDaily(s)){
+    s.daily=false;s.scoreEl.hidden=false;s.startDaily=null;s.replay=null;
+    toast(s.el,'Daily route unavailable','info');
+    if(s.starting)dropReady(s);
+    renderOverlay(s);
+    return null;
+  }
   return ready;
 }
 // ...and the round itself: from here the game is updated and takes touches.
+function stepGame(s,h) {
+  s.game.update(h);
+  const t=s.attempt?.timing;
+  if(t?.input!=null&&t.afterUpdate==null)markPlay(s,'afterUpdate');
+  if(DBG)s.makerTicks=(s.makerTicks||0)+1;
+  s.replay?.frame(tick.real,s.game,s.score);
+}
 function beginRound(s,ready){
   s.waking=false;
+  const hd=usesHD(s.def);
+  finishStart(s,hd?(webgpuNow()?'webgpu':'webgl'):s.def.era==='console'?'console':'canvas',hd?s.startLog?.parts:null);
   for(const it of ready)if(it.kind!=='unlock')progress.use(s.def.id,it);
-  if(!guest){progress.played(s.def.id);history.played(s.def.id);playstats.started(s.def.id)}perf.started(s.def.id);s.state='playing';s.newBest=false;s.startAt=Date.now();
+  if(!guest&&!s.daily){progress.played(s.def.id);history.played(s.def.id);playstats.started(s.def.id)}perf.started(s.def.id);s.state='playing';s.newBest=false;s.startAt=Date.now();
   s.el.classList.add('playing');s.el.classList.remove('over');feed.classList.add('locked');s.startPerf=performance.now();renderOverlay(s);
+  deviceSession.play();
   soundtrack.start(s.def);   // music: '<mood>' in the definition (src/soundtrack.js)
 }
 
@@ -653,17 +752,18 @@ const WARMS=store.get('gs_warms',{});
 const noteWarm=(id,ms)=>{WARMS[id]=Math.round(ms);const k=Object.keys(WARMS);if(k.length>400)delete WARMS[k[0]];store.set('gs_warms',WARMS)};
 function waitSurfaces(s,more){
   const st=s.starting;
-  st.surfaces=true;
-  more.then(()=>{if(s.starting===st){st.surfaces=false;st.steady.calm=0;st.frames=0;s.dirty=true}});
+  st.surfaces=true;markPlay(s,'surfaces');
+  more.then(()=>{if(s.starting===st){markPlay(s,'textured');st.surfaces=false;st.steady.calm=0;st.frames=0;s.dirty=true}});
 }
 function getReady(s){
   const st=s.starting={at:performance.now(),phase:'load',was:false,first:!s.warmed,shown:0,cover:null,coverAt:0,items:null,t:0,last:0,frames:0,steady:new Steady(GATE.onTime),what:'',f:0};
+  startFrame(s,st.at);   // include work done by wake() before the first frame
   if(!s.asleep&&s.def.progressiveStart&&BUSY.has(s.def))waitSurfaces(s,BUSY.get(s.def));
   // Begin the cast requests alongside device creation and the game's fresh
   // module load. Normal make() joins them, including the ordinary retry path.
   if(s.asleep&&s.def.progressiveStart&&s.def.openingCast){
-    import('./kit/models/human.js').then(({human})=>{
-      if(s.starting===st&&!s.dropped)return human.ready(s.def.openingCast());
+    import('./kit/models/human.js').then(({readyCast})=>{
+      if(s.starting===st&&!s.dropped)return readyCast(s.def.openingCast(),lifetime(s));
     }).catch(()=>{});
     // Growing the branching trees can hold a frame. Start at Play, while
     // the device and cast load. The ordinary city build reuses the parts.
@@ -689,7 +789,7 @@ function getReady(s){
 function readyStep(s,now,step){
   const st=s.starting,hd=usesHD(s.def);
   // (what this frame of the wait is spent on, for this phone's list of starts: src/starts.js)
-  startPart(st,now,s.loading?'making'+(s.what?' ('+s.what+')':''):st.phase!=='hold'?(st.stepped?'first step':'first frames')+(st.hard&&st.what?' (waiting for '+st.what+')':''):'cover');
+  startFrame(s);
   if(!st.cover&&now-st.at>GATE.show)coverUp(s);
   if(st.phase==='load'){
     // Frames spent loading already gave the cover time to paint.
@@ -697,6 +797,7 @@ function readyStep(s,now,step){
     if(s.loading){coverBar(s);return}
     // (reset() a frame or two after the cover is on the screen: a long one would hold the very frame it was to show in)
     if(st.cover&&st.shown<3)return;
+    if(hd&&st.first&&!st.queueTrace)st.queueTrace=webgpuNow()?.r.gsNoWait?.measureOpening();
     startPart(st,performance.now(),'reset');
     const items=prepRound(s);if(!items)return;   // (the game threw: its card says so, and broken() gave the start up)
     st.items=items;if(s.state==='over'){s.state='ready';s.el.classList.remove('over')}
@@ -713,15 +814,20 @@ function readyStep(s,now,step){
     // The opening cast games can finish invisible optimisations (packing and
     // clustering) during play. Visible draws and lighting must still be ready.
     const w=kitsWaiting(),soft=s.def.progressiveStart?0:GATE.soft;
+    if(w.hard&&w.what==='Shaders')markPlay(s,'shaderWait');
     st.what=st.surfaces?'Textures':w.what;st.hard=!!st.surfaces||w.hard>0||w.soft>0&&st.t<=soft;
     // A covered frame has already queued every visible draw. Give the GPU
     // time to build the batch instead of resubmitting the same city at 30 Hz.
     // Only actual redraws can count towards the final steady frames.
     const q=s.def.progressiveStart&&st.cover&&webgpuNow()?.r.gsNoWait;
-    if(q?.opening && q.list.length && st.frames && st.t<GATE.most && now-st.lastPaint<100){
-      st.steady.calm=0;coverBar(s);return;
+    if(q?.opening && q.list.length && st.frames && st.t<GATE.most){
+      // Each change means the batch is still advancing. Let it drain, but
+      // redraw after a stall in case a render is needed to make progress.
+      if(st.queued!==q.list.length){st.queued=q.list.length;st.changedAt=now}
+      if(now-st.changedAt<220){st.skipped=(st.skipped||0)+1;st.steady.calm=0;coverBar(s);return}
+      st.changedAt=now;
     }
-    st.lastPaint=now;
+    else st.queued=0;
     // a card's first round: five frames drawn and three gaps in a row on time; after that, two and one
     // (and after the round's first step, below: one and one more)
     const quick=(st.stepped&&!s.def.progressiveStart)||!st.first;
@@ -729,12 +835,17 @@ function readyStep(s,now,step){
     // what reset() made is in: now the round's first step, and the same again for what that made
     if(st.surfaces)ok=false;
     if(ok&&!st.stepped){firstStep(s,step/1000);st.frames=0;st.steady.calm=0;ok=false}
-    if(ok)st.phase='hold';
+    if(ok){
+      if(!w.hard&&s.attempt?.timing.shaderWait!=null)markPlay(s,'shaders');
+      gateTrace(s,w,webgpuNow()?.r.gsNoWait?.pending,st.t>GATE.most);
+      st.phase='hold';
+    }
     else{st.frames++;s.dirty=true;coverBar(s);return}
   }
   // ready. A cover that is up stays its moment (the round's picture goes on being drawn under it)
   if(st.cover&&now-st.coverAt<GATE.hold){if(hd)s.dirty=true;coverBar(s,1);return}
-  s.starting=null;s.readyMs=now-st.at;if(hd)s.startLog=startDone(s.def.id,st,now,webgpuNow()?"webgpu":"webgl");
+  const finished=performance.now();
+  s.starting=null;s.readyMs=finished-st.at;if(hd)s.startLog=startDone(s.def.id,st,finished,webgpuNow()?"webgpu":"webgl");
   if(hd&&st.first){s.warmed=true;noteWarm(s.def.id,st.t)}
   coverDown(st,true);
   beginRound(s,st.items);
@@ -749,14 +860,14 @@ function readyStep(s,now,step){
 // heard (a sound, a line of speech, its own music) is heard from here: a frame or two early as a rule.
 function firstStep(s,dt){
   const st=s.starting,rate=tickRate(s.def);st.stepped=st.stepping=true;
-  try{runTicks(s,rate,rate?1/rate:dt,h=>s.game.update(h))}
+  try{runTicks(s,rate,rate?1/rate:dt,h=>stepGame(s,h))}
   catch(e){console.error(s.def.id,e);perf.error(e,s.def.id)}   // (the round starts, and ends on it, as it always did)
   st.stepping=false;
   soundtrack.prepare(s.def);   // its tune is written and its instruments built here too, not in the round's first frame
 }
 // the start is given up: the card is swiped away, dropped or broken while it was getting ready
 function dropReady(s){
-  const st=s.starting;if(!st)return;s.starting=null;
+  const st=s.starting;if(!st)return;st.queueTrace?.();st.queueTrace=null;markPlay(s,'left');s.starting=null;
   coverDown(st,false);
   if(s.waking&&s.loading){backToSleep(s);if(!s.dropped)renderOverlay(s);return}   // (given up while its game was being made)
   if(!st.items)return;
@@ -796,7 +907,7 @@ function coverBar(s,full=0){
 function win(s){
   if(s.state!=='playing'){if(s.starting&&s.starting.stepping)s.starting.won=true;return}   // (asked for under the loading screen: once the round is on)
   if(s.won)return;
-  if(guest){s.won='yes';s.paid=0;return}
+  if(guest||s.daily){s.won='yes';s.paid=0;return}
   const r=progress.win(s.def.id,s.def.reward);
   s.won=r.first?'first':'yes';s.paid=r.paid;
   toast(s.el,`WIN +${r.paid} CREDITS`,'win');haptic('success');sfx(880,.12,'triangle',.06,440);
@@ -813,16 +924,17 @@ function gameOver(s){
   if(s.state!=='playing'){if(s.starting&&s.starting.stepping)s.starting.ended=true;return}
   clearPause(s);if(isFull(s))leaveFull();
   if(usesHD(s.def))s.picDue=true;   // (the card's picture in the feed, from the round's last frame: takePic)
-  s.state='over';s.overAt=Date.now();s.funAt=s.overAt;s.funSent=false;soundtrack.stop();stopKits();roundEnded(s.def.id);if(!guest){logRound(s.def.id,s.overAt-s.startAt);playstats.round(s.def.id,s.overAt-s.startAt)}perf.ended();s.el.classList.remove('playing');s.el.classList.add('over');feed.classList.remove('locked');
-  if(!guest&&progress.score(s.def.id,s.score))s.newBest=true;
-  if(!guest){awardTrophies(s);services.reportRun(s.def)}
-  s.rank=null;const round=s.overAt;if(!guest)boards.submit(s.def.id,s.score,(s.overAt-s.startAt)/1000).then(r=>{if(r&&s.state==='over'&&s.overAt===round){s.rank=r;if(!s.overlay.hidden)renderOverlay(s)}});
-  updateBest(s);if(!s.won)haptic('error');sfx(220,.35,'square',.05,-150);
+  s.state='over';if(s===active)syncHud(null);s.input.cancel();s.overAt=Date.now();s.funAt=s.overAt;s.funSent=false;soundtrack.stop();stopKits();roundEnded(s.def.id);if(!guest&&!s.daily){logRound(s.def.id,s.overAt-s.startAt);playstats.round(s.def.id,s.overAt-s.startAt)}perf.ended();s.el.classList.remove('playing');s.el.classList.add('over');feed.classList.remove('locked');
+  if(!guest&&!s.daily&&progress.score(s.def.id,s.score))s.newBest=true;
+  if(!guest&&!s.daily){awardTrophies(s);services.reportRun(s.def)}
+  s.rank=null;const round=s.overAt;if(!guest&&!s.daily)boards.submit(s.def.id,s.score,(s.overAt-s.startAt)/1000).then(r=>{if(r&&s.state==='over'&&s.overAt===round){s.rank=r;if(!s.overlay.hidden)renderOverlay(s)}});
+  updateBest(s);if(!s.daily){if(!s.won)haptic('error');sfx(220,.35,'square',.05,-150)}
   s.overlay.hidden=true;setTimeout(()=>{if(s.state==='over')renderOverlay(s)},450);
 }
 // later: the card is being swiped away, so its game resets (which can rebuild a whole 3D level) once
 // the swipe has settled, not in the frame the swipe starts (Play resets it anyway if it comes first)
-function resetSlide(s,later=false){dropReady(s);if(isFull(s))leaveFull();if(s===active)soundtrack.stop();stopKits();clearPause(s);roundEnded(s.def.id);if(s.state==='playing'){if(!guest){logRound(s.def.id,Date.now()-s.startAt);playstats.round(s.def.id,Date.now()-s.startAt)}perf.ended()}s.state='ready';s.run=null;s.el.classList.remove('playing','over');s.score=0;badge(s,0);
+// A finished preview may reset after the next game has started. Only the active card owns live kits.
+function resetSlide(s,later=false){if(s.state==='playing')s.input.cancel();dropReady(s);if(isFull(s))leaveFull();if(s===active){syncHud(null);soundtrack.stop();stopKits()}clearPause(s);roundEnded(s.def.id);if(s.state==='playing'){if(!guest&&!s.daily){logRound(s.def.id,Date.now()-s.startAt);playstats.round(s.def.id,Date.now()-s.startAt)}perf.ended()}s.state='ready';s.daily=false;s.scoreEl.hidden=false;s.startDaily=null;s.run=null;s.el.classList.remove('playing','over');s.score=0;badge(s,0);
   // (a Next Gen, AR or Board card shows its picture until it is played again, and that Play resets it: not in the feed)
   if(later||usesHD(s.def)){s.stale=true;renderOverlay(s);if(usesHD(s.def))return;whenCalm(()=>{if(s.stale&&s.state==='ready'&&!s.dropped){s.stale=false;if(resetGame(s))renderOverlay(s);s.dirty=true}});return}
   s.stale=false;if(resetGame(s))renderOverlay(s);s.dirty=true}
@@ -854,10 +966,12 @@ let lastGameInput=0;
   });
   addEventListener('pointercancel',()=>{sw=null});
 }
+let nextRequested=null;
 function goNext(s){
   if(s.state==='playing')resetSlide(s,true);feed.classList.remove('locked');
   const i=slides.indexOf(s);if(!slides[i+2])topUp();
-  if(!slides[i+1])return;
+  if(!slides[i+1]){if(STREAM&&s===active&&!solo&&!guest)nextRequested=s;return}
+  nextRequested=null;
   slides[i+1].el.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 }
 
@@ -877,13 +991,21 @@ function fit(s,again){
   let sc=Math.min(aw/d.w,ah/d.h);
   // (3D styles keep their quarter steps: a bigger picture there is more pixels to render)
   const dpr=window.devicePixelRatio||1;
-  if(s.off){sc=Math.max(1,sc);if(s.lcd&&s.lcd.grid&&sc*dpr>=3)sc=Math.floor(sc*dpr+.02)/dpr}   // the LCD grid wants whole screen pixels
-  else if(d.retro){if(sc>=2)sc=Math.floor(sc*4)/4;sc=Math.max(1,sc)}else sc=Math.max(.3,sc);
+  // On a small phone or in split screen even 1× the logical size can
+  // overrun the stage. Reduce only the CSS box, keeping at least one
+  // backing pixel per game unit in either kind of retro canvas.
+  if(s.off){if(s.lcd?.grid&&sc*dpr>=3)sc=Math.floor(sc*dpr+.02)/dpr}   // the LCD grid wants whole screen pixels
+  else if(d.retro&&sc>=2)sc=Math.floor(sc*4)/4;
+  sc=Math.max(.3,sc);
   const st2=d.step||1,grow=(b,m,a)=>b+Math.floor(Math.max(0,Math.min(m||b,Math.floor(a/sc))-b)/st2)*st2;
   // full screen (Next Gen): no maxW / maxH cap, so the whole display is filled; still no wider or taller than 2.4 : 1
   const full=isFull(s);let w=grow(d.w,full?9999:d.maxW,aw),h=grow(d.h,full?9999:d.maxH,ah);
   if(full){w=Math.min(w,Math.max(d.w,Math.round(h*2.4)));h=Math.min(h,Math.max(d.h,Math.round(w*2.4)))}
-  if(w!==s.w||h!==s.h){s.w=w;s.h=h;s.game.resize&&s.game.resize(w,h)}
+  if(w!==s.w||h!==s.h){
+    // A named control that moved under a finger needs a fresh press.
+    if(s.game.actions?.cancel&&s.input?.live())s.input.cancel();
+    s.w=w;s.h=h;s.game.resize&&s.game.resize(w,h);
+  }
   const px=v=>s.lcd&&s.lcd.grid?Math.round(v*sc*dpr)/dpr:Math.round(v*sc);
   s.screen.style.width=px(w)+bw+'px';s.screen.style.height=px(h)+bh+'px';
   // Pocket games draw chunky pixels; Console games render at full device resolution, smoothed and lit.
@@ -896,7 +1018,7 @@ function fit(s,again){
     s.n=Math.max(1,Math.min(Math.ceil(sc*dpr-.02),Math.floor(Math.sqrt(LITE_PX/(w*h)))));
     s.canvas.width=w*s.n;s.canvas.height=h*s.n;s.ghostAt=0;
   }
-  else{let k=sc*Math.min(2.5,dpr);if(s.lite&&w*h*k*k>LITE_PX)k=Math.sqrt(LITE_PX/(w*h));s.canvas.width=Math.round(w*k);s.canvas.height=Math.round(h*k);s.ctx.setTransform(k,0,0,k,0,0)}
+  else{let k=sc*Math.min(2.5,dpr);if(d.retro)k=Math.max(1,k);if(s.lite&&w*h*k*k>LITE_PX)k=Math.sqrt(LITE_PX/(w*h));s.canvas.width=Math.round(w*k);s.canvas.height=Math.round(h*k);s.ctx.setTransform(k,0,0,k,0,0)}
   s.ctx.imageSmoothingEnabled=!pixel;s.canvas.classList.add('hires');s.dirty=true;
   // first fit of a new slide guessed the frame size; now it's laid out, refit once with the real one
   if(!again&&dev&&dev.offsetHeight-s.screen.offsetHeight!==ch)fit(s,true);
@@ -904,23 +1026,46 @@ function fit(s,again){
 
 // Shuffled queue over the whole catalogue; the feed pulls a few at a time so 1000 games never means 1000 slides in the DOM.
 let queue=[];
+// A slow outage can outlast the per-file cooldown before we reach the end
+// of a large catalogue. Try each first-card candidate once per opening.
+const openingFailures=new Set();
+let preferSaved=false;
+const listedGame=g=>!STREAM||remote.listed(g.id);
 // ar:'world' games need native AR (walking around), so the feed leaves them out on phones without it.
 // The web version leaves Next Gen and AR games out (src/web.js): they play only in the apps.
-function inPool(g){return !appOnly(g)&&(filter.startsWith('id:')||!isHidden(g.id)&&!(g.ar==='world'&&nativeARSupported()!==true))&&(filter==='all'||(filter.startsWith('id:')?g.id===filter.slice(3):filter==='pocket'?g.retro&&g.era!=='console'&&g.era!=='nextgen'&&g.era!=='ar'&&g.era!=='board':filter==='console'?g.era==='console':filter==='nextgen'?g.era==='nextgen':filter==='ar'?g.era==='ar':filter==='board'?g.era==='board':!g.retro))}
+function inPool(g){return listedGame(g)&&!appOnly(g)&&(filter.startsWith('id:')||!isHidden(g.id)&&!(g.ar==='world'&&nativeARSupported()!==true))&&(filter==='all'||(filter.startsWith('id:')?g.id===filter.slice(3):filter==='pocket'?g.retro&&g.era!=='console'&&g.era!=='nextgen'&&g.era!=='ar'&&g.era!=='board':filter==='console'?g.era==='console':filter==='nextgen'?g.era==='nextgen':filter==='ar'?g.era==='ar':filter==='board'?g.era==='board':!g.retro))}
 function pickDefs(n=6){
   if(solo&&slides.length&&filter.startsWith('id:'))return[];
   let pool=GAMES.filter(inPool);
-  if(!pool.length)pool=GAMES.filter(g=>!appOnly(g));
-  const out=[],later=[];let tries=pool.length*2+n;
+  if(!pool.length)pool=GAMES.filter(g=>listedGame(g)&&!appOnly(g));
+  if(STREAM){
+    // Do not fill the window with copies of the only working game, even
+    // online. Short feeds can wrap as soon as a card scrolls above us.
+    const shown=new Set(slides.slice(Math.max(0,slides.indexOf(active))).map(s=>s.def.id));
+    const available=g=>!shown.has(g.id)&&remote.has(g.id);
+    pool=pool.filter(available);
+    queue=queue.filter(available);
+  }
+  if(openingFailures.size){
+    pool=pool.filter(g=>!openingFailures.has(g.id));
+    queue=queue.filter(g=>!openingFailures.has(g.id));
+  }
+  const out=[];let tries=pool.length*2+n;
   while(out.length<n&&pool.length&&tries-->0){
     if(!queue.length){queue=rankQueue(pool,GAMES);if(queue.length>1&&queue[0].id===lastId)queue.push(queue.shift())}
-    const q=queue.shift(),d=playable(q);
-    if(!d){if(remote.has(q.id))later.push(q);if(later.length>=n)break;continue}   // still downloading: it goes in the next batch
+    // A Wi-Fi connection can have no route to the games host. Give the
+    // highest-ranked local game the opening slot if the listing timed out.
+    if(preferSaved&&!slides.length){
+      const i=queue.findIndex(g=>remote.has(g.id)&&remote.cached(g.id));
+      if(i>0)queue.unshift(queue.splice(i,1)[0]);
+    }
+    const q=queue.shift();
+    const d=playable(q);
+    if(!d){queue.unshift(q);break}   // keep rank order, wait only for the next card
     out.push(d);lastId=d.id;
     if(pool.length<n&&out.length>=pool.length)break;
   }
-  queue.unshift(...later);
-  remote.prefetch(queue.slice(0,AHEAD+3));   // start downloading the games after those too
+  prefetchAhead(out.length);
   return out;
 }
 // After a heart or Meh, a skip or a real play, or fresh stats from everyone, re-rank the games still
@@ -997,7 +1142,8 @@ function paint(s){
   if(showsPic(s)){drawPic(s);return}   // (a Next Gen, AR or Board card in the feed: its picture, see sleep())
   // a game that throws while drawing shows its problem card instead (painting new cards for the feed
   // must never stop at one broken game)
-  const off=s!==active;speed.offscreen=off;try{s.game.draw(s.ctx,beforeDraw(s,tickRate(s.def)))}catch(e){speed.offscreen=false;gameFault(s,e);try{s.game.draw(s.ctx,1)}catch(_){}if(s.off)present(s);return}finally{speed.offscreen=false}
+  const off=s!==active;speed.offscreen=off;try{drawGame(s,s.ctx,beforeDraw(s,tickRate(s.def)))}catch(e){speed.offscreen=false;gameFault(s,e);try{s.game.draw(s.ctx,1)}catch(_){}if(s.off)present(s);return}finally{speed.offscreen=false}
+  if(!off){if(s.attempt)drawn(s);syncHud(s)}
   if(s.def.era==='console')consolePost(s.ctx,s.w||s.def.w,s.h||s.def.h);
   if(s.off)present(s);
   // (Next Gen and AR cards painted off screen draw no 3D then: hd3d.js paints their picture in once the feed is still)
@@ -1006,19 +1152,53 @@ function paint(s){
 // When the phone runs short of memory (src/kit/memory.js) the feed keeps fewer cards ready below and
 // behind (feedWindow), as each holds a canvas and a whole game.
 let AHEAD=5;
+// Visible cards and requests share the same window. A metered connection keeps
+// one upcoming game, even after the page has been idle for several seconds.
+const aheadLimit=()=>guest||solo?0:STREAM&&navigator.connection?.saveData?1:AHEAD;
+function prefetchAhead(adding=0){
+  if(!STREAM)return;
+  const below=Math.max(0,slides.length+adding-1-(active?slides.indexOf(active):0));
+  const first=!slides.length&&!adding&&!lead?1:0;   // the unresolved head is still in queue
+  remote.prefetch(queue.slice(0,Math.max(0,aheadLimit()-below)+first));
+}
 // The fresh catalogue arrived after the feed started from the saved one. New games join this cycle.
 // Games whose category changed leave the queue, and the slides waiting below you, of a tab they no longer
 // belong to, and slides waiting below you are rebuilt with any changed details.
 function catalogueChanged(added,updated){
-  for(const g of added)if(inPool(g))queue.splice(Math.random()*(queue.length+1)|0,0,g);
-  if(!updated.length)return;
+  for(const g of added)if(g.id!==lead&&inPool(g))queue.splice(Math.random()*(queue.length+1)|0,0,g);
+  if(!updated.length){if(added.length)topUp();return}
   const ids=new Set(updated.map(g=>g.id));
+  for(const id of ids)openingFailures.delete(id);
   queue=queue.filter(g=>!ids.has(g.id)||inPool(g));
   const i=active?slides.indexOf(active):-1;
   for(const s of slides.slice(i+1))if(ids.has(s.def.id)){const g=GAMES.find(x=>x.id===s.def.id);dropSlide(s);slides.splice(slides.indexOf(s),1);if(g&&inPool(g))queue.unshift(g)}
-  topUp();
+  if(!retireWithdrawn())topUp();
 }
-function topUp(){if(guest&&slides.length)return;   // the tour shows one card at a time
+// Keep a live round (including a paused one) and a Play already in progress.
+// A withdrawn preview, including one above us, cannot start another round.
+function retireWithdrawn(){
+  if(!STREAM||guest||stay)return false;
+  const gone=slides.filter(s=>!listedGame(s.def)&&(s!==active||s.state!=='playing'&&!s.starting));
+  if(!gone.length)return false;
+  const replace=gone.includes(active),i=slides.indexOf(active);
+  const next=replace&&(slides.slice(i+1).find(s=>listedGame(s.def))||slides.slice(0,i).reverse().find(s=>listedGame(s.def)));
+  if(replace&&isFull(active))leaveFull();
+  const top=active?.el.getBoundingClientRect().top;
+  for(const s of gone){dropSlide(s);slides.splice(slides.indexOf(s),1)}
+  if(!replace){
+    if(active&&!isFull(active))feed.scrollTop+=active.el.getBoundingClientRect().top-top;
+    return false;
+  }
+  active=null;nextRequested=null;clearTimeout(readyT);
+  if(next){next.el.scrollIntoView({behavior:'auto'});setActive(next)}
+  else{
+    soundtrack.stop();stopKits();feed.classList.remove('locked');
+    addBatch();if(slides[0])setActive(slides[0]);
+  }
+  return true;
+}
+function topUp(){if((guest||solo)&&slides.length)return;   // the tour shows one card at a time
+  if(STREAM&&slides.length)return topUpLater(0);
   const ahead=slides.length-1-(active?slides.indexOf(active):0);if(ahead<AHEAD)addBatch(AHEAD-ahead+1)}
 // Adding a card means making its game and drawing it the first time, which can take a while (a 3D
 // level, its textures). Done in the middle of a swipe, that froze the scroll. So after a swipe the
@@ -1051,18 +1231,21 @@ PIPES.rush=()=>!!active&&!!active.starting;   // (Play was pressed: the loading 
 // what the shaders' notes and texts have new is written down in a still moment of the feed, one piece in an idle slot (pipes.js, texts.js)
 PIPES.quiet=TEXTS.quiet=()=>new Promise(r=>whenCalm(r));
 function topUpLater(wait=QUIET){
-  clearTimeout(topT);if(guest)return;
+  clearTimeout(topT);if(guest||solo||stay)return;
+  const generation=built;
   const ahead=()=>slides.length-1-(active?slides.indexOf(active):0);
   // with only one card left below (a very quick scroller), don't wait for a calm moment: build as
   // soon as the swipe has come to rest
   const ok=()=>ahead()<=1?!settling():calm();
   topT=setTimeout(()=>{
+    if(generation!==built||stay)return;
     if(active&&(active.state==='playing'||active.starting))return topUpLater(1000);   // mid-round, or a round getting ready: after it
     if(!ok())return topUpLater(100);                                        // still moving: wait for it to settle
     idleSlot(()=>{
+      if(generation!==built||stay||guest)return;
       if(!ok()||active&&(active.state==='playing'||active.starting))return topUpLater(100);
       const n=ahead();
-      if(n<AHEAD)addStaged(ok,()=>{if(n+1<AHEAD)topUpLater(120)});
+      if(n<aheadLimit())addStaged(ok,()=>{if(generation===built&&n+1<aheadLimit())topUpLater(120)});
     });
   },wait);
 }
@@ -1071,27 +1254,46 @@ function topUpLater(wait=QUIET){
 // card that comes on screen before it's finished is finished at once (setActive).
 function addStaged(ok,done){
   if(stay){done();return}   // (a top-up asked for before the tour's test scenes took the screen)
-  const defs=pickDefs(1);if(!defs.length){addBatch(1);done();return}
+  const defs=pickDefs(1);if(!defs.length){waitForNext();return}
   const s=makeSlide(defs[0]);s.unready=true;feed.appendChild(s.el);slides.push(s);io.observe(s.el);feedMsg(null);
+  if(nextRequested&&nextRequested===active&&active.state!=='playing'&&!active.starting)goNext(active);
   const step=(f,next)=>idleSlot(()=>{if(s.dropped||!s.unready)return done();if(!ok()){setTimeout(()=>step(f,next),100);return}f();next?next():done()});
   step(()=>fit(s),()=>step(()=>{s.unready=false;paint(s)}));
 }
 function finishCard(s){if(!s.unready)return;s.unready=false;fit(s);paint(s)}
-let waiting=false;
+// The first card has its own critical path. Subsequent cards join one at a
+// time in idle slots, even when their files all arrived in the same frame.
+let waiting=null;
+function waitForNext(){
+  const head=queue[0];
+  if(!STREAM||!head||!remote.has(head.id)){if(!slides.length)feedMsg('offline');return}
+  if(!slides.length)feedMsg('loading');
+  const task=remote.load(head.id,feedOwner),generation=built;
+  if(waiting===task)return;
+  waiting=task;
+  task.then(def=>{
+    if(generation!==built||waiting!==task||stay)return;
+    waiting=null;
+    if(slides.length){topUp();return}
+    if(!def&&!remote.has(head.id))openingFailures.add(head.id);
+    addBatch();if(!active&&slides[0])setActive(slides[0]);
+  });
+}
 function addBatch(n=AHEAD+1){
   if(stay)return;   // the tour's test scenes have the screen: the feed stays empty until they end
   // a shared game goes first (openShared): the empty feed waits for it, while the games after it download
-  if(lead&&!slides.length){if(!feed.querySelector('.feed-msg'))feedMsg('loading');return}
-  const defs=pickDefs(n);
+  if(lead&&!slides.length){
+    // The requested link already owns the foreground load. Prepare bytes for
+    // the games behind it without evaluating a random first game in parallel.
+    if(!queue.length)queue=rankQueue(GAMES.filter(g=>g.id!==lead&&inPool(g)),GAMES);
+    prefetchAhead();
+    if(!feed.querySelector('.feed-msg'))feedMsg('loading');
+    return;
+  }
+  const defs=pickDefs(STREAM?1:n);
   for(const d of defs){const s=makeSlide(d);feed.appendChild(s.el);slides.push(s);fit(s);paint(s);io.observe(s.el)}
   if(defs.length)feedMsg(null);
-  if(defs.length>=n||waiting)return;
-  // Some of the next games are still downloading: add them as soon as they arrive.
-  if(STREAM&&queue.some(g=>remote.has(g.id))){
-    if(!slides.length)feedMsg('loading');
-    waiting=true;
-    Promise.all(queue.slice(0,n-defs.length).map(g=>remote.load(g.id))).then(()=>{waiting=false;if(!slides.length)addBatch();else topUp();if(!active&&slides[0])setActive(slides[0])});
-  }else if(!slides.length)feedMsg('offline');
+  else if(!slides.length)waitForNext();
 }
 
 // A card in the empty feed: downloading the first games, or offline with none saved yet.
@@ -1101,7 +1303,11 @@ function feedMsg(kind){
   const el=document.createElement('div');el.className='feed-msg '+kind;
   el.innerHTML=kind==='loading'?'<div class="fm-spin"></div><p>Loading games…</p>'
     :'<b>No connection</b><p>Games stream in over the internet. Connect and try again. Games you\'ve played recently also work offline.</p><button class="play">Try again</button>';
-  const b=el.querySelector('button');if(b)b.onclick=()=>{feedMsg('loading');remote.refresh().then(()=>start())};
+  const b=el.querySelector('button');if(b)b.onclick=()=>{
+    if(!booted)return start();
+    const owner=feedOwner;
+    feedMsg('loading');remote.refresh().then(()=>{if(owner===feedOwner&&!slides.length&&!stay)rebuild()});
+  };
   feed.appendChild(el);
 }
 
@@ -1109,15 +1315,17 @@ function feedMsg(kind){
 // current one here, not left to the scroll to report: the feed ignores scroll news for half a second
 // after a resize (and a page that has just loaded has just been resized), which left the chosen game
 // on screen with a Play button that did nothing. go=false only slots it in as the next card.
-function playNow(id,go=true,start=false){
+function playNow(id,go=true,start=false,owner=feedOwner){
+  if(owner!==feedOwner&&owner!==shareOwner)return;
   const g=GAMES.find(x=>x.id===id);if(!g)return;
+  if(!listedGame(g)){qaToast('That game is no longer available.');return}
   if(appOnly(g)){getApp(g.era,g.title);return}   // (the web version: Next Gen and AR games are in the apps)
-  const def=playable(g);if(!def){remote.load(id).then(d=>{if(d)playNow(id,go,start)});return}
+  const def=playable(g,owner);if(!def){remote.load(id,owner,{shared:owner===shareOwner}).then(d=>{if(d)playNow(id,go,start,owner)});return}
   const i=active?slides.indexOf(active):-1;
   if(go){if(active&&(active.state==='playing'||active.starting))resetSlide(active);feed.classList.remove('locked')}
   const s=makeSlide(def),next=slides[i+1];feedMsg(null);feed.insertBefore(s.el,next?next.el:null);slides.splice(i+1,0,s);fit(s);paint(s);io.observe(s.el);
   if(go)requestAnimationFrame(()=>{
-    if(s.dropped)return;
+    if(s.dropped||owner!==feedOwner&&owner!==shareOwner)return;
     s.el.scrollIntoView({behavior:'auto'});setActive(s);
     // A Play button in My games already expresses intent to play. Shared
     // links still open the instructions and wait for a deliberate start.
@@ -1129,55 +1337,83 @@ function playNow(id,go=true,start=false){
 // another game and then jumping, for up to LEAD_WAIT (it still opens when it arrives later). A game
 // the saved catalogue doesn't list may be new, so the fresh catalogue is read before saying it has
 // gone: games are taken down too, and their links must still land in the feed.
-let lead=null,leadT=0;
+let lead=null,leadT=0,shareOwner=null;
 const LEAD_WAIT=10000;
-const atStart=()=>!slides.length||!!active&&slides.indexOf(active)===0&&active.state==='ready'&&feed.scrollTop<4;
+const atStart=()=>!slides.length||!!active&&slides.indexOf(active)===0&&active.state==='ready'&&!active.starting&&feed.scrollTop<4;
 const unlead=id=>{if(lead===id){clearTimeout(leadT);lead=null}};
 function holdFor(id){
-  if(slides.length)return;
+  if(slides.length||lead===id)return;   // waiting for metadata and then code gets one timeout
   lead=id;clearTimeout(leadT);leadT=setTimeout(()=>letGo(id),LEAD_WAIT);
   if(!feed.querySelector('.feed-msg'))feedMsg('loading');
 }
 // stop waiting for the shared game: the feed starts with the usual games
-function letGo(id){if(lead!==id)return;unlead(id);if(!slides.length){addBatch();if(!active&&slides[0])setActive(slides[0])}}
+function letGo(id){
+  if(lead!==id)return;unlead(id);
+  if(!slides.length){
+    if(queue.length>1&&queue[0].id===id)queue.push(queue.shift());
+    addBatch();if(!active&&slides[0])setActive(slides[0]);
+  }
+}
 // a game about to be slotted in: the queue and the cards waiting below the current one give up their copy of it
 function dropCopies(id){
   queue=queue.filter(q=>q.id!==id);
   for(const s of slides.slice(active?slides.indexOf(active)+1:0))if(s.def.id===id){dropSlide(s);slides.splice(slides.indexOf(s),1)}
 }
-function openShared(id,checked=''){
-  const g=GAMES.find(x=>x.id===id);
+function openShared(id,checked='',owner){
+  if(!owner){
+    // Launch URLs can arrive twice or in quick succession from the app.
+    // A superseded link cannot move the user when its old file arrives.
+    if(lead===id&&shareOwner?.id===id)return;
+    if(STREAM&&shareOwner)remote.release(shareOwner);
+    owner=shareOwner={id,opening:atStart(),playId:active?.attempt?.playId};
+    if(lead&&lead!==id)holdFor(id);
+  }
+  const g=GAMES.find(x=>x.id===id&&listedGame(x));
   if(appOnly(g)){letGo(id);getApp(g.era,g.title);return}
   if(!g){
-    if(STREAM&&!checked){holdFor(id);remote.refresh().then(ok=>openShared(id,ok?'fresh':'failed'));return}
+    if(STREAM&&!checked){holdFor(id);remote.refresh().then(ok=>{if(owner===shareOwner)openShared(id,ok?'fresh':'failed',owner)});return}
     letGo(id);
     qaToast(checked==='failed'?'Couldn’t find that shared game just now. Here are some others.':'That shared game isn’t in Game Scroll any more. Here are some others.');return}
-  if(!atStart()){unlead(id);if(!active||active.def.id!==id){dropCopies(id);playNow(id)}return}   // (already on it: nothing to do)
-  const def=playable(g);
+  if(active?.def.id===id&&!atStart()){unlead(id);return}
+  const def=playable(g,owner);
   if(!def){
     holdFor(id);
-    remote.load(id).then(d=>{
+    remote.load(id,owner,{shared:true}).then(d=>{
+      if(owner!==shareOwner)return;
+      // A new version of this same game can supersede the in-flight file.
+      if(!d&&remote.has(id))return openShared(id,checked,owner);
       if(!d){letGo(id);qaToast(`Couldn’t load ${g.title} just now. Here are some others.`);return}
-      if(atStart()){openShared(id,checked);return}
-      // it took so long that they've moved on: don't pull them out of what they're doing
-      unlead(id);if(active&&active.def.id===id)return;
-      dropCopies(id);playNow(id,false);qaToast(`${g.title} is ready: it’s the next game.`);
+      openShared(id,checked,owner);
     });return}
   unlead(id);
+  if(!atStart()){
+    // A deliberate link during play can switch games. A launch link waiting
+    // for metadata or code can't end the round started while it was waiting.
+    const moved=owner.opening||active&&(active.starting||active.state==='playing')&&active.attempt?.playId!==owner.playId;
+    dropCopies(id);playNow(id,!moved,false,owner);
+    if(moved)qaToast(`${g.title} is ready: it’s the next game.`);
+    return;
+  }
   if(slides[0]&&slides[0].def.id===id){feed.scrollTop=0;setActive(slides[0]);return}
   dropCopies(id);   // it's on screen now: not again further down
   const s=makeSlide(def);feedMsg(null);feed.insertBefore(s.el,slides[0]?slides[0].el:null);slides.unshift(s);fit(s);paint(s);io.observe(s.el);feed.scrollTop=0;setActive(s);
 }
 function setActive(s){
-  if(active===s)return;
+  if(active===s||s.dropped)return;
+  if(!guest&&!listedGame(s.def)){retireWithdrawn();return}
+  preferSaved=false;
+  openingFailures.clear();
+  nextRequested=null;
   soundtrack.stop();stopKits();
   // the card being left: a round in play ends now; a finished one (the game-over screen) is reset
   // once the swipe has settled, as resetting can rebuild a whole 3D level, which mid-swipe is a stutter
   const prev=active;
+  shown(s);if(prev){prev.routeRequest=null;syncHud(null);stopOpening(prev);markPlay(prev,'left')}
   if(prev)dropReady(prev);   // (it was getting ready for a round: not now)
   if(prev&&prev.state==='over')funNote(prev,'left');
   if(prev&&prev.state==='playing')resetSlide(prev,true);
   else if(prev&&prev.state!=='ready')whenCalm(()=>{if(prev!==active&&prev.state!=='ready'&&!prev.dropped){const noted=hitchNote('card left reset ('+prev.def.id+')');resetSlide(prev);noted()}});
+  if(prev&&!listedGame(prev.def))whenCalm(()=>{if(prev!==active&&!prev.dropped)retireWithdrawn()});
   // what its rounds made in play before is made again, in the background, while it is on screen (src/kit/pipes.js)
   clearTimeout(readyT);if(prev&&prev.rested)restOff(prev);
   // (a sleeping card's are made on Play: wake; its kept shader texts are read in while it is looked at. Both once the
@@ -1207,12 +1443,22 @@ function feedWindow(level,was){
   // queue, to come again), and of the ones behind once the feed is still
   const i=active?slides.indexOf(active):0,extra=slides.slice(i+1+Math.max(1,AHEAD));
   for(const s of extra.reverse()){slides.splice(slides.indexOf(s),1);dropSlide(s);queue.unshift(GAMES.find(g=>g.id===s.def.id)||s.def)}
-  schedulePrune(0);
+  prefetchAhead();schedulePrune(0);
 }
 onMemory(feedWindow);
 let pruneT=0,touches=0;
-addEventListener('pointerdown',()=>{touches++;touchAt=performance.now()},true);
-for(const ev of ['pointerup','pointercancel'])addEventListener(ev,()=>{touches=Math.max(0,touches-1);touchAt=performance.now()},true);
+// Even a tap on a loading card reaches this listener. If that card is
+// removed before release, its finger must not keep the idle queue stopped.
+const fingers=new Map();
+addEventListener('pointerdown',e=>{
+  fingers.set(e.pointerId,e.target?.closest?.('.slide'));touches=fingers.size;touchAt=performance.now();
+},true);
+function endFinger(id){if(fingers.delete(id)){touches=fingers.size;touchAt=performance.now()}}
+function forgetFingers(el){for(const [id,slide] of fingers)if(slide===el)endFinger(id)}
+for(const ev of ['pointerup','pointercancel','lostpointercapture'])addEventListener(ev,e=>endFinger(e.pointerId),true);
+function interruptFingers(){fingers.clear();touches=0;if(active?.input.live())active.input.cancel()}
+addEventListener('blur',interruptFingers);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)interruptFingers()});
 function schedulePrune(wait=800){clearTimeout(pruneT);pruneT=setTimeout(pruneBehind,wait)}
 function pruneBehind(){
   const i=active?slides.indexOf(active):-1,n=i-BEHIND;
@@ -1225,10 +1471,18 @@ function pruneBehind(){
 }
 
 // A card leaves the feed for good: let the game tidy up, then free what its kits hold (physics worlds).
-function dropSlide(s){s.dropped=true;dropReady(s);releasePipes(s);io.unobserve(s.el);try{s.game.dispose?.()}catch(_){}release(s);s.el.remove()}
+function dropSlide(s){if(s===active)syncHud(null);s.dropped=true;forgetFingers(s.el);if(isFull(s))leaveFull();if(s.state==='playing')s.input.cancel();markPlay(s,'left');slices.forget(s);dropReady(s);releasePipes(s);io.unobserve(s.el);try{s.game.dispose?.()}catch(_){}release(s);s.el.remove()}
 let built=0;
-function rebuild(){
-  built++;slides.forEach(dropSlide);feed.innerHTML='';slides=[];active=null;lastId=null;queue=[];feed.scrollTop=0;addBatch();if(slides[0])setActive(slides[0]);
+function rebuild(shared){
+  const old=feedOwner,oldShare=shareOwner;feedOwner={};shareOwner=null;
+  openingFailures.clear();
+  clearTimeout(topT);waiting=null;nextRequested=null;
+  if(lead)unlead(lead);
+  built++;slides.forEach(dropSlide);feed.innerHTML='';slides=[];active=null;lastId=null;queue=[];feed.scrollTop=0;
+  if(shared)openShared(shared);
+  if(!slides.length)addBatch();
+  if(slides[0])setActive(slides[0]);
+  if(STREAM){remote.release(old);remote.release(oldShare)}   // new feed may also need those requests
 }
 
 let resizeAt=0,lookT=0;
@@ -1252,33 +1506,55 @@ io=new IntersectionObserver(es=>{if(performance.now()-resizeAt<500)return lookAg
 // game on its card. The feed, the debug overlay and gs.tweak values stay; a round in progress goes on
 // from where it was if the game has snapshot() / restore(data), otherwise it starts again at once.
 // (hot held in a const: a statement starting import.meta trips CodeQL's parser)
-const hot=import.meta.hot;
-if(hot)hot.on('gs:game',async({id,url})=>{
-  try{const m=await import(/* @vite-ignore */url+'?t='+Date.now());hotSwap(m.default)}
+const hot=import.meta.hot,hotLoads=hot&&new Map();
+if(hot)hot.on('gs:game',async({id,url,hash,uses})=>{
+  const turn={};hotLoads.set(id,turn);
+  try{
+    const m=await import(/* @vite-ignore */url+'?t='+Date.now());
+    if(hotLoads.get(id)!==turn)return;
+    FRESH[id]=m.__gsCopy||(n=>import(/* @vite-ignore */url+'?copy='+n).then(x=>x.default));
+    const d=uses?.length&&!m.default?.uses?{...m.default,uses}:m.default;
+    hotSwap(versionGame(d,hash,null,m.__gsCopy));
+  }
   catch(e){console.error(`[hot] ${id}:`,e)}
+  finally{if(hotLoads.get(id)===turn)hotLoads.delete(id)}
 });
 function hotSwap(d){
   if(!d||!d.id||!d.make)return;
   let g=GAMES.find(x=>x.id===d.id);
-  if(g){try{Object.assign(g,d)}catch(_){const i=GAMES.indexOf(g);GAMES[i]=g={likes:g.likes,...d}}}else GAMES.push(g={likes:300,...d});
+  const devices=g&&(g.location!==d.location||JSON.stringify(g.uses||[])!==JSON.stringify(d.uses||[]));
+  if(g){try{
+    for(const k of ['uses','location','dailyRoute','tick'])if(!Object.hasOwn(d,k))delete g[k];
+    Object.assign(g,d);
+  }catch(_){const i=GAMES.indexOf(g);GAMES[i]=g={likes:g.likes,...d}}}else GAMES.push(g={likes:300,...d});
   for(const s of slides){
     if(s.def.id!==d.id)continue;
+    // A daily run belongs to its original rules and hash. A new sensor
+    // declaration needs its own Play tap before it can use the device.
+    s.routeRequest=null;
+    if(s.daily||devices){
+      resetSlide(s,true);s.stale=false;s.replay=null;
+      if(s===active)feed.classList.remove('locked');
+      if(devices&&!guest)Object.assign(s.api,geoFor(g));
+    }
     const playing=s.state==='playing';let snap;
+    // A key repeat or a late touch release belongs to the old bindings.
+    if(playing)s.input.cancel();
     if(playing&&s.game.snapshot)try{snap=s.game.snapshot()}catch(e){console.warn('[hot] snapshot',e)}
     if(s===active)stopKits();
     dropReady(s);
     try{s.game.dispose?.()}catch(_){}release(s);
-    KEPT.delete(g);s.def=g;s.w=g.w;s.h=g.h;bootGame(s,false);fit(s);
+    s.def=g;s.w=g.w;s.h=g.h;bootGame(s,false);fit(s);
     if(playing&&snap!==undefined&&s.game.restore)try{ownedBy(s,()=>s.game.restore(snap))}catch(e){console.warn('[hot] restore',e)}
     else if(playing){s.score=0;badge(s,0)}
-    else if(s.state==='over'){s.state='ready';s.el.classList.remove('over');renderOverlay(s)}
+    else{s.state='ready';s.el.classList.remove('over');renderOverlay(s)}
     s.dirty=true;toast(s.el,'♻ '+g.title,'');
   }
   console.info(`[hot] ${d.id} reloaded`);
 }
 
 // Debug overlay for makers (src/debug.js): dev and test builds only, never in the store apps.
-const DBG=import.meta.env.MODE==='bundled'?makeDebug():null;
+const DBG=import.meta.env.MODE==='bundled'?makeDebug({active:()=>active,lab:frameLab}):null;
 // Frame lab (src/framelab.js): Digital Foundry-style frame timing, hitch causes and picture checks, loaded
 // only when turned on (QA panel, F3, ?lab, __gs.lab()). It sees each refresh through LAB.tick below.
 let LAB=null,labLoad=null;
@@ -1321,7 +1597,8 @@ function lite2d(s,now,step){
 const PADS=padNav({active:()=>active,toast:(el,t)=>toast(el,t,'info'),feedOpts:()=>[...document.querySelectorAll('#feed-menu [role=option]')],get feedMenu(){return document.getElementById('feed-menu')},get bar(){return document.querySelector('.top')},input:()=>{lastGameInput=performance.now()}});
 function frame(now){
   requestAnimationFrame(frame);
-  PADS.begin();pollPads(padInput,PADS.take);PADS.frame(now);
+  if(DBG?.inspector?.recording){lastT=now;return}   // the isolated game has the renderer
+  PADS.begin();pollPads(padInput,PADS.take,active?.input.live()?active.game.actions:null);PADS.frame(now);
   tickHz(now);
   const s=active;
   restWatch(s,now);
@@ -1349,13 +1626,13 @@ function frame(now){
   if(s){
     // one broken game must never stop the loop (that froze every game): end its round instead
     try{
-      let run=true;if(DBG&&DBG.on)({dt,run}=DBG.time(dt));if(LAB&&LAB.frozen)run=false;
+      let run=true;if(DBG?.engaged)({dt,run}=DBG.time(dt,s));if(LAB&&LAB.frozen)run=false;
       // a card getting ready for its round (getReady above): its frames are drawn under the loading screen, and the kits are told so
       if(s.starting)readyStep(s,now,step);
       if(s.mend)mendStep(s,now,step);
       const warm=getready.warming=(!!s.starting&&s.starting.phase!=='load'||!!s.mend)&&usesHD(s.def);   // (and while a lost graphics chip's round is drawn again: mendStep)
       const timed=s.state==='playing'&&!s.paused,t0=timed?performance.now():0;
-      if(timed){if(run)runTicks(s,tickRate(s.def),dt,h=>{if(s.state==='playing'&&!s.paused)s.game.update(h)},DBG&&DBG.on?0:1/fps);if(!guest)gameRan(s.def.id);if(run)soundtrack.update(dt,s.score,s.def.goal)}else if(s.state==='over'&&s.game.fx)s.game.fx(dt);
+      if(timed){if(run)runTicks(s,tickRate(s.def),dt,h=>{if(s.state==='playing'&&!s.paused)stepGame(s,h)},DBG?.engaged?0:1/fps);if(!guest&&!s.daily)gameRan(s.def.id);if(run)soundtrack.update(dt,s.score,s.def.goal)}else if(run&&s.state==='over'&&s.game.fx)s.game.fx(dt);
       const t1=performance.now();
       // a Next Gen / AR card scrolling into place already shows its picture: its first live frame (which
       // moves the shared 3D canvas onto it, and is a whole 3D frame at full size) waits for a calm moment, as
@@ -1375,10 +1652,11 @@ function frame(now){
 }
 
 /* keyboard (desktop preview) and game controllers (src/kit/gamepad.js turns pads into these keys) */
-function keyInput(k,down){
+function keyInput(k,down,from='key'){
   const s=active;if(!s)return false;
+  if(DBG?.inspector?.recording)return false;
   if(down&&k==='Escape'&&s.state==='playing'){s.paused?resumeGame(s):pauseGame(s,'key');return true}
-  if(s.state==='playing'){if(s.paused){if(down&&(k===' '||k==='Enter'))resumeGame(s);else if(down&&(k==='ArrowDown'||k==='PageDown'))goNext(s);else if(down&&(k==='ArrowUp'||k==='PageUp'))goPrev(s);return true}lastGameInput=performance.now();if(s.game.key)s.game.key(k,down);return[' ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(k)}
+  if(s.state==='playing'){if(s.paused){if(down&&(k===' '||k==='Enter'))resumeGame(s);else if(down&&(k==='ArrowDown'||k==='PageDown'))goNext(s);else if(down&&(k==='ArrowUp'||k==='PageUp'))goPrev(s);return true}lastGameInput=performance.now();s.input.key(k,down,from);return[' ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(k)}
   if(!down)return false;
   if(k===' '||k==='Enter'){if(Date.now()-s.overAt>550)startGame(s);return true}
   if(k==='ArrowDown'||k==='PageDown'){goNext(s);return true}
@@ -1388,10 +1666,32 @@ function keyInput(k,down){
 function padInput(kind,k,down){
   const s=active;if(!s)return;lastGameInput=performance.now();
   if(kind==='start'){if(s.state==='playing'){s.paused?resumeGame(s):pauseGame(s,'pad')}else if(Date.now()-s.overAt>550)startGame(s);return}
-  keyInput(k,down);
+  keyInput(k,down,'pad');
 }
-addEventListener('keydown',e=>{if(e.repeat&&active&&active.state!=='playing')return;if(keyInput(e.key,true))e.preventDefault()});
-addEventListener('keyup',e=>{keyInput(e.key,false)});
+// Native controls own their activation keys. Menus and dialogs also own
+// Escape, text and arrows, even when a redraw has just moved focus to body.
+function uiKey(e){
+  const t=e.target;
+  if(e.defaultPrevented||e.isComposing||t?.isContentEditable||t?.closest?.('dialog,input,textarea,select,#feed-menu')||document.querySelector('dialog[open]'))return true;
+  if(e.key!==' '&&e.key!=='Enter')return false;
+  const button=t?.closest?.('button,summary,a[href],[role=button]');
+  if(button?.classList.contains('logo')){e.preventDefault();if(!e.repeat)button.click()}
+  return !!button;
+}
+addEventListener('focusin',e=>{
+  const input=active?.input;
+  if((input?.keys.size||input?.pointers.size)&&e.target?.closest?.('dialog,#feed-menu'))input.cancel();
+});
+addEventListener('keydown',e=>{
+  if(uiKey(e))return;
+  const k=active?.input.keyboardLabel(e);
+  if(k==null||e.repeat&&(!active.input.live()||!active.input.keys.has(k)))return;
+  if(keyInput(k,true))e.preventDefault();
+});
+addEventListener('keyup',e=>{
+  const k=active?.input.keyboardLabel(e);
+  if(k!=null&&active.input.keys.has(k))keyInput(k,false);
+});
 
 
 
@@ -1453,7 +1753,8 @@ mineBtn.onclick=()=>{
   const s=active;
   pauseGame(s,'mine');
   const el=openMyGames({
-    games:GAMES,best,heartChanged:paintHeart,haptic:()=>haptic('light'),
+    games:STREAM?GAMES.filter(g=>remote.has(g.id)||s?.state==='playing'&&s.def.id===g.id):GAMES,
+    best,heartChanged:paintHeart,haptic:()=>haptic('light'),
     available:g=>!appOnly(g)&&!isHidden(g.id)&&(g.ar!=='world'||nativeARSupported()===true),
     current:s?.state==='playing'?s.def.id:null,
     play:id=>{if(active===s&&s?.state==='playing'&&id===s.def.id)resumeGame(s);else playNow(id,true,true)},
@@ -1492,20 +1793,42 @@ feedMenu.addEventListener('keydown',e=>{const i=feedOpts.indexOf(document.active
   else if(e.key==='Escape'||e.key==='Tab'){feedOpen(false);feedBtn.focus()}});
 document.addEventListener('pointerdown',e=>{if(!feedMenu.hidden&&!e.target.closest('.feedpick'))feedOpen(false)},true);
 
-function boot(){initWallet(GAMES);services.init(GAMES);booted=true;if(store.get('gs_lab',false)||/[?&]lab\b/.test(location.search))frameLab(true);playstats.load(true).then(()=>rerank(3));
-  hearts.reconcile(GAMES.map(g=>g.id),id=>rating(id)>0||(rating(id)===0&&store.get('gs_like_'+id,false)));hearts.load(true);rebuild();onSharedGame(openShared);requestAnimationFrame(frame);if(document.fonts)document.fonts.ready.then(()=>slides.forEach(s=>s.dirty=true));
+function boot(){initWallet(GAMES);services.init(GAMES);booted=true;if(store.get('gs_lab',false)||/[?&]lab\b/.test(location.search))frameLab(true);
+  // Keep the whole in-flight window while the initial player stats arrive.
+  playstats.load(true).then(()=>rerank(STREAM?aheadLimit()+1:3));
+  hearts.reconcile(GAMES.map(g=>g.id),id=>rating(id)>0||(rating(id)===0&&store.get('gs_like_'+id,false)));hearts.load(true);
+  // A launch URL is available synchronously. Reserve its slot before any random
+  // game can start pulling in kits. Later links still use the active feed.
+  let opening=true,shared=null;
+  onSharedGame(id=>{if(opening)shared=id;else openShared(id)});
+  opening=false;rebuild(shared);requestAnimationFrame(frame);if(document.fonts)document.fonts.ready.then(()=>slides.forEach(s=>s.dirty=true));
   // a font from the library (gs.fonts) that arrives after a waiting card was drawn: draw the cards again with it
   fontlib.whenFontArrives(()=>slides.forEach(s=>s.dirty=true))}
-// Streaming: with a saved catalogue, start at once and check for updates in the background.
-// First launch has to fetch the catalogue before there is anything to show.
+// An offline launch and the browser's reconnect or visibility events can
+// converge on the same request. Boot only once and keep the original link.
+let bootPending=false,recheckBoot=false;
 function start(){
-  if(booted){rebuild();return}
+  if(booted)return;
+  // A browser can reconnect before a stale network request rejects. Keep
+  // one retry for that signal, only if the first request leaves us empty.
+  if(bootPending){recheckBoot=true;return}
   if(!STREAM){boot();return}
+  bootPending=true;recheckBoot=false;
   if(GAMES.length){
-    // Give the fresh catalogue a moment so the first games already use its categories; don't wait long.
-    let go=()=>{go=()=>{};boot()};remote.refresh().then(()=>go());setTimeout(()=>go(),800);return}
+    const go=async local=>{
+      if(local&&!booted)await remote.findCached();
+      if(booted)return;
+      bootPending=false;preferSaved=local;boot();
+    };
+    const grace=setTimeout(()=>go(true),800);
+    remote.refresh().then(ok=>{clearTimeout(grace);go(!ok)});return}
   feedMsg('loading');
-  remote.refresh().then(()=>GAMES.length?boot():feedMsg('offline'));
+  remote.refresh().then(()=>{
+    bootPending=false;
+    if(GAMES.length)boot();
+    else if(recheckBoot&&navigator.onLine!==false)start();
+    else feedMsg('offline');
+  });
 }
 // Test hook used by scripts/smoke.cjs and the other browser tests: dev and test builds, and any build
 // driven by a test browser. Never in the store apps, where a game could use it to reach the wallet.
@@ -1519,11 +1842,27 @@ if(TEST){
 nativeARProbe();   // ask early whether walk-around AR games can go in the feed
 start();
 // Coming back to the app: look for game updates (cheap: one small catalogue file).
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(remote.enabled)remote.refresh();if(active&&!guest)playstats.shown(active.def.id)}});
+function checkFeed(){
+  if(!booted)return start();
+  const owner=feedOwner,empty=!slides.length&&!waiting&&!lead;
+  remote.refresh().then(ok=>{
+    if(ok&&empty&&owner===feedOwner&&!stay&&!slides.length&&!waiting&&!lead){openingFailures.clear();topUp()}
+  });
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(STREAM)checkFeed();if(active&&!guest)playstats.shown(active.def.id)}});
+// A disconnected feed stops at the last available game. Refill it in place
+// once the connection returns, keeping a round already in play.
+if(STREAM)window.addEventListener('online',()=>{
+  if(stay)return;
+  if(!booted)return start();
+  remote.reconnected();
+  const owner=feedOwner;
+  remote.refresh().then(()=>{if(owner===feedOwner&&!stay){openingFailures.clear();topUp()}});
+});
 // And every 5 minutes while the app is open, so newly published games join the feed without a restart.
-if(STREAM)setInterval(()=>{if(document.visibilityState==='visible')remote.refresh()},5*60*1000);
+if(STREAM)setInterval(()=>{if(document.visibilityState==='visible')checkFeed()},5*60*1000);
 // New versions of the app from Google Play (only on Android copies that Play installed; src/update.js).
 // Its prompts wait for a round to end; the catalogue can name the oldest version that may carry on.
 update.init({busy:()=>!!active&&active.state==='playing',min:()=>+remote.app()?.android?.min||0});
 
-if(TEST)window.__gs={starts:startList,hitches:hitchList,rest:REST,GAMES,remote,update,progress,playstats,perf,awake,soundtrack,slices,jobs:jobStats,fresh:FRESH,passes:PASSES,kits:{fonts:fontlib,pixel:pixelKit},gs:()=>import('./gamescroll.js'),why:id=>{const g=GAMES.find(x=>x.id===id);return g&&explain(g,GAMES,live)},api:s=>s.api,get size(){return active&&[active.w,active.h]},get active(){return active},start:()=>startGame(active,true),play:()=>startGame(active),left:s=>dropReady(s),gate:GATE,waits:kitsWaiting,steer:steerState,pipes:{stats:pipeStats,notes:pipeNotes,save:savePipes,forget:forgetPipes},texts:{TEXTS,stats:textStats,save:()=>saveTexts(true),forget:forgetTexts,read:textsRead,inside:textsInside},brains:()=>liveBrains(active).map(brainStats),feed:()=>feedBrain.stats(),debug:v=>DBG?DBG.toggle(v):'debug overlay is only in dev builds',lab:v=>frameLab(v),memory:l=>{if(l!==undefined)forceMemory(l);return{...memory}},heat:()=>import('./kit/heat.js'),tour:o=>import('./tour.js').then(m=>m.runTour(tourDriver,o)),tourKit:()=>import('./tour.js'),desk:()=>({desktop,gpu:speed.gpu,klass:phoneClass(),handheld:speed.handheld,pc:computer(),pad:PADS.context,hz:screenHz(),auto2d:autoFps({}),auto3d:autoFps({era:'nextgen'})}),only(id,one,asleep){filter='id:'+id;solo=!!one;wakeAll=!asleep;rebuild()},pics:covers,gpuMade:()=>!!webgpuNow(),knobs:id=>knobList(id),shaders:()=>[...(glStats.r?.info?.programs||[])].map(p=>(p.name?p.name+' ':'')+(p.type||'?')),gl3d:()=>{const d=active?.def,hd=['nextgen','ar','board'].includes(d?.era)?window.__hd?.info:null,r=glStats.r?.info,G=webgpuNow?.()?.r?.info;return{calls:(hd?hd.calls:glStats.frame?.calls??r?.render?.calls)||0,tris:(hd?hd.tris:glStats.frame?.tris??r?.render?.triangles)||0,programs:(glStats.programs||0)+(G?.memory?.programs||0),textures:(r?.memory?.textures||0)+(G?.memory?.textures||0),geometries:(r?.memory?.geometries||0)+(G?.memory?.geometries||0),backend:hd?.backend||'webgl'}},setKnobs:(id,v)=>setKnobs(id,v),shared:id=>openShared(id),playtest:(id,o)=>import('./playtest.js').then(m=>(o&&o.lazy?m.lazy:m.playtest)(GAMES.find(g=>g.id===id),active.api,o))};
+if(TEST)window.__gs={inspect:show=>DBG?.inspect(show),setGpuPick,gameVersion,playTraces,starts:startList,hitches:hitchList,rest:REST,GAMES,remote,update,progress,playstats,perf,awake,soundtrack,slices,jobs:jobStats,fresh:FRESH,passes:PASSES,kits:{fonts:fontlib,pixel:pixelKit},gs:()=>import('./gamescroll.js'),why:id=>{const g=GAMES.find(x=>x.id===id);return g&&explain(g,GAMES,live)},api:s=>s.api,get size(){return active&&[active.w,active.h]},get active(){return active},start:()=>startGame(active,true),play:()=>startGame(active),left:s=>dropReady(s),gate:GATE,waits:kitsWaiting,steer:steerState,pipes:{stats:pipeStats,notes:pipeNotes,save:savePipes,forget:forgetPipes},texts:{TEXTS,stats:textStats,save:()=>saveTexts(true),forget:forgetTexts,read:textsRead,inside:textsInside},brains:()=>liveBrains(active).map(brainStats),feed:()=>feedBrain.stats(),debug:v=>DBG?DBG.toggle(v):'debug overlay is only in dev builds',lab:v=>frameLab(v),memory:l=>{if(l!==undefined)forceMemory(l);return{...memory}},heat:()=>import('./kit/heat.js'),tour:o=>import('./tour.js').then(m=>m.runTour(tourDriver,o)),tourKit:()=>import('./tour.js'),desk:()=>({desktop,gpu:speed.gpu,klass:phoneClass(),handheld:speed.handheld,pc:computer(),pad:PADS.context,hz:screenHz(),auto2d:autoFps({}),auto3d:autoFps({era:'nextgen'})}),only(id,one,asleep){filter='id:'+id;solo=!!one;wakeAll=!asleep;rebuild()},pics:covers,gpuMade:()=>!!webgpuNow(),knobs:id=>knobList(id),shaders:()=>[...(glStats.r?.info?.programs||[])].map(p=>(p.name?p.name+' ':'')+(p.type||'?')),gl3d:()=>{const d=active?.def,hd=['nextgen','ar','board'].includes(d?.era)?window.__hd?.info:null,r=glStats.r?.info,G=webgpuNow?.()?.r?.info;return{calls:(hd?hd.calls:glStats.frame?.calls??r?.render?.calls)||0,tris:(hd?hd.tris:glStats.frame?.tris??r?.render?.triangles)||0,programs:(glStats.programs||0)+(G?.memory?.programs||0),textures:(r?.memory?.textures||0)+(G?.memory?.textures||0),geometries:(r?.memory?.geometries||0)+(G?.memory?.geometries||0),backend:hd?.backend||'webgl'}},setKnobs:(id,v)=>setKnobs(id,v),shared:id=>openShared(id),playtest:(id,o)=>import('./playtest.js').then(m=>(o&&o.lazy?m.lazy:m.playtest)(GAMES.find(g=>g.id===id),active.api,o))};

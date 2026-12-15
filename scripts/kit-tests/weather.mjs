@@ -33,6 +33,24 @@ import assert from 'node:assert/strict';
   const view = () => ({ cam: { position: new THREE.Vector3(0, 1.6, 0), far: 100 }, scene: new THREE.Scene(), hemi: null, _air: null, air() { return this._air ||= { wet: 0, world: null }; } });
   const run = (w, secs) => { for (let i = 0; i < Math.round(secs * 60); i++) w.update(1 / 60); };
   {
+    const w = new Weather(view(), { kind: 'rain', amount: 0, max: 20, link: false });
+    assert.ok(!w.rainMesh.visible && !w.snowMesh.visible, 'a dry start does not draw either material');
+    w.amount = .5; w.update(.1);
+    assert.equal(w.rain, .5);
+    assert.ok(w.rainMesh.visible && w.rainMesh.geometry.drawRange.count === 60, 'a direct amount change starts rain');
+    w.set('rain', 0);
+    assert.ok(!w.rainMesh.visible, 'stopping removes the previous streaks before the next weather step');
+    w.set('snow', 0).update(.1);
+    assert.ok(!w.snowMesh.visible && !w.snowing);
+    w.set('snow', 1).update(.1);
+    assert.ok(!w.rainMesh.visible && w.snowMesh.visible && w.snowMesh.geometry.drawRange.count === 20);
+    w.amount = 0; w.update(.1);
+    assert.ok(!w.snowMesh.visible && !w.snowing);
+    w.set('storm', 1).update(.1);
+    assert.ok(w.rainMesh.visible && !w.snowMesh.visible && w.rain === 1);
+    w.dispose();
+  }
+  {
     const v = view(), pond = new Water({ size: 10 }), w = new Weather(v, { kind: 'rain', level, ground, water: pond, soak: 4, dry: 6, settle: 5, melt: 8 });
     assert.ok(w.world && w.cover && v._air.world === w.shown && w.wet === 0 && w.hops && v.scene.children.includes(w.hops.mesh), 'given the level it tells the air what to draw');
     run(w, 1); assert.ok(w.cover.ready && Math.abs(w.wet - .25) < .01 && w.pools === 0 && w.rain === 1 && pond.rain === 1, 'rain soaks in, and falls on the water it was given');

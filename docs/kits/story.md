@@ -80,7 +80,7 @@ little of the speaker's feeling. `person.act.on = false` turns it off; `person.a
 
 1 game uses it (`node scripts/examples.mjs gs.story` lists them). The shortest:
 
-`src/games/critter-quest.js` (Critter Quest, Advance · RPG, 1254 lines):
+`src/games/critter-quest.js` (Critter Quest, Advance · RPG, 1293 lines):
 
 ```js
 const { NavGrid } = gs.ai;

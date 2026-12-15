@@ -132,27 +132,27 @@ More in docs/maker-kit.md: "Towns that live".
 
 3 games use it (`node scripts/examples.mjs gs.props` lists them). The shortest:
 
-`src/games/neon-drift.js` (Neon Drift, Next Gen · Racing, 297 lines):
+`src/games/neon-drift.js` (Neon Drift, Next Gen · Racing, 336 lines):
 
 ```js
 const { HDView, Particles, pbr, rbox, surface, speckle, spot, THREE } = gs.hd;
 const { perCopy, freeCopies } = gs.props;
 // …
-    setup(); const m = looks();
-    if (built) { v.scene.remove(built); freeCopies(built); }
+    const m = looks();
+    if (built) { if (car) built.remove(car); v.scene.remove(built); freeCopies(built); built.traverse(o => { if (o.geometry) o.geometry.dispose(); });
 // …
     poles.count = bulbs.count = pc; poles.castShadow = true; poles.frustumCulled = bulbs.frustumCulled = false; built.add(poles, bulbs);
     for (const o of [bar, ...neon, tw, ...signs, poles, bulbs]) perCopy(o);   // the copies off screen aren't drawn
 ```
 
-`src/games/gravity-grip.js` (Gravity Grip, Next Gen · Racing, 396 lines):
+`src/games/gravity-grip.js` (Gravity Grip, Next Gen · Racing, 430 lines):
 
 ```js
 const { HDView, Particles, pbr, rbox, surface, speckle, spot, THREE } = gs.hd;
 const { perCopy, freeCopies } = gs.props;
 // …
-    const { m, G } = looks();
-    if (world) { v.scene.remove(world); world.traverse(o => { if (o.userData.own) o.geometry.dispose(); }); freeCopies(world); }
+    const chassis = cars?.map(c => c.m);
+    if (world) { for (const mesh of chassis) world.remove(mesh); v.scene.remove(world); world.traverse(o => { if (o.userData.own) o.geometry.dispose()
 // …
     pd.frustumCulled = false; pd.renderOrder = 3; world.add(pd);
     for (const o of [frames, ob]) perCopy(o); rings = perCopy(rings);   // the big copies off screen aren't drawn (the small strips and pads cost more

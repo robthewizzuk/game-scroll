@@ -1,4 +1,4 @@
-<!doctype html><meta charset="utf-8"><body style="margin:0;background:#000">
+<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><body style="margin:0;background:#000">
 <script type="module">
 // The sky on WebGPU (src/kit/hd3d-gpu-sky.js, src/kit/atmosphere.js) for scripts/detail-test.cjs --page sky: a field with
 // posts and a far ridge under a physical Sky with clouds, at noon, late afternoon and sunset, drawn as before (Preetham
@@ -7,7 +7,7 @@
 // clouds, and their shadows fall on the ground in places; held still they settle (their noise filled in over frames);
 // turning the camera keeps them in place; the frame after a cut and a card's picture (a bake) have the same clouds;
 // the switches off, and WebGL, draw as before.
-//   ?gpu  ?w=240&h=320  ?frames=24 (frames drawn for each picture)  ?cover=.55
+//   ?gpu  ?w=240&h=320  ?frames=24 (frames drawn for each picture)  ?cover=.55  ?bounds=0  ?reuse
 import gs, { loadParts } from '../../src/gamescroll.js';
 import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
 const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
@@ -16,6 +16,7 @@ await loadParts();
 if (GPU && !await prepareGPU()) { window.result = { error: 'WebGPU did not start in this browser' }; throw new Error(window.result.error); }
 const T = gs.THREE, HD = window.__hd, W = +(Q.get('w') || 240), H = +(Q.get('h') || 320), FR = +(Q.get('frames') || 24), COVER = +(Q.get('cover') || .55);
 HD.force = 2; HD.upscale = false; HD.grain = 0; HD.still = false; HD.hold = false; HD.spread = false;
+HD.cloudBounds = Q.get('bounds') !== '0'; HD.cloudSunReuse = Q.has('reuse');
 const frame = () => new Promise(r => requestAnimationFrame(r));
 const checks = [], info = {}, out = {};
 const check = (name, ok, note) => checks.push({ name, ok: !!ok, note });
@@ -39,18 +40,25 @@ try {
   const apart = (a, b) => { let sum = 0, big = 0; const n = a.length / 4; for (let i = 0; i < a.length; i += 4) { const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])); sum += d; if (d > 24) big++; } return { mean: +(sum / n).toFixed(2), big: +(big / n * 100).toFixed(2) }; };
   const R = n => ({ r: +n.r.toFixed(1), g: +n.g.toFixed(1), b: +n.b.toFixed(1), l: +n.l.toFixed(1), std: +n.std.toFixed(1) });
   async function shoot(name, time, yaw, pitch, n = FR) { sky.time = time; sky.update(0); look(yaw, pitch); v.cut(); await draw(n); const px = grab(); out[name] = pic(px); return px; }
-  const results = {};
+  const results = {}, sunset = 17.75, pitch = .08, noonTime = v.t;
   for (const mode of ['before', 'now']) {
+    // render() advances the view clock even with a fixed time of day.
+    // Start both sequences at exactly the same cloud drift.
+    v.t = noonTime;
     HD.atmosphere = HD.clouds = mode === 'now';
     sky.clouds = COVER;
     const R0 = results[mode] = {};
     // noon looking up a little (sky above, field below), late afternoon, and sunset looking at the sun (in the east at 6 and west at 18: +x then -x)
     R0.noon = await shoot(mode + '-noon', 12, Math.PI, .25); R0.info = HD.info.sky;
     R0.after = await shoot(mode + '-afternoon', 16, Math.PI * .5, .12);
-    R0.sunset = await shoot(mode + '-sunset', 17.75, Math.PI * .5, .08);
-    R0.away = await shoot(mode + '-sunset-away', 17.75, -Math.PI * .5, .08);
+    // Account for the tilt of the sun's path. Looking due west can leave
+    // the sunset at the edge of the picture, or out of a tall phone's view.
+    sky.time = sunset; sky.update(0);
+    const toward = Math.atan2(-sky.sunDir.x, -sky.sunDir.z);
+    R0.sunset = await shoot(mode + '-sunset', sunset, toward, pitch);
+    R0.away = await shoot(mode + '-sunset-away', sunset, toward + Math.PI, pitch);
     sky.clouds = 0; R0.clear = await shoot(mode + '-noon-clear', 12, Math.PI, .25);
-    R0.sunsetClear = await shoot(mode + '-sunset-clear', 17.75, Math.PI * .5, .08); R0.awayClear = await shoot(mode + '-sunset-away-clear', 17.75, -Math.PI * .5, .08); sky.clouds = COVER;
+    R0.sunsetClear = await shoot(mode + '-sunset-clear', sunset, toward, pitch); R0.awayClear = await shoot(mode + '-sunset-away-clear', sunset, toward + Math.PI, pitch); sky.clouds = COVER;
     // a morning as Long Shadow's first mission has it (thin haze, few clouds, a gap round the sun), and a storm with the day
     // keys' colours and the game's own cloud colours (physical: false)
     Object.assign(sky, { physical: { haze: 2.2, bright: .52 }, clouds: .3, gap: .55, tilt: -.3 }); R0.morning = await shoot(mode + '-morning', 8.4, -Math.PI * .5, .15);
@@ -59,7 +67,12 @@ try {
   }
   HD.atmosphere = HD.clouds = true;
   info.backend = HD.info.backend; info.sky = results.now.info; 
-  const top = px => region(px, .3, .02, .7, .12), low = px => region(px, .1, .3, .9, .4), field = px => region(px, 0, .55, 1, 1);
+  // Measure the same sky directions at each aspect ratio, 5° to 10° up
+  // (above the disk at 3.5°) within 4° of the sun's azimuth or its opposite.
+  const deg = Math.PI / 180, scale = .5 / Math.tan(v.cam.fov * deg / 2), half = Math.min(.5, scale * H / W * Math.tan(4 * deg));
+  const row = elevation => .5 - scale * Math.tan(elevation * deg - pitch);
+  const low = px => region(px, .5 - half, row(10), .5 + half, row(5));
+  const top = px => region(px, .3, .02, .7, .12), field = px => region(px, 0, .55, 1, 1);
   info.noonTop = { before: R(top(results.before.clear)), now: R(top(results.now.clear)) };
   info.sunsetLow = { toward: R(low(results.now.sunsetClear)), away: R(low(results.now.awayClear)) };
   info.clouds = { clear: R(top(results.now.clear)), cloudy: R(top(results.now.noon)) };
@@ -75,10 +88,12 @@ try {
     check('a storm with the game\'s cloud colours stays dark', sn.l < sb.l + 20, `top of the sky now ${JSON.stringify(R(sn))}, before ${JSON.stringify(R(sb))}`);
     // the clouds' shadows on the ground: the sun on the field below the camera, at nine places 800 m apart, changes under
     // the clouds (some of the places are in a cloud's shadow), and not without them
-    v.air({ haze: .0006, cloudShade: .9 });
+    const oldShade = v.air().cloudShade;
+    v.air({ cloudShade: .9 });
     const spots = async () => { const ls = []; for (let i = 0; i < 9; i++) { sky.time = 12; sky.update(0); v.cam.position.set(-800 + (i % 3) * 800, 1.7, -800 + Math.floor(i / 3) * 800); v.cam.rotation.set(-1.2, Math.PI, 0, 'YXZ'); v.cam.updateMatrixWorld(); sky.update(0); v.cut(); await draw(4); ls.push(region(grab(), 0, .3, 1, 1).l); } return ls; };
     const sd = ls => { const m = ls.reduce((a, b) => a + b) / ls.length; return Math.sqrt(ls.reduce((a, b) => a + (b - m) ** 2, 0) / ls.length); };
     sky.clouds = 0; const lo = await spots(); sky.clouds = COVER; const lc = await spots();
+    v.air({ cloudShade: oldShade });
     info.shade = { clear: lo.map(l => +l.toFixed(1)), cloudy: lc.map(l => +l.toFixed(1)) }; v.air({ haze: .0006, cloudShade: .45 });
     check('the clouds shade the field (in places)', sd(lc) > sd(lo) + 3 && Math.min(...lc) < Math.min(...lo) - 5, `the field at nine places: ${lc.map(l => l.toFixed(0)).join(', ')} with clouds, ${lo.map(l => l.toFixed(0)).join(', ')} without`);
     // held still: the march's noise is filled in over frames, so two frames late on barely differ (the clouds drift a little)
@@ -97,7 +112,9 @@ try {
     look(Math.PI, .25); v.cut(); x.clearRect(0, 0, W, H); v.render(x, W, H, true); await frame();   // (a bake draws under what is on the card: cleared first, as a card is)
     const baked = grab(), bc = apart(baked, a); info.baked = bc; info.bakedVsOne = apart(baked, one); out['now-baked'] = pic(baked);
     check('a card\'s picture (a bake) has the same clouds in one go', bc.mean < 6, `mean ${bc.mean}/255 against settled`);
+    v.t = noonTime;
     HD.atmosphere = HD.clouds = false; sky.update(0); look(Math.PI, .25); v.cut(); await draw(3); const off = grab();
+    out['off-noon'] = pic(off);
     check('HD.atmosphere and HD.clouds false draw as before', apart(off, results.before.noon).mean < 2, `mean ${apart(off, results.before.noon).mean}/255`);
     HD.atmosphere = HD.clouds = true;
   } else {

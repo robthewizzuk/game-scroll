@@ -3873,6 +3873,9 @@ function make(api) {
   const fmtT = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 
   return {
+    inspect() {
+      return { state, yaw: look.yaw, sceneReady: built, enter: state === 'brief' && briefGo ? { ...briefGo } : null };
+    },
     reset() {
       audioDown(); theme?.stop();
       world(); layout(); physBuild();

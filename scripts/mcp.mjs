@@ -92,15 +92,27 @@ const TOOLS = [
   {
     name: 'play_and_watch',
     description: 'Plays the game with taps for a few seconds and gives back a strip of frames across the play and numbers: score over time, rounds and how long each lasted, frame times, errors. With changes (knob changes, not written to the file) it plays twice from the same start and taps, before and after, so you can see whether a change does what was asked.',
-    inputSchema: { type: 'object', properties: { id: ID, changes: { type: 'array', items: { type: 'string' }, description: "Knob changes to try: 'lives=1', 'speed*1.3'" }, seconds: { type: 'number', minimum: 2, maximum: 60 }, frames: { type: 'integer', minimum: 2, maximum: 12 }, taps: { type: 'number', minimum: 0, maximum: 6, description: 'Taps a second (0: none)' }, seed: { type: 'integer' } }, required: ['id'] },
-    run: async ({ id, changes, seconds, frames, taps, seed }) => {
-      const r = await run('watch.mjs', [id, ...(changes || []), '--json', ...(seconds ? ['--seconds', String(seconds)] : []), ...(frames ? ['--frames', String(frames)] : []), ...(taps != null ? ['--taps', String(taps)] : []), ...(seed != null ? ['--seed', String(seed)] : [])]);
+    inputSchema: { type: 'object', properties: { id: ID, changes: { type: 'array', items: { type: 'string' }, description: "Knob changes to try: 'lives=1', 'speed*1.3'" }, seconds: { type: 'number', minimum: 2, maximum: 60 }, frames: { type: 'integer', minimum: 2, maximum: 12 }, taps: { type: 'number', minimum: 0, maximum: 6, description: 'Taps a second (0: none)' }, seed: { type: 'integer' },
+      record: { type: 'boolean', description: 'Save a checked case from the first round and return its local path for replay_case' },
+    }, required: ['id'] },
+    run: async ({ id, changes, seconds, frames, taps, seed, record = false }) => {
+      if (typeof record !== 'boolean') throw Error('Expected record to be true or false');
+      if (changes !== undefined && (!Array.isArray(changes) ||
+          changes.some(s => typeof s !== 'string' || !/^[\w$]+(?:\.[\w$]+)?\s*[=*]/.test(s))))
+        throw Error('Expected knob assignments such as speed=80 or speed*1.3');
+      if (seconds !== undefined && !(Number.isFinite(seconds) && seconds >= 2 && seconds <= 60) ||
+          frames !== undefined && !(Number.isInteger(frames) && frames >= 2 && frames <= 12) ||
+          taps !== undefined && !(Number.isFinite(taps) && taps >= 0 && taps <= 6) ||
+          seed !== undefined && !Number.isInteger(seed)) throw Error('Invalid watch duration, frames, taps or seed');
+      const r = await run('watch.mjs', [id, ...(changes || []), '--json', ...(record ? ['--record'] : []), ...(seconds ? ['--seconds', String(seconds)] : []), ...(frames ? ['--frames', String(frames)] : []), ...(taps != null ? ['--taps', String(taps)] : []), ...(seed != null ? ['--seed', String(seed)] : [])]);
       const j = json(r.out);
-      if (!j) return [text(said(r))];
+      if (!j) throw Error(said(r));
+      if (record && !j.runs[0]?.recording) throw Error(j.errors.join('\n') || 'No recording was saved');
       const out = [];
       for (const run_ of j.runs) {
         const done = run_.rounds.filter(x => x.ended !== 'still playing');
         out.push(text(`${run_.name}${run_.name === 'after' ? ' (' + Object.entries(j.changes).map(([k, v]) => `${k}=${v}`).join(' ') + ')' : ''}: best score ${run_.best}; rounds ${run_.rounds.map(x => `${x.secs} s → ${x.score}${x.ended === 'over' ? '' : ' (' + x.ended + ')'}`).join(', ')}${done.length ? `; ${(done.reduce((s, x) => s + x.secs, 0) / done.length).toFixed(1)} s a finished round` : ''}; frame time ${run_.frameMs.p50} ms (95%: ${run_.frameMs.p95} ms)\nscore over time: ${run_.scores.map(([t, s]) => `${t}s ${s}`).join(', ')}`));
+        if (run_.recording) out.push(text('replay_case file ' + run_.recording));
         out.push({ type: 'image', mimeType: 'image/png', data: readFileSync(run_.picture).toString('base64') });
       }
       if (j.errors.length) out.push(text('errors while playing:\n' + j.errors.join('\n')));
@@ -108,8 +120,25 @@ const TOOLS = [
     },
   },
   {
+    name: 'replay_case',
+    description: 'Check a downloaded Studio recording in a fresh game with empty saves. Reports the first divergent tick and both observed states. Pin knobs with set to compare a proposed change without editing any file.',
+    inputSchema: { type: 'object', properties: {
+      file: { type: 'string', description: 'Path to the recorded .json case' },
+      set: { type: 'array', maxItems: 128, items: { type: 'string' }, description: 'Overrides such as Feel.speed=80' },
+      hz: { type: 'integer', minimum: 1, maximum: 240, description: 'Display rate, checked at 30 and 120 Hz if omitted' },
+    }, required: ['file'] },
+    run: async ({ file, set = [], hz }) => {
+      if (typeof file !== 'string' || !/\.json$/i.test(file) || !Array.isArray(set) || set.length > 128 ||
+          set.some(s => typeof s !== 'string' || s.length > 164) || hz !== undefined && (!Number.isInteger(hz) || hz < 1 || hz > 240))
+        throw Error('Expected a .json file, optional knob assignments and a display rate from 1 to 240');
+      const r = await run('replay.mjs', ['--in', file, '--json', ...set.flatMap(s => ['--set', s]), ...(hz ? ['--hz', String(hz)] : [])]);
+      if (r.code && !json(r.out)) throw Error(said(r));
+      return [text(r.out.trim())];
+    },
+  },
+  {
     name: 'speed_report',
-    description: 'How the game runs on a phone-speed CPU: frame time left against the budget, the slowest lines in the game file, garbage made a second split into the game's own lines and the engine inside its calls, memory growth, and for 3D games draw calls, triangles and shaders built mid-play against low, mid and top phones, each with what to do. Over budget fails.',
+    description: "Reports frame budget, slowest lines, allocation rates in game and engine code, and memory growth on a phone-speed CPU. For 3D games it compares draw calls, triangles and runtime shader compilation across phone tiers. Includes advice and fails over budget.",
     inputSchema: { type: 'object', properties: { id: ID }, required: ['id'] },
     run: async ({ id }) => [text(said(await run('budget.cjs', [id])))],
   },

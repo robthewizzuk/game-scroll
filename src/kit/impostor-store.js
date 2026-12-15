@@ -4,33 +4,48 @@
 // three trees were half of its reset(). The picture depends only on the tree's shape, its material and the bake's
 // settings, so it is kept (IndexedDB 'gs-impostors') by a fingerprint of those and the app's code version, read back
 // before the game is made (gpu.js onFirstPlay, as the saved bakes are), and the bake is skipped. The newest kept up to
-// CAP bytes. No code version (the dev server): nothing is kept, so an edited bake is never drawn from an old picture.
-const DB = 'gs-impostors', STORE = 'pics', CAP = 32 * 1048576;
+// their share of the disk budget. No version (dev server): never draw from an old picture.
+import { cacheStore } from './cache-store.js';
+import { CACHE_BYTES, cachePut } from './cache-budget.js';
+import { memory, onMemory } from './memory.js';
+const DB = 'gs-impostors', STORE = 'pics';
 const VERSION = typeof __GS_CODE__ === 'string' ? __GS_CODE__ : null;   // eslint-disable-line no-undef
-const mem = new Map();   // key -> Uint8Array
-let dbp = null, read = null;
+// Only spare copies. A live scene has its own pixels and can keep drawing.
+const mem = new Map();   // oldest use first
+let used = 0;
+const limit = () => memory.level >= 2 ? 0 : memory.level ? 8 * 1048576 : CACHE_BYTES.impostors;
+function forget(key) {
+  used -= mem.get(key).byteLength;
+  mem.delete(key);
+}
+function trim() {
+  while (used > limit()) forget(mem.keys().next().value);
+}
+onMemory(trim);
+function remember(key, px) {
+  if (mem.has(key)) forget(key);
+  mem.set(key, px);
+  used += px.byteLength;
+  trim();
+}
+let read = null;
 /** on: false bakes every time; v: the code version kept pictures belong to (tests set one); made / kept: counts this launch. */
 export const IMPOSTORS = { on: true, v: VERSION, made: 0, kept: 0 };
-const open = () => dbp ||= new Promise(res => {
-  try {
-    if (!IMPOSTORS.v || typeof indexedDB === 'undefined') { res(null); return; }
-    const rq = indexedDB.open(DB, 1);
-    rq.onupgradeneeded = () => rq.result.createObjectStore(STORE);
-    rq.onsuccess = () => res(rq.result); rq.onerror = rq.onblocked = () => res(null);
-  } catch (e) { res(null); }
-});
-const tx = (db, mode, fn) => new Promise(res => {
-  try { const t = db.transaction(STORE, mode), r = fn(t.objectStore(STORE)); t.oncomplete = () => res(r?.result); t.onerror = t.onabort = () => res(null); }
-  catch (e) { res(null); }
-});
+const { open, tx } = cacheStore(DB, [STORE], { enabled: () => IMPOSTORS.v });
 /** Reads the kept pictures into memory (never rejects). Those of another code version are thrown away. */
 export function warmImpostors() {
   return read ||= (async () => {
-    const db = await open(); if (!db) return;
-    const all = await tx(db, 'readonly', s => s.getAll()); if (!all) return;
-    const old = [];
-    for (const e of all) if (e && e.v === IMPOSTORS.v && e.px instanceof Uint8Array) { if (!mem.has(e.key)) mem.set(e.key, e.px); } else if (e?.key) old.push(e.key);
-    if (old.length) tx(db, 'readwrite', s => { for (const k of old) s.delete(k); });
+    const db = await open(); if (!db || memory.level) return;
+    // All keys are version:hash. Don't clone a previous build's pixels at launch.
+    const v = IMPOSTORS.v, first = v + ':', end = v + ';';
+    const all = await tx(db, 'readonly', s => s.getAll(IDBKeyRange.bound(first, end, false, true)));
+    if (!all) return;
+    for (const e of all) if (e?.v === v && e.px instanceof Uint8Array && !mem.has(e.key) &&
+      e.px.byteLength && e.px.byteLength <= limit()) remember(e.key, e.px);
+    tx(db, 'readwrite', s => {
+      s.delete(IDBKeyRange.upperBound(first, true));
+      s.delete(IDBKeyRange.lowerBound(end));
+    });
   })();
 }
 /** A fingerprint of a bake: the geometry's lists, the material's look, the picture it reads and the settings (null: not one to keep). */
@@ -61,21 +76,20 @@ export function impostorKey(geometry, material, settings) {
 /** The kept picture for this key, or null. */
 export function keptImpostor(key, bytes) {
   const px = key ? mem.get(key) : null;
-  if (px && px.byteLength === bytes) { IMPOSTORS.kept++; return px.slice(); }
+  if (px && px.byteLength === bytes) {
+    mem.delete(key); mem.set(key, px);
+    IMPOSTORS.kept++; return px.slice();
+  }
   return null;
 }
 /** Keeps a picture just baked (written in the background). */
 export function keepImpostor(key, px) {
   IMPOSTORS.made++;
-  if (!key) return;
-  mem.set(key, px.slice());
+  if (!key || !px.byteLength || px.byteLength > limit()) return;
+  const value = { key, v: IMPOSTORS.v, t: Date.now(), px: px.slice() };
+  remember(key, value.px);
   (async () => {
-    const db = await open(); if (!db) return;
-    await tx(db, 'readwrite', s => s.put({ key, v: IMPOSTORS.v, t: Date.now(), px: mem.get(key) }, key));
-    // (the newest kept up to CAP)
-    const all = await tx(db, 'readonly', s => s.getAll()); if (!all) return;
-    all.sort((x, y) => y.t - x.t); let sum = 0; const old = [];
-    for (const e of all) { sum += e.px?.byteLength || 0; if (sum > CAP && e.key !== key) old.push(e.key); }
-    if (old.length) tx(db, 'readwrite', s => { for (const k of old) s.delete(k); });
+    const db = await open(); if (!db || mem.get(key) !== value.px) return;
+    await cachePut(db, 'impostors', key, value, value.px.byteLength);
   })();
 }

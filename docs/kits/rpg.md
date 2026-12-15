@@ -212,6 +212,10 @@ update(dt) { clock.update(dt); town.update(dt); folk.update(dt); night.update(dt
   do: 'work' }, ...] }`). Read `doing`, `moving`, `inside` (a building id: indoors), `x`, `z`, `turn`.
   `folk.hold(person, 6, hero)` stops one to talk, `folk.near(x, z, r)`, `folk.at(building)`, `folk.of(job)`.
   After a wait everyone is where the clock says.
+- To limit distant rendering, give `gs.town.Folk` its own `budget: new gs.ai.ActorBudget({ distant: 8, every: 4 })`
+  and a `near` function such as `p => Math.hypot(p.x - hero.x, p.z - hero.z) < 20`. Conversations and changes
+  of visibility update immediately. A distant person's displayed position and ground height may wait.
+  Their actual position, schedule, shop hours and arrival events still update every tick. See [Actor budgets](#actor-budgets).
 - Sleep and wait: `folk.rest('dawn', hero)` gives `{ ok, done }`, or `{ ok: false, why: 'danger' }` with a monster
   within 30 m. Fade the screen while `clock.waiting`.
 - Shops: `open` by their hours and their keeper (shut while the keeper is away or hiding), `buy(id, n, wallet,
@@ -234,7 +238,7 @@ More in docs/maker-kit.md: "Companions".
 
 2 games use it (`node scripts/examples.mjs gs.rpg` lists them). The shortest:
 
-`src/games/critter-quest.js` (Critter Quest, Advance · RPG, 1254 lines):
+`src/games/critter-quest.js` (Critter Quest, Advance · RPG, 1293 lines):
 
 ```js
 const { Fighter, Battle, Bag, Opponent, gainXp, xpFor, loot } = gs.battle;
@@ -248,15 +252,17 @@ const { Quests } = gs.rpg;
     quests.on('end', id => { addScore(4); banner = { txt: 'QUEST DONE: ' + quests.table[id].name, l: 2.6, quest: true }; sounds.fanfare(); haptic('suc
     quests.on('reward', (id, r) => { if (r.jars) bag.add('jar', r.jars); if (r.berries) bag.add('berry', r.berries); if (r.gold) bag.add('gold', r.gol
 // …
-    if (n.id === 'gate') {
-      if (quests.is('seals', 'gate') || gateOpen) { openGate(); return; }
-      return say([`THE GATE IS SEALED. SEALS: ${quests.progress('seals').n || 0} OF 3.`, 'BEAT THE KEEPERS OF THE WILDS: TESS, GIL AND ROOK.'], null, 
+      bag: { jar: bag.count('jar'), gold: bag.count('gold'), berry: bag.count('berry') },
+      quests: quests.pack(), beaten: npcs.filter(n => n.beaten).map(n => n.id),
 // …
-      for (const f of party) f.hp = f.maxHp, f.statuses.clear();
-      if (quests.is('log', 'back')) return say(['A FULL LOGBOOK! WONDERFUL WORK.', 'HERE: 3 JARS AND 2 BERRIES. NOW, ON TO THE SEALS!'], () => quests.
+    for (const id of ['jar', 'gold', 'berry']) if (sv.bag?.[id] > 0) bag.add(id, sv.bag[id] | 0);
+    quests.unpack(sv.quests);
+// …
+    if (Number.isFinite(sv.hx) && Number.isFinite(sv.hy) && !map.solid(Math.floor(sv.hx / T), Math.floor(sv.hy / T))) { hero.x = sv.hx; hero.y = sv.hy
+    if (sv.follow && quests.is('pup', 'home')) { follower = { x: hero.x, y: hero.y }; trail = []; }
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
 
 ```js
 const { arm, Pouch, Pickups, Health, DriveBy, Markers, Explosives, Shots, ARSENAL, weaponSound } = gs.combat;
@@ -265,6 +271,21 @@ const { Reputation } = gs.rpg;
     const crewId = g.crew?.id;
     if (rep && crewId) rep.did('crewKo', { seen: [crewId] });
 // …
+    cash += pay;
+    rep?.did('mission');
+// …
 
       rep = new Reputation({
+// …
+            unlocks: [...activeLead.unlocked],
+            rep: rep?.pack(),
+// …
+            }
+            if (d.rep) rep?.unpack(d.rep);
+// …
+      }
+      rep?.update(sdt);
+// …
+              try { sounds.jump?.(1.1); } catch {}
+              rep?.did('stunt');
 ```

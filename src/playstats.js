@@ -7,42 +7,114 @@
 // actually play (src/feedsignals.js). They are never shown: the QA panel has this player's own numbers only.
 // Off switch: Settings → "Share anonymous play stats".
 import { store } from './util.js';
-import { HEARTS_URL, REAL, deviceId } from './hearts.js';
+import { HEARTS_URL, REAL } from './hearts.js';
 import { history } from './history.js';
+import { reportBatch, trimCounters, cleanCounters, dictionary, MAX_COUNTERS } from './report-batch.js';
 
 const PENDING_KEY = 'gs_stats_pending', GLOBAL_KEY = 'gs_stats_global', OFF_KEY = 'gs_stats_off';
 const SKIP_MS = 5000, MIN_VIEW_MS = 300, FLUSH_MS = 60_000, LOAD_MS = 30 * 60_000;
 
-let pending = store.get(PENDING_KEY, {}) || {};   // id -> { v, p, k, s } not sent yet
+const saved = store.get(PENDING_KEY, null);
+const pending = dictionary(saved) ? saved : {};
+const reports = reportBatch('/stats', PENDING_KEY, pending, confirmSharing);
+cleanCounters(pending, ['v', 'p', 'k', 's']);
+trimCounters(pending);
 let global = store.get(GLOBAL_KEY, { games: {} }) || { games: {} };
-let cur = null;                                    // { id, at, played, secs }
-let flushing = false, lastLoad = 0;
+let cur = null, roundOpen = null;   // a backgrounded round can span two views
+let enabled = !!HEARTS_URL && optedOut() === false, lastLoad = 0;
+const changes = new Set();
+export const onSharingChange = fn => changes.add(fn);
 
-const add = (id, f, n = 1) => { const c = pending[id] || (pending[id] = { v: 0, p: 0, k: 0, s: 0 }); c[f] += n; store.set(PENDING_KEY, pending); };
+// A suspended tab can miss a storage notification. Check the actual
+// preference before writing diagnostics or sending either queue. A read
+// failure pauses an upload and leaves its existing retry key untouched.
+function optedOut() {
+  try {
+    const raw = localStorage.getItem(OFF_KEY);
+    return raw !== null && raw !== 'false';
+  } catch { return null; }
+}
+export function confirmSharing() {
+  if (!enabled) return false;
+  const off = optedOut();
+  if (off) sharing(false);
+  return off === false;
+}
+
+function sharing(on) {
+  enabled = !!HEARTS_URL && on;
+  if (!enabled) {
+    if (cur) cur.share = false;
+    if (roundOpen) roundOpen.share = false;
+    for (const k of Object.keys(pending)) delete pending[k];
+    reports.clear();
+  }
+  for (const fn of changes) fn(enabled);
+}
+if (!enabled) sharing(false);
+if (typeof addEventListener === 'function') addEventListener('storage', e => {
+  if (e.key === OFF_KEY) sharing(e.newValue !== 'true' && optedOut() === false);
+});
+
+function add(id, f, n = 1) {
+  if (!enabled) return;
+  if (!Object.hasOwn(pending, id)) {
+    trimCounters(pending, MAX_COUNTERS - 1);
+    pending[id] = { v: 0, p: 0, k: 0, s: 0 };
+  }
+  pending[id][f] += n;
+  reports.save();
+}
+
+function take() {
+  const games = {};
+  // Keep any offline backlog over the Worker's per-POST limits for later.
+  for (const id of Object.keys(pending).slice(0, 60)) {
+    const c = pending[id];
+    const row = { v: Math.min(c.v, 30), p: Math.min(c.p, 60), k: Math.min(c.k, 30), s: Math.min(c.s, 3600) };
+    games[id] = row;
+    for (const f of ['v', 'p', 'k', 's']) c[f] -= row[f];
+    if (!c.v && !c.p && !c.k && !c.s) delete pending[id];
+  }
+  return Object.keys(games).length ? { games } : null;
+}
 
 export const playstats = {
-  get enabled() { return !!HEARTS_URL && !store.get(OFF_KEY, false); },
-  set enabled(on) { store.set(OFF_KEY, !on); if (!on) { pending = {}; store.set(PENDING_KEY, pending); } },
+  get enabled() { return enabled; },
+  set enabled(on) {
+    store.set(OFF_KEY, !on);
+    sharing(!!on && optedOut() === false);
+    if (!on && optedOut() !== true) store.set(OFF_KEY, true); // clearing the queues may have freed space
+  },
 
   /** A game came up in the feed. */
-  shown(id) { this.left(); cur = { id, at: performance.now(), played: false, secs: 0 }; },
+  shown(id) { this.left(); cur = { id, at: performance.now(), played: false, secs: 0, share: enabled }; },
   /** The current game scrolled away (or the app went to the background). */
   left() {
     if (!cur) return;
     const ms = performance.now() - cur.at, c = cur; cur = null;
     if (ms < MIN_VIEW_MS) return;
     history.viewed(c.id, ms, c.played, c.secs);   // your own history: kept on the phone even with sharing off
-    if (!this.enabled) return;
+    if (!this.enabled || !c.share) return;
     add(c.id, 'v');
     if (!c.played && ms < SKIP_MS) add(c.id, 'k');
   },
   /** A round started. */
-  started(id) { if (cur && cur.id === id) cur.played = true; if (this.enabled) add(id, 'p'); },
+  started(id) {
+    roundOpen = { id, share: enabled };
+    if (cur && cur.id === id) cur.played = true;
+    if (this.enabled) add(id, 'p');
+  },
   /** A round ended after ms milliseconds. */
-  round(id, ms) { if (cur && cur.id === id && ms > 0) cur.secs += ms / 1000; if (this.enabled && ms > 0) add(id, 's', Math.round(Math.min(ms, 3600_000) / 1000)); },
+  round(id, ms) {
+    if (cur?.id === id && ms > 0) cur.secs += ms / 1000;
+    const share = roundOpen?.id !== id || roundOpen.share;
+    if (roundOpen?.id === id) roundOpen = null;
+    if (this.enabled && share && ms > 0) add(id, 's', Math.round(Math.min(ms, 3600_000) / 1000));
+  },
 
   /** Everyone's totals for a game over the last 30 days: { v, p, k, s } or null. */
-  global(id) { return global.games[id] || null; },
+  global(id) { return global.games?.[id] || null; },
 
   /** Fetch everyone's totals (cached on the phone; refreshed at most every 30 minutes). */
   async load(force = false) {
@@ -50,33 +122,16 @@ export const playstats = {
     lastLoad = Date.now();
     try {
       const r = await fetch(HEARTS_URL + '/stats');
-      if (r.ok) { global = await r.json(); store.set(GLOBAL_KEY, global); }
+      if (r.ok) {
+        const next = await r.json();
+        if (dictionary(next?.games)) { global = next; store.set(GLOBAL_KEY, global); }
+      }
     } catch (_) { /* offline: keep the saved totals */ }
   },
 
   /** Send what's been counted. keepalive lets it finish while the app goes to the background. */
   async flush(keepalive = false) {
-    if (flushing || !this.enabled || !REAL) return;   // (test builds count, for the app's own checks, but never send)
-    const ids = Object.keys(pending).slice(0, 60);
-    if (!ids.length) return;
-    const batch = Object.fromEntries(ids.map(id => [id, { ...pending[id] }]));
-    flushing = true;
-    try {
-      const r = await fetch(HEARTS_URL + '/stats', {
-        method: 'POST', keepalive, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ device: deviceId(), games: batch }),
-      });
-      // Sent (or refused as bad, which won't get better): forget these counts.
-      if (r.ok || (r.status >= 400 && r.status < 500 && r.status !== 429)) {
-        for (const id of ids) {   // subtract what was sent; anything counted meanwhile stays
-          const c = pending[id]; if (!c) continue;
-          for (const f of ['v', 'p', 'k', 's']) c[f] = Math.max(0, c[f] - batch[id][f]);
-          if (!c.v && !c.p && !c.k && !c.s) delete pending[id];
-        }
-        store.set(PENDING_KEY, pending);
-      }
-    } catch (_) { /* offline: try again later */ }
-    finally { flushing = false; }
+    if (this.enabled && REAL) return reports.flush(take, keepalive);   // test builds count but never send
   },
 };
 

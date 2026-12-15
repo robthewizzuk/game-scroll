@@ -30,4 +30,39 @@ undo() { board = hist.undo() ?? board; }
 
 ## In real games
 
-No game uses `gs.history` yet: the examples above are what there is.
+2 games use it (`node scripts/examples.mjs gs.history` lists them). The shortest:
+
+`src/games/crate-pusher.js` (Crate Pusher, Pocket · Puzzle, 92 lines):
+
+```js
+const { Ready } = gs.rounds;
+const { History } = gs.history;
+// …
+      const off = crates.filter(c => !targets.some(g => g.x === c.x && g.y === c.y)).length;
+      if (off >= Math.min(2, crates.length) || attempt >= 49) { p = pl; start = { p: { ...pl }, crates: crates.map(c => ({ ...c })) }; moves = 0; done
+// …
+    p = { x: nx, y: ny }; moves++;
+    hist.push(snap(), pushed ? 'push' : 'walk', pushed ? {} : { merge: 'walk' });   // walks merge, so one undo takes back a whole push
+// …
+    if (done || !hist?.canUndo) return; let s = null;
+    while (hist.canUndo) { const lbl = hist.steps[hist.at].label; s = hist.undo(); if (lbl === 'push') break; }
+// …
+        if (x > W - 32 && x <= W - 16 && y < 18) { undoPush(); return; }
+        if (x > W - 16 && y < 18) { p = { ...start.p }; crates = start.crates.map(c => ({ ...c })); moves = 0; hist.clear(snap()); sfx(300, .1, 'squar
+```
+
+`src/games/slide-ten.js` (Slide Ten, Pocket · Merge, 162 lines):
+
+```js
+  function undo() {
+    const state = history.undo();
+// …
+    b = new Board(N, N, { speed: 16 });
+    state.cells.forEach((p, i) => { if (p) b.put(i % N, Math.floor(i / N), p); });
+// …
+    if (moves % Math.max(2, K.extra - Math.floor(moves / K.rampAt)) === 0) drop();   // the board fills faster as you go
+    history.push(snapshot(), 'slide');
+// …
+  return {
+    reset() { b = new Board(N, N, { speed: 16 }); score = 0; t = 0; dead = 0; moves = 0; streak = 0; g.release(); feel.clear(); for (let i = 0; i < 5;
+```

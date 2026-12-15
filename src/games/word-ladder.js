@@ -8,8 +8,37 @@ const { haptic } = gs.device;
 const { sfx, notes } = gs.sound;
 
 const KEYS = ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'];
+// The dictionary and letters stay English. The player can read the instructions in their language.
+const COPY = {
+  en: {
+    guide: 'Change one letter · best {n} steps', target: 'TARGET', steps: 'Steps {n}', hint: 'Hint −{n}s', undo: 'Undo',
+    select: 'Choose a letter of your word', replace: 'Choose a new letter', low: 'Not enough time', try: 'Try {word}',
+    stuck: 'Undo a step to get back on track', invalid: '{word} isn’t a word', perfect: 'Perfect climb!', made: 'Made it!',
+    ladder: 'English words. Change {word} to {goal}.', slot: 'Letter {n}', swap: 'Use {letter}', selected: 'Selected letter {n}.',
+    hintLabel: 'Get a hint for {n} seconds', score: '{n} steps · +{points}', warning: '{n} seconds left.',
+  },
+  es: {
+    'Word Ladder': 'Escalera de palabras',
+    guide: 'Cambia una letra · mínimo {n} pasos', target: 'OBJETIVO', steps: 'Pasos {n}', hint: 'Pista −{n}s', undo: 'Deshacer',
+    select: 'Elige una letra de tu palabra', replace: 'Elige otra letra', low: 'No queda tiempo', try: 'Prueba {word}',
+    stuck: 'Deshaz un paso para volver a intentarlo', invalid: '{word} no es una palabra', perfect: '¡Escalada perfecta!', made: '¡Lo lograste!',
+    ladder: 'Palabras en inglés. Cambia {word} a {goal}.', slot: 'Letra {n}', swap: 'Usar {letter}', selected: 'Letra {n} elegida.',
+    hintLabel: 'Pedir una pista por {n} segundos', score: '{n} pasos · +{points}', warning: 'Quedan {n} segundos.',
+  },
+  ar: {
+    'Word Ladder': 'سلّم الكلمات',
+    guide: 'غيّر حرفًا واحدًا · الهدف {n} خطوات', target: 'الهدف', steps: 'خطوات {n}', hint: 'تلميح −{n} ث', undo: 'تراجع',
+    select: 'اختر حرفًا من كلمتك', replace: 'اختر حرفًا جديدًا', low: 'لا يوجد وقت كافٍ', try: 'جرّب {word}',
+    stuck: 'تراجع خطوة لتجربة مسار آخر', invalid: '{word} ليست كلمة', perfect: 'صعود مثالي!', made: 'نجحت!',
+    ladder: 'كلمات إنجليزية. غيّر {word} إلى {goal}.', slot: 'الحرف {n}', swap: 'استعمل {letter}', selected: 'اخترت الحرف {n}.',
+    hintLabel: 'احصل على تلميح مقابل {n} ثوانٍ', score: '{n} خطوات · +{points}', warning: 'بقي {n} ثوانٍ.',
+  },
+};
 
 function make(api) {
+  const { Hud = null } = gs.ui;
+  const hud = Hud ? new Hud(api, { name: 'Word Ladder', messages: COPY }) : null;
+  const text = (key, fields = {}) => hud ? hud.text(key, fields) : COPY.en[key].replace(/\{(\w+)\}/g, (_, field) => fields[field]);
   const K = gs.tweak('Feel', { hintCost: [5, 2, 10, 'seconds per hint'] });
   let W = 360, H = 640;
   const ready = new gs.rounds.Ready({ eat: false });
@@ -39,7 +68,7 @@ function make(api) {
   }
   const now = () => steps[steps.length - 1];
   function hint() {
-    if (time <= K.hintCost) { msg = 'Not enough time'; ml = 1; return; }
+    if (time <= K.hintCost) { msg = text('low'); ml = 1; return; }
     const from = now().toLowerCase(), goal = target.toLowerCase();
     const queue = [from], first = new Map([[from, from]]);
     for (let i = 0; i < queue.length; i++) {
@@ -49,17 +78,86 @@ function make(api) {
         const step = i === 0 ? n : first.get(w);
         if (n === goal) {
           slot = [...from].findIndex((ch, j) => ch !== step[j]);
-          msg = 'Try ' + step.toUpperCase(); ml = 2.5; time -= K.hintCost;
+          msg = text('try', { word: step.toUpperCase() }); ml = 2.5; time -= K.hintCost;
           haptic('tick'); return;
         }
         first.set(n, step); queue.push(n);
       }
     }
-    msg = 'Undo a step to get back on track'; ml = 2;
+    msg = text('stuck'); ml = 2;
   }
 
+
+  // Touch and assistive activation share the same boxes and callbacks. Keep the current
+  // word, the hint and undo reachable before the keyboard in the focus order.
+  let stamp, layout;
+  function choose(i) {
+    if (ended || banner) return false;
+    ready.go(); slot = i; sfx(600, .03, 'square', .02); haptic('tick');
+  }
+  function undo() {
+    if (ended || banner || steps.length < 2) return false;
+    ready.go(); steps.pop(); sfx(300, .05, 'triangle', .03);
+  }
+  function refresh() {
+    const top = Math.max(48, hud?.safeBox(W, H, 6).y || 0), scale = hud?.scale || 1;
+    // The clock announces milestones rather than speaking every second over the puzzle.
+    const warning = [5, 10, 15, 30].find(n => time <= n);
+    const prompt = ml > 0 ? msg : solved === 0 && steps.length === 1 ? text(slot < 0 ? 'select' : 'replace') : '';
+    const version = [W, H, top, scale, steps.length, slot, now(), target, prompt, banner?.txt, warning, K.hintCost, ended].join('|');
+    if (version === stamp) return layout;
+    stamp = version;
+    // A short landscape screen leaves much less physical height per unit.
+    // Show fewer previous words so the active word and keys stay tappable.
+    const short = top > 74 && W >= 640, rows = short ? 2 : 5;
+    const kh = short ? 62 : 44, bh = short ? 60 : 42, ky = H - 3 * kh - 8;
+    const ay = ky - bh - 7, titleH = Math.min(42, 24 * scale);
+    const promptH = Math.min(36, 21 * scale), captionH = Math.min(24, 17 * scale);
+    const targetY = ay - promptH - captionH - 52, y0 = top + 20 + titleH;
+    const room = targetY - y0 - 9, gap = short ? Math.min(64, room * .6) : Math.min(50, room / rows), rowH = gap - 4;
+    const oldGap = short ? Math.min(gap, room - gap) : gap;
+    const tw = short ? 70 : 52, x0 = W / 2 - tw * 2, cy = y0 + (Math.min(rows, steps.length) - 1) * oldGap;
+    const controls = [], keys = [];
+    for (let i = 0; i < 4; i++) controls.push({
+      id: 'slot-' + i, name: text('slot', { n: i + 1 }), value: now()[i], pressed: i === slot,
+      x: x0 + i * tw, y: cy, w: tw, h: gap, action: () => choose(i),
+    });
+    const bw = short ? 168 : 110, uw = short ? 144 : 98;
+    const hintBox = { id: 'hint', x: (W - bw) / 2, y: ay, w: bw, h: bh,
+      name: text('hintLabel', { n: K.hintCost }), action: () => {
+        if (ended || banner) return false;
+        ready.go(); hint();
+      } };
+    const undoBox = { id: 'undo', x: W - uw - 6, y: ay, w: uw, h: bh,
+      name: text('undo'), disabled: steps.length < 2, action: undo };
+    controls.push(hintBox, undoBox);
+    const kw = Math.min(short ? 84 : 62, (W - 16) / 10);
+    KEYS.forEach((row, ri) => [...row].forEach((ch, i) => {
+      const key = {
+        id: 'key-' + ch, x: W / 2 + (i - row.length / 2) * kw, y: ky + ri * kh, w: kw, h: kh,
+        name: text('swap', { letter: ch }), disabled: slot < 0, ch, action: () => {
+          if (ended || banner || slot < 0) return false;
+          ready.go(); type(ch);
+        },
+      };
+      controls.push(key); keys.push(key);
+    }));
+    const status = banner ? banner.txt + ' ' + banner.sub : [
+      text('ladder', { word: now(), goal: target }), slot < 0 ? '' : text('selected', { n: slot + 1 }),
+      prompt, warning ? text('warning', { n: warning }) : '',
+    ].filter(Boolean).join(' ');
+    hud?.set(ended || banner ? [] : controls, status);
+    layout = { top, y0, ky, ay, short, rows, oldGap, rowH, targetY, titleH, promptH, captionH, tw, x0, keys, controls, hintBox, undoBox, prompt };
+    return layout;
+  }
+  function label(c, str, x, y, w, h, size, lines = 1) {
+    if (hud) return hud.label(c, str, { x, y, w, h }, { size, lines });
+    c.font = '700 ' + size + 'px Rubik, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(str, x + w / 2, y + h / 2, w);
+  }
   return {
-    reset() { ready.reset(); score = 0; time = 90; t = 0; msg = ''; ml = 0; solved = 0; banner = null; ended = false; newLadder(); feel.clear(); },
+    hud,
+    reset() { stamp = null; ready.reset(); score = 0; time = 90; t = 0; msg = ''; ml = 0; solved = 0; banner = null; ended = false; newLadder(); feel.clear(); },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
@@ -69,67 +167,81 @@ function make(api) {
       if (time <= 0 && !ended) { ended = true; time = 0; api.over(); }
     },
     draw(c) {
+      const { top, y0, ay, short, rows, oldGap, rowH, targetY, titleH, promptH, captionH, tw, x0, keys, hintBox, undoBox, prompt } = refresh();
+      c.save();
       c.fillStyle = '#f1faee'; c.fillRect(0, 0, W, H);
-      c.fillStyle = '#a8dadc'; c.fillRect(24, 50, W - 48, 10); c.fillStyle = time < 15 ? '#e63946' : '#1d3557'; c.fillRect(24, 50, (W - 48) * Math.min(1, time / 90), 10);
-      const tw = 52, x0 = W / 2 - tw * 2;
-      const row = (word, y, col, edit) => { for (let i = 0; i < 4; i++) { const x = x0 + i * tw; c.fillStyle = edit && i === slot ? '#ffd166' : col; c.beginPath(); c.roundRect(x + 3, y, tw - 6, 46, 8); c.fill(); c.fillStyle = '#1d3557'; c.font = '800 28px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText(word[i], x + tw / 2, y + 33); } };
-      c.fillStyle = '#457b9d'; c.font = '600 13px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText(`Change one letter at a time · best ${par} steps`, W / 2, 84);
-      // ladder rails
-      c.fillStyle = '#e9c46a'; c.fillRect(x0 - 12, 96, 6, 270); c.fillRect(x0 + tw * 4 + 6, 96, 6, 270);
+      const badge = api.scoreArea();
+      c.fillStyle = '#1d3557'; c.beginPath(); c.roundRect(badge.x - 5, badge.y, badge.w + 10, badge.h, 12); c.fill();
+      c.fillStyle = '#a8dadc'; c.fillRect(24, top, W - 48, 9);
+      c.fillStyle = time < 15 ? '#b72131' : '#1d3557'; c.fillRect(24, top, (W - 48) * Math.min(1, time / 90), 9);
+      c.fillStyle = '#254e68'; label(c, text('guide', { n: par }), 12, top + 14, W - 24, titleH, 14, 2);
+      c.fillStyle = '#e9c46a'; c.fillRect(x0 - 12, y0 - 4, 6, targetY - y0); c.fillRect(x0 + tw * 4 + 6, y0 - 4, 6, targetY - y0);
+      const row = (word, y, col, edit, height = rowH) => {
+        c.font = '800 ' + (hud?.size(28, height * .81) || 28) + 'px Rubik, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+        for (let i = 0; i < 4; i++) {
+          const x = x0 + i * tw, on = edit && i === slot;
+          c.fillStyle = on ? '#ffd166' : col; c.beginPath(); c.roundRect(x + 3, y, tw - 6, height, 8); c.fill();
+          if (on) { c.lineWidth = 2; c.strokeStyle = '#1d3557'; c.stroke(); }
+          c.fillStyle = '#1d3557'; c.fillText(word[i], x + tw / 2, y + height / 2 + 1);
+        }
+      };
       feel.begin(c);
-      const shown = steps.slice(-5), y0 = 100;
-      shown.forEach((w, i) => row(w, y0 + i * 50, i === shown.length - 1 ? '#ffffff' : '#dbe9ee', i === shown.length - 1));
-      // target
-      row(target, 372, '#b7e4c7', false);
+      const shown = steps.slice(-rows);
+      shown.forEach((w, i) => {
+        const current = i === shown.length - 1;
+        row(w, y0 + i * oldGap, current ? '#ffffff' : '#dbe9ee', current, current ? rowH : oldGap - 4);
+      });
+      row(target, targetY, '#b7e4c7', false, 46);
       feel.end(c, W, H);
-      c.fillStyle = '#2d6a4f'; c.font = '700 12px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText('TARGET', W / 2, 432);
-      // keyboard
-      const kw = (W - 20) / 10, ky = H - 140;
-      KEYS.forEach((r, ri) => { const off = (10 - r.length) * kw / 2; [...r].forEach((ch, i) => { const x = 10 + off + i * kw, y = ky + ri * 44; c.fillStyle = slot >= 0 ? '#1d3557' : '#a8b8c8'; c.beginPath(); c.roundRect(x + 2, y, kw - 4, 38, 6); c.fill(); c.fillStyle = '#fff'; c.font = '700 17px Rubik, sans-serif'; c.fillText(ch, x + kw / 2, y + 25); }); });
-      // undo
-      c.fillStyle = '#e63946'; c.beginPath(); c.roundRect(W - 78, ky - 48, 68, 34, 6); c.fill(); c.fillStyle = '#fff'; c.font = '700 14px Rubik, sans-serif'; c.fillText('UNDO', W - 44, ky - 26);
-      c.fillStyle = '#457b9d'; c.beginPath(); c.roundRect(W / 2 - 46, ky - 48, 92, 34, 6); c.fill();
-      c.fillStyle = '#fff'; c.fillText('HINT -' + K.hintCost + 's', W / 2, ky - 26);
-      c.fillStyle = '#1d3557'; c.textAlign = 'left'; c.fillText(`steps ${steps.length - 1}`, 14, ky - 26);
-      c.textAlign = 'center';
-      if (ml > 0) { c.fillStyle = '#e63946'; c.font = '700 16px Rubik, sans-serif'; c.fillText(msg, W / 2, 452); }
-      else if (solved === 0 && steps.length === 1) { c.fillStyle = '#457b9d'; c.font = '600 14px Rubik, sans-serif'; c.fillText(slot < 0 ? 'Tap a letter of your word' : 'Now tap a new letter', W / 2, 452); }
-      if (banner) { c.fillStyle = '#1d3557e0'; c.fillRect(0, H * .4 - 40, W, 80); c.fillStyle = '#fff'; c.font = '800 26px Rubik, sans-serif'; c.fillText(banner.txt, W / 2, H * .4); c.font = '600 16px Rubik, sans-serif'; c.fillText(banner.sub, W / 2, H * .4 + 26); }
+      c.fillStyle = '#21533b'; label(c, text('target'), 8, targetY + 46, W - 16, captionH, 12);
+      c.fillStyle = ml > 0 ? '#ad2030' : '#254e68'; label(c, prompt, 12, ay - promptH - 2, W - 24, promptH, 14, 2);
+      c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = '700 ' + (hud?.size(short ? 24 : 17, short ? 38 : 26) || 17) + 'px Rubik, sans-serif';
+      for (const k of keys) {
+        c.fillStyle = k.disabled ? '#c5d3dd' : '#1d3557'; c.beginPath(); c.roundRect(k.x + 2, k.y, k.w - 4, k.h - 5, 6); c.fill();
+        c.fillStyle = k.disabled ? '#27415d' : '#fff'; c.fillText(k.ch, k.x + k.w / 2, k.y + k.h / 2 - 2, k.w - 5);
+      }
+      for (const b of [hintBox, undoBox]) {
+        c.fillStyle = b.disabled ? '#c5d3dd' : b === hintBox ? '#2c5d7c' : '#b72131';
+        c.beginPath(); c.roundRect(b.x + 2, b.y + 1, b.w - 4, b.h - 4, 7); c.fill();
+        c.fillStyle = b.disabled ? '#27415d' : '#fff';
+        label(c, b === hintBox ? text('hint', { n: K.hintCost }) : b.name, b.x + 6, b.y + 2, b.w - 12, b.h - 6, short ? 20 : 14);
+      }
+      c.fillStyle = '#1d3557'; label(c, text('steps', { n: steps.length - 1 }), 8, ay, short ? 145 : 94, hintBox.h - 2, short ? 20 : 14);
+      if (banner) {
+        const y = H * .4;
+        c.fillStyle = '#1d3557f5'; c.fillRect(0, y - 54, W, 108);
+        c.fillStyle = '#fff'; label(c, banner.txt, 12, y - 46, W - 24, 54, 26); label(c, banner.sub, 12, y + 8, W - 24, 38, 16);
+      }
+      c.restore();
     },
     down(x, y) {
-      if (ended) return;
-      ready.go();
-      if (banner) return;
-      const tw = 52, x0 = W / 2 - tw * 2, cy = 100 + (Math.min(5, steps.length) - 1) * 50;
-      if (y > cy && y < cy + 46 && x > x0 && x < x0 + tw * 4) { slot = Math.floor((x - x0) / tw); sfx(600, .03, 'square', .02); haptic('tick'); return; }
-      const kw = (W - 20) / 10, ky = H - 140;
-      if (y > ky - 50 && y < ky - 10 && Math.abs(x - W / 2) < 46) return hint();
-      if (y > ky - 50 && y < ky - 10 && x > W - 80) { if (steps.length > 1) { steps.pop(); sfx(300, .05, 'triangle', .03); } return; }
-      const ri = Math.floor((y - ky) / 44); if (ri < 0 || ri > 2) return;
-      const off = (10 - KEYS[ri].length) * kw / 2, ci = Math.floor((x - 10 - off) / kw);
-      if (ci < 0 || ci >= KEYS[ri].length) return;
-      type(KEYS[ri][ci]);
+      if (ended || banner) return false;
+      const { controls } = refresh();
+      if (hud) return hud.hit(x, y);
+      const r = controls.find(b => !b.disabled && x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h);
+      return !!r && r.action() !== false;
     },
     key(k, d) {
-      if (!d || banner || ended) return;
-      ready.go();
-      if (k === 'ArrowLeft') slot = Math.max(0, slot - 1); else if (k === 'ArrowRight') slot = Math.min(3, slot + 1);
-      else if (k === 'Backspace' && steps.length > 1) steps.pop();
-      else if (/^[a-z]$/i.test(k)) { if (slot < 0) slot = 0; type(k.toUpperCase()); }
+      if (!d || banner || ended) return false;
+      if (k === 'ArrowLeft') return choose(Math.max(0, slot - 1));
+      if (k === 'ArrowRight') return choose(Math.min(3, slot + 1));
+      if (k === 'Backspace') return undo();
+      if (!/^[a-z]$/i.test(k)) return false;
+      ready.go(); if (slot < 0) slot = 0; type(k.toUpperCase());
     },
   };
 
   function type(ch) {
-    if (slot < 0) { msg = 'Tap a letter of your word first'; ml = 1; return; }
+    if (slot < 0) { msg = text('select'); ml = 1; return; }
     const w = now(); if (w[slot] === ch) return;
     const n = w.slice(0, slot) + ch + w.slice(slot + 1);
-    if (!words.has(n.toLowerCase()) || !words.safe(n.toLowerCase())) { msg = `${n} isn't a word`; ml = 1; haptic('warning'); sfx(150, .12, 'square', .03); return; }
+    if (!words.has(n.toLowerCase()) || !words.safe(n.toLowerCase())) { msg = text('invalid', { word: n }); ml = 1; haptic('warning'); sfx(150, .12, 'square', .03); return; }
     ml = 0; steps.push(n); sfx(500 + steps.length * 40, .05, 'triangle', .03); haptic('light');
     if (n === target) {
       solved++; const used = steps.length - 1, pts = used <= par ? 4 : used <= par + 2 ? 2 : 1;
       score += pts; api.score(score); time = Math.min(120, time + 20);
       notes('C5 E5 G5 C6', { len: .06 }); feel.win(W / 2, 420); haptic('success');
-      banner = { txt: used <= par ? 'Perfect climb!' : 'Made it!', sub: `${used} steps · +${pts}`, l: 1.3 };
+      banner = { txt: text(used <= par ? 'perfect' : 'made'), sub: text('score', { n: used, points: pts }), l: 1.3 };
     }
   }
 }

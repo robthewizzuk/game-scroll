@@ -21,6 +21,7 @@
 // more exact but slower to build. Like physics, the engine loads the first time a game needs it.
 
 import { timed } from './prof.js';
+import { currentLifetime } from './cleanup.js';
 import { lazy } from './lazy.js';
 import { need, pause, built } from './slices.js';
 import { runNav, canRunNav } from './jobs.js';
@@ -33,7 +34,6 @@ const engine = lazy('3D path finding', () => Promise.all([import('recast-navigat
 export const loadNav3D = () => engine.load();
 export const nav3DReady = () => engine.ready;
 
-const live = [];
 const v3 = p => p instanceof Vector3 ? p : new Vector3(p.x ?? p[0], p.y ?? p[1], p.z ?? p[2]);
 const plain = p => ({ x: p.x ?? p[0], y: p.y ?? p[1], z: p.z ?? p[2] });
 
@@ -76,9 +76,14 @@ export class NavMesh3D {
     if (bytes) { try { res = { success: true, navMesh: R.importNavMesh(bytes).navMesh }; } catch (e) { res = null; } }
     if (!res) { pause('Path map'); res = R.generateSoloNavMesh(P, I, cfg); built(); }
     if (!res.success) throw new Error('NavMesh3D: could not build the walkable map (' + (res.error || 'unknown') + ')');
-    this.mesh = res.navMesh; this.query = new R.NavMeshQuery(this.mesh); this.reach = { x: radius * 4 + 1, y: height + climb + 1, z: radius * 4 + 1 };
-    // wasm memory isn't freed by the garbage collector: keep the few newest maps, free older ones
-    live.push(this); while (live.length > 4) live.shift().destroy();
+    this.mesh = res.navMesh;
+    try { this.query = new R.NavMeshQuery(this.mesh); }
+    catch (e) { this.mesh.destroy(); throw e; }
+    this.reach = { x: radius * 4 + 1, y: height + climb + 1, z: radius * 4 + 1 };
+    // A map is a live native allocation, not a cache entry. Keep every held map usable and
+    // release it with the scope that constructed it. Standalone callers destroy it themselves.
+    this.crowds = new Set();
+    this.detach = currentLifetime()?.onRelease(() => this.destroy());
   }
   /** Corners of the shortest walk from a to b (Vector3s), or [] if b can't be reached. */
   path(a, b) {
@@ -97,7 +102,14 @@ export class NavMesh3D {
   }
   /** Agents that walk the map and steer round each other. */
   crowd({ max = 32, maxRadius = 1 } = {}) { return new Crowd3D(this, max, maxRadius); }
-  destroy() { if (this.gone) return; this.gone = true; this.crowds?.forEach(c => c.destroy()); this.query?.destroy?.(); this.mesh?.destroy?.(); const i = live.indexOf(this); if (i >= 0) live.splice(i, 1); }
+  destroy() {
+    if (this.gone) return;
+    this.gone = true; this.detach?.(); this.detach = null;
+    for (const crowd of this.crowds) crowd.destroy();
+    this.query.destroy();
+    this.mesh.destroy();
+    this.query = this.mesh = null;
+  }
 }
 
 class Agent3D {
@@ -115,17 +127,28 @@ class Agent3D {
   /** Close to where it was sent? */
   arrived(within = .3) { return !this.target || this.position.distanceTo(this.target) <= within || (this.speed < .05 && this.position.distanceTo(this.crowd.nav.closest(this.target)) <= within); }
   set maxSpeed(s) { this.raw.maxSpeed = s; }
-  remove() { this.crowd.raw.removeAgent(this.raw); this.crowd.agents.delete(this); }
+  remove() { if (this.crowd.agents.delete(this)) this.crowd.raw.removeAgent(this.raw); this.raw = null; }
 }
 
 class Crowd3D {
-  constructor(nav, max, maxRadius) { this.nav = nav; this.raw = new nav.R.Crowd(nav.mesh, { maxAgents: max, maxAgentRadius: maxRadius }); this.agents = new Set(); (nav.crowds ||= []).push(this); }
+  constructor(nav, max, maxRadius) {
+    this.nav = nav; this.raw = new nav.R.Crowd(nav.mesh, { maxAgents: max, maxAgentRadius: maxRadius });
+    this.agents = new Set(); nav.crowds.add(this);
+    this.detach = currentLifetime()?.onRelease(() => this.destroy());
+  }
   add(p, { speed = 3.5, radius = .4, height = 1.8, accel = speed * 4, separation = 1 } = {}) {
     const raw = this.raw.addAgent(plain(this.nav.closest(p)), { radius, height, maxSpeed: speed, maxAcceleration: accel, separationWeight: separation, collisionQueryRange: radius * 8, pathOptimizationRange: radius * 30 });
     const a = new Agent3D(this, raw); this.agents.add(a); return a;
   }
   update(dt) { if (dt > 0) this.raw.update(Math.min(dt, .1)); return this; }
-  destroy() { this.raw.destroy?.(); this.agents.clear(); }
+  destroy() {
+    if (!this.raw) return;
+    this.detach?.(); this.detach = null;
+    this.nav.crowds.delete(this);
+    for (const a of this.agents) a.raw = null;
+    this.agents.clear();
+    this.raw.destroy(); this.raw = null;
+  }
 }
 
 // per-frame work, timed while the frame lab is open (prof.js)

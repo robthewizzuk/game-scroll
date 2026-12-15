@@ -231,7 +231,7 @@ export class GroundPaint {
   add(mesh, kind = 'asphalt', { base = null, order = null } = {}) {
     const k = PAINT_KINDS[kind] ?? 0, col = new Color(base ?? mesh.material?.color ?? '#808080');
     const key = k + ':' + col.getHexString();
-    let pm = this.mats.get(key); if (!pm) this.mats.set(key, pm = { gl: paintMatGL(col, k), gpu: null, col, k });
+    let pm = this.mats.get(key); if (!pm) this.mats.set(key, pm = { gl: paintMatGL(col, k), col, k });
     mesh.updateMatrixWorld(true);
     const p = new Mesh(mesh.geometry, pm.gl); p.matrixAutoUpdate = false; p.matrix.copy(mesh.matrixWorld); p.matrixWorld.copy(mesh.matrixWorld); p.frustumCulled = false; p.userData.paint = pm;
     p.renderOrder = order ?? this.surfaces.length;   // (no depth: what is added later is painted over what was added before, so lay the lowest first)
@@ -358,7 +358,8 @@ export class GroundPaint {
     if (this.view?._groundPaint === this) this.view._groundPaint = null;
     if (READ_U.gpT0.value && READ_U.gpT0.value === this.levels[0].rt?.texture) { READ_U.gpOn.value = 0; READ_U.gpT0.value = READ_U.gpT1.value = null; }   // (another one may have taken over)
     for (const L of this.levels) { L.rt?.dispose(); L.rt = null; L.cx = NaN; L.todo.length = 0; }
-    for (const pm of this.mats.values()) { pm.gl.dispose(); pm.gpu?.dispose(); }
+    for (const pm of this.mats.values()) pm.gl.dispose();
+    this.brush?.dispose(); this.brush = null;
     for (const s of this.surfaces) s.p.removeFromParent();
     this.surfaces.length = 0; this.stamps.length = 0; this.mats.clear(); this.backend = '';
   }

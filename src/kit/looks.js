@@ -25,14 +25,16 @@ import { fbm, rng } from './math.js';
 import { ORIGIN_U, ORIGIN_GLSL } from './origin.js';
 import { noteRock } from './relief.js';
 
-const EFFECTS = new Map();   // name -> spec, for the WebGPU port and for tests
+// A spec may contain a full crowd animation or a whole material atlas.
+// Keep the names for tooling without extending the material's lifetime.
+const EFFECTS = new Map();
 const SPECS = new WeakMap();   // material -> { name: spec }: the WebGPU version reads each material's own settings
 
 /** The settings a material's effect was added with (for its WebGPU version). */
 export const lookSpec = (m, name) => SPECS.get(m)?.[name];
 
 /** The named effects kits have registered (name -> spec). */
-export const lookEffects = () => EFFECTS;
+export const lookEffects = () => new Map([...EFFECTS].map(([name, ref]) => [name, ref?.deref()]));
 
 /** The effect names on a material. */
 export const looksOf = m => m?.userData?.gsLooks || [];
@@ -67,7 +69,7 @@ export function lookPatch(m, name, spec) {
   if (!m) return false;
   const names = m.userData.gsLooks ||= [];
   if (names.includes(name)) return false;
-  EFFECTS.set(name, spec);
+  EFFECTS.set(name, typeof WeakRef === 'function' ? new WeakRef(spec) : null);
   names.push(name);
   // (gpuKey: the look's WebGPU version reads its numbers from the material being drawn too, and this says only which
   // shape of shader it makes: materials whose looks agree on it share one)

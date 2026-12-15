@@ -9,7 +9,7 @@ const W = 176, H = 176, TS = 16, OY = 16, COLS = 11, ROWS = 9, MAXE = 3;
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 // '#' wall, P start, E exit, a/b/c plates, A/B/C doors (a door opens while EVERY plate of its letter is held)
 const ROOMS = [
-  ['###########', '#.........#', '#.P.....a.#', '#.........#', '#####A#####', '#.........#', '#....E....#', '#.........#', '###########'],
+  /* @gs-room echo-loop/intro */ ['###########', '#.........#', '#.P.....a.#', '#.........#', '#####A#####', '#.........#', '#....E....#', '#.........#', '###########'],
   ['###########', '#a.......a#', '#.........#', '#....P....#', '#.........#', '####AAA####', '#.........#', '#....E....#', '###########'],
   ['###########', '#P...#...b#', '#....#....#', '#....A....#', '#a...#....#', '######B####', '#.........#', '#........E#', '###########'],
   ['###########', '#b..#P..#c#', '#...A...B.#', '#...#..a#.#', '##C########', '#.........#', '#.#######.#', '#.......#E#', '###########'],
@@ -41,6 +41,7 @@ const ART = [`..oooo..
   ..oooo..`];
 const HERO = { o: '#201838', h: '#f8a838', f: '#f8d8b0', k: '#201838', b: '#3878f8' };
 const ECHO = { o: '#58389880', h: '#c890f8a0', f: '#e8d0f8a0', k: '#58389880', b: '#9858e8a0' };
+const BEST = { o: '#187890', h: '#58e8f8', f: '#d8ffff', k: '#284878', b: '#3898d8' };
 
 function make(api) {
   const K = gs.tweak('Feel', {
@@ -52,6 +53,7 @@ function make(api) {
   const feel = new Feel({ pixel: true }), ready = new Ready({ eat: false, text: 'TAP TO WALK' });
   const hero = ART.map(a => sprite(a, HERO)), ghost = ART.map(a => sprite(a, ECHO));
   let map, room, start, exit, plates, doors, p, goal, rec, echoes, loopT, time, score, solved, rewind, t, roomN, pressed, flash;
+  let daily = null, routeTime = 0;
   let wpCache = null, wpKey = '', goalReach = true;
 
   function load(n) {
@@ -110,14 +112,31 @@ function make(api) {
   }
 
   return {
-    reset() { score = 0; time = K.startTime; t = 0; rewind = 0; flash = 0; wpKey = ''; wpCache = null; load(0); feel.clear(); ready.reset(); },
+    reset() { daily = null; routeTime = 0; score = 0; time = K.startTime; t = 0; rewind = 0; flash = 0; wpKey = ''; wpCache = null; load(0); feel.clear(); ready.reset(); },
+    challenge({ room, ghost = null, best = null }) {
+      daily = { ghost, best, rival: ghost ? ART.map(a => sprite(a, BEST)) : null };
+      load(room);
+    },
+    replayFields: ['room', 'x', 'y', 'echoes', 'plates', 'doors', 'solved'],
+    inspect() {
+      return { room: roomN, x: p.x, y: p.y, echoes: echoes.length, solved: solved > 0,
+        plates: plates.map(pl => +pl.on), doors: doors.map(d => +d.open) };
+    },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       p.was = [p.x, p.y]; flash = Math.max(0, flash - dt * 3);
       if (!ready.update(dt)) return;
       t += dt;
+      if (daily && !solved) routeTime += dt;
       if (rewind > 0) { rewind -= dt; return; }
-      if (solved) { solved -= dt; if (solved <= 0) { load(roomN + 1); feel.powerup(W / 2, H / 2, { color: '#f8d838', text: `ROOM ${roomN + 1}` }); } return; }
+      if (solved) {
+        solved -= dt;
+        if (solved <= 0) {
+          if (daily) return api.over();
+          load(roomN + 1); feel.powerup(W / 2, H / 2, { color: '#f8d838', text: `ROOM ${roomN + 1}` });
+        }
+        return;
+      }
       time -= dt;
       if (time <= 0) { time = 0; feel.lose(); api.over(); return; }
       loopT += dt;
@@ -151,6 +170,7 @@ function make(api) {
       if (!doors.some(d => d.tx === ptx && d.ty === pty)) p.safe = [(ptx + .5) * TS, (pty + .5) * TS];
       // the exit
       if (ptx === exit.tx && pty === exit.ty) {
+        if (daily) { solved = 1.6; goal = null; feel.win(p.x, p.y + OY); return; }
         const pts = 10 + 5 * (MAXE - echoes.length);
         score += pts; api.score(score); time += K.roomTime; solved = 1.1; goal = null;
         feel.win(p.x, p.y + OY); feel.score(p.x, p.y + OY - 10, pts, { color: '#f8d838' }); haptic('success');
@@ -187,6 +207,15 @@ function make(api) {
         c.fillRect(x, y, 8 - gap, TS); c.fillRect(x + 8 + gap, y, 8 - gap, TS);
         if (gap < 7) { c.fillStyle = '#ffffff60'; c.fillRect(x + 1, y + 2, 1, 12); c.fillRect(x + 14, y + 2, 1, 12); c.fillStyle = '#20183880'; c.fillRect(x + 7 - gap, y, 1, TS); c.fillRect(x + 8 + gap, y, 1, TS); }
       }
+      // The cyan runner shows the local best. Only the purple echoes can hold a plate.
+      if (daily?.ghost && ready.playing) {
+        const s = daily.ghost.at(routeTime);
+        if (s && !s.done) {
+          c.save(); c.globalAlpha = .7;
+          daily.rival[(t * 8 | 0) % 2].draw(c, Math.round(s.x - 4), Math.round(s.y - 7));
+          c.restore();
+        }
+      }
       // echoes, then you
       echoes.forEach((e, i) => {
         const s = e.at(loopT); if (!s) return;
@@ -201,8 +230,13 @@ function make(api) {
       if (rewind > 0 || flash > 0) { c.fillStyle = `rgba(200,144,248,${Math.max(flash * .5, rewind > 0 ? .25 : 0)})`; c.fillRect(0, OY, W, ROWS * TS); for (let y = OY; y < OY + ROWS * TS; y += 4) { c.fillStyle = '#ffffff22'; c.fillRect(0, y + ((t * 40 | 0) % 4), W, 1); } }
       feel.end(c, W, H);
       // HUD: room and clock up top (the app's score sits in the middle), loop bar and buttons below
-      text(c, `ROOM ${roomN + 1}`, 3, 5, { color: '#c8b8f8' });
+      text(c, `${daily ? 'DAILY' : 'ROOM'} ${roomN + 1}`, 3, 5, { color: '#c8b8f8' });
       text(c, `${Math.ceil(time)}S`, W - 3, 5, { align: 'right', color: time < 10 && (t * 4 | 0) % 2 ? '#f85878' : '#f8d838' });
+      if (daily) {
+        const best = daily.best ? `   BEST ${daily.best.toFixed(2)}S` : '';
+        text(c, `${solved ? 'FINISH' : 'TIME'} ${routeTime.toFixed(solved ? 2 : 1)}S${best}`, W / 2, OY + 5,
+          { align: 'center', color: solved ? '#f8d838' : '#98f8ff', outline: '#181028' });
+      }
       const by = OY + ROWS * TS;
       c.fillStyle = '#100818'; c.fillRect(0, by, W, H - by);
       c.fillStyle = '#5a3888'; c.fillRect(2, by + 1, 40, 14); c.fillRect(134, by + 1, 40, 14);
@@ -226,6 +260,7 @@ function make(api) {
     },
     move(x, y, pressed) { if (pressed && goal && goal.held && y < OY + ROWS * TS) { goal.x = clamp(x, 0, W - 1); goal.y = clamp(y - OY, 0, ROWS * TS - 1); } },
     up() { if (goal) goal.held = false; },
+    cancel() { if (goal) goal.held = false; },
     key(k, d) {
       if (!d || !map) return; ready.go();
       const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[k];
@@ -243,6 +278,7 @@ export default {
   retro: true, era: 'advance', pal: 'grape',
   w: W, h: H,
   tick: 60,
+  dailyRoute: { rules: 1, rooms: ROOMS.length },
   music: 'puzzle',
   goal: 60,
   hint: 'Hold and drag (or tap) to walk, and let each loop rewind into an echo that holds plates down so doors open for you.',

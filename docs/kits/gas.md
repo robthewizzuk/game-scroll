@@ -69,7 +69,8 @@ update(dt) { camp.on = lit; gas.wind.x = 1.5; gas.update(dt);
   fast it moves), `gas.sees(ax, ay, az, bx, by, bz)` (how much can be seen through the smoke between two
   points, 1..0: can the guard see you?), `gas.smokeIn(box)` (how smoky a room is), `gas.glow`
   (`{ x, y, z, power }`: where its fire is and how much of it, for a light of your own),
-  `gas.backend` (`'gpu'` or `'cpu'`). On WebGPU the answers are a few frames old and four cells coarse.
+  `gas.backend` (`'gpu'` or `'cpu'`). WebGPU answers trail play by a few frames. `smokeAt()` and
+  `sees()` use averages over 2 × 2 × 2 cells. Other questions use 4 × 4 × 4 cells.
 - Make the gas once, with the scene, and `clear()` it in `reset()`. Keep the box no bigger than the
   smoke needs: the cells get bigger with the box. View: an `HDView` (Next Gen, Board) for the WebGPU
   version; in a Console or AR view it runs the smaller one.

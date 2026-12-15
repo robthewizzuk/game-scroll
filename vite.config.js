@@ -1,43 +1,54 @@
 import { defineConfig, loadEnv } from 'vite';
-import { readdirSync, readFileSync, writeFileSync, unlinkSync, existsSync, createReadStream, cpSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync, unlinkSync, existsSync, createReadStream, cpSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { execSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { gsNeeds, sensorsOf } from './src/game-modules.js';
+import { releaseCatalogue } from './scripts/lib/release-catalogue.mjs';
+import { inspectGame } from './scripts/lib/game-source.mjs';
+import { gameInstance } from './scripts/lib/game-instance.mjs';
+import { roomMiddleware } from './scripts/lib/room-server.mjs';
+
+const sourceHash = source => createHash('sha256').update(source).digest('hex');
 
 // virtual:bundled-games = the game modules built into the app.
 // The real app streams every game from the game host (VITE_GAMES_URL in .env), so this is empty.
 // Local dev and the test scripts run with --mode bundled (.env.bundled leaves VITE_GAMES_URL empty),
 // and then every file in src/games/ is built in, so new games can be tried before they're published.
-// It also exports `fresh`: for each game id, a function that loads the game's file again as a new
-// module (its top-level memory starts empty), which is how the app loads a big 3D game without
-// holding the feed still (src/main.js bootGame; the streamed app runs the downloaded file again). Each
-// game sits behind a small module of its own that knows its address: in a build that is the game's
-// chunk, on the dev server the game's file.
+// A sliced game's fresh() recreates its top-level state for each pass.
+// Unusual modules retain the original URL-based loader as a fallback.
 export function bundledGames(streamed) {
   const ID = 'virtual:bundled-games', RID = '\0' + ID, ONE = ID + '/', RONE = '\0' + ONE, dir = resolve('src/games');
-  let serve = false;
+  let serve = false, maker = false;
   return {
     name: 'bundled-games',
-    configResolved(c) { serve = c.command === 'serve'; },
+    configResolved(c) { serve = c.command === 'serve'; maker = c.mode === 'bundled'; },
+    transform(source, id) {
+      const path = id.split('?')[0];
+      if (streamed || !path.startsWith(dir.replaceAll('\\', '/') + '/') || !path.endsWith('.js')) return;
+      const code = gameInstance(source, path, { maker });
+      if (code) return { code, map: null };
+    },
     resolveId: id => id === ID ? RID : id.startsWith(ONE) ? '\0' + id : null,
     load(id) {
       if (id.startsWith(RONE)) {
         const f = id.slice(RONE.length);
-        return `import d from ${JSON.stringify(resolve(dir, f))};\nexport default d;\nexport const url = ${serve ? `new URL(${JSON.stringify('/src/games/' + f)}, location.href).href` : 'import.meta.url'};`;
+        return `import d, * as m from ${JSON.stringify(resolve(dir, f))};\nexport default d;\nexport const copy = Reflect.get(m, '__gsCopy');\nexport const url = ${serve ? `new URL(${JSON.stringify('/src/games/' + f)}, location.href).href` : 'import.meta.url'};`;
       }
       if (id !== RID) return null;
       if (streamed) return 'export default [];\nexport const fresh = {};';
       const files = readdirSync(dir).filter(f => f.endsWith('.js')).sort();
       // gs's 3D and AI parts load on demand, so load them all before the games run (dev and tests only)
       // and add the sensors each one uses (worked out from its code, as the streamed build does)
-      const uses = files.map(f => sensorsOf(gsNeeds(readFileSync(resolve(dir, f), 'utf8'))));
+      const sources = files.map(f => readFileSync(resolve(dir, f), 'utf8'));
+      const uses = files.map((f, i) => inspectGame(sources[i], f).uses);
       return `import { loadParts } from ${JSON.stringify(resolve('src/gamescroll.js'))};\nawait loadParts();\n` +
+        `import { versionGame } from ${JSON.stringify(resolve('src/game-version.js'))};\n` +
         `const mods = await Promise.all([${files.map(f => `import(${JSON.stringify(ONE + f)})`).join(',')}]);\n` +
         `const uses = ${JSON.stringify(uses)};\n` +
-        'export default mods.map((m, i) => { const d = m.default; if (d && uses[i].length && !d.uses) { try { d.uses = uses[i]; } catch (_) {} } return d; });\n' +
+        `const hashes = ${JSON.stringify(sources.map(sourceHash))};\n` +
+        'export default mods.map((m, i) => { const d = versionGame(m.default, hashes[i], null, m.copy); if (d && uses[i].length && !d.uses) { try { d.uses = uses[i]; } catch (_) {} } return d; });\n' +
         'export const fresh = {};\n' +
-        'for (const m of mods) if (m.default && m.default.id) fresh[m.default.id] = n => import(/* @vite-ignore */ m.url + (m.url.includes("?") ? "&" : "?") + "copy=" + n).then(x => x.default);';
+        'for (const m of mods) if (m.default && m.default.id) fresh[m.default.id] = m.copy || (n => import(/* @vite-ignore */ m.url + (m.url.includes("?") ? "&" : "?") + "copy=" + n).then(x => x.default));';
     },
   };
 }
@@ -91,12 +102,16 @@ function hotGames() {
     handleHotUpdate({ file, server }) {
       const m = GAME.exec(file);
       if (!m) return;
-      server.ws.send({ type: 'custom', event: 'gs:game', data: { id: m[1], url: `/src/games/${m[1]}.js` } });
+      if (!existsSync(file)) return;
+      const source = readFileSync(file, 'utf8');
+      const { uses } = inspectGame(source, file);
+      server.ws.send({ type: 'custom', event: 'gs:game', data: { id: m[1], hash: sourceHash(source), uses, url: `/src/games/${m[1]}.js` } });
       return [];
     },
     // The tweak panel's "Save to file" (src/kit/tweak.js): writes slider values into the knobs of a game's
     // gs.tweak block (scripts/lib/knobs.mjs changes only those values). Dev server only.
     configureServer(server) {
+      server.middlewares.use('/__gs/room', roomMiddleware(server.config.root));
       server.middlewares.use('/__gs/knobs', (req, res) => {
         const reply = (code, body) => { res.statusCode = code; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(body)); };
         if (req.method !== 'POST') return reply(405, { error: 'POST { id, changes }' });
@@ -211,7 +226,12 @@ function mlFiles(streamed) {
         createReadStream(f).pipe(res);
       });
     },
-    closeBundle() { if (!streamed) for (const d of dirs) if (existsSync(d)) cpSync(d, resolve('dist/ml'), { recursive: true }); },
+    // Respect --outDir for native variants and isolated test builds. Copy
+    // the model files even when the checkout shares its model directory.
+    writeBundle({ dir }) {
+      if (streamed || !dir) return;
+      for (const d of dirs) if (existsSync(d)) cpSync(realpathSync(d), resolve(dir, 'ml'), { recursive: true });
+    },
   };
 }
 
@@ -220,12 +240,12 @@ export const keepWorklets = file => (/-worklet\.js$/.test(file) ? false : undefi
 
 // Only the versioned meshes used by this build are shipped. Changes to the
 // sculptor invalidate them along with the existing on-device cache.
-function openingCast(sculptVersion) {
+function openingCast(sculptVersion, revision) {
   const version = createHash('sha256').update(sculptVersion)
     .update(readFileSync('src/kit/models/cast-cache.js'))
     .update(readFileSync('src/kit/models/human-paint.js')).digest('hex').slice(0, 16);
   const dir = resolve('node_modules/.vite/gs-cast'), manifest = resolve(dir, 'pieces-' + process.pid + '.json');
-  execFileSync(process.execPath, ['scripts/opening-cast.mjs', dir, version, manifest], { stdio: ['ignore', 'ignore', 'pipe'] });
+  execFileSync(process.execPath, ['scripts/opening-cast.mjs', dir, version, manifest, revision], { stdio: ['ignore', 'ignore', 'pipe'] });
   const files = JSON.parse(readFileSync(manifest, 'utf8'));
   unlinkSync(manifest);
   return {
@@ -239,12 +259,17 @@ function openingCast(sculptVersion) {
 
 // Relative base so the build works inside the Capacitor webview and on any static host.
 export default defineConfig(({ mode, command }) => {
-  const env = loadEnv(mode, process.cwd(), 'VITE_');
+  const env = loadEnv(mode, process.cwd(), ['VITE_', 'GS_CATALOGUE_MODE']);
+  const release = command === 'build' && process.env.GS_RELEASE === '1' && releaseCatalogue(env);
   const versions = command === 'build' ? sculptVersions() : null;
+  const revision = codeVersion();
+  // scripts/opening-cast.mjs packs the three Next Gen opening casts. None
+  // can be played in the web edition. Board pieces still build on demand.
+  const cast = versions && env.VITE_WEB !== '1' && openingCast(JSON.parse(versions.__GS_SCULPT_HUMAN__), JSON.parse(revision.__GS_CODE__));
   return {
     base: './',
-    define: { __APP_BUILD__: JSON.stringify(buildLabel()), ...(command === 'build' ? { ...versions, ...codeVersion() } : {}) },
-    plugins: [versions && openingCast(JSON.parse(versions.__GS_SCULPT_HUMAN__)), ezTreeInCode(), rapierWasmFiles(), bundledGames(!!env.VITE_GAMES_URL), hotGames(), mlFiles(!!env.VITE_GAMES_URL), csp(env)],
+    define: { __APP_BUILD__: JSON.stringify(buildLabel()), __GS_ENGINE_REV__: revision.__GS_CODE__, ...(command === 'build' ? { ...versions, ...revision } : {}) },
+    plugins: [release, cast, ezTreeInCode(), rapierWasmFiles(), bundledGames(!!env.VITE_GAMES_URL), hotGames(), mlFiles(!!env.VITE_GAMES_URL), csp(env)],
     // an audio worklet (src/kit/*-worklet.js) is a script: kept as its own file, never inlined as a data: URL, which the
     // app's Content Security Policy refuses to run
     build: { assetsInlineLimit: keepWorklets },

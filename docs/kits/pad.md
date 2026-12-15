@@ -17,11 +17,22 @@ From `src/gamescroll.d.ts` (`PadPart`), where every option and field is describe
 
 ## From the maker kit
 
+From [Controls](../maker-kit.md#controls):
+
+Use [`ActionMap`](action-maps.md) to name the action behind each input. Bind a stick or button, keys,
+a controller or a motion signal, then call `actions.update(dt, gs.pad.pad())` once per game tick.
+Read `actions.pressed('jump')` for a tap or `actions.read('walk').x` for an axis. Return `actions`
+on the game so checks can sample it. Use `actions.setContext('menu')` when the same controls change jobs.
+For a [remap](action-maps.md#remap-a-move), `actions.bind(name, binding)` replaces the whole binding.
+If the game also tracks an unfinished drag, pass `{ onReset: dropDraft }` to the constructor. The map
+calls it synchronously on a binding replacement, context change or reset.
+
 From [Game controllers](../maker-kit.md#game-controllers):
 
-A pad already works in every game: the d-pad and left stick are the arrow keys, A is Space, B is
-`x`, X is `z`, Y is `c`, Start pauses. In the feed, A plays and up / down move between games. For
-analog control:
+By default, the D-pad and left stick send arrow keys. An active `leftStick` binding on the game's
+[action map](action-maps.md) takes the stick directly. The D-pad keeps sending arrows.
+A sends Space, B sends `x`, X sends `z`, Y sends `c` and Start pauses. In the feed, A plays and
+up / down move between games. You can also read the analogue values directly.
 
 ```js
 const { pad, pads, rumble } = gs.pad;
@@ -30,9 +41,23 @@ if (p) { ship.vx = p.x * 200; if (p.pressed('a')) fire(); if (p.rt > .5) boost()
 rumble(.6, 200);
 ```
 
-`p.x, p.y, p.rx, p.ry` (sticks, with a dead zone), `p.lt, p.rt` (triggers), `held / pressed /
-released(name)` for `a b x y l r start select up down left right`. `pads()` lists every controller.
-
 ## In real games
 
-No game uses `gs.pad` yet: the examples above are what there is.
+2 games use it (`node scripts/examples.mjs gs.pad` lists them). The shortest:
+
+`src/games/carrom.js` (Carrom, Board · Flick, 321 lines):
+
+```js
+    if (!ready) return;
+    const pad = gs.pad.pad();
+// …
+    if (!pull && actions.held('flick')) {
+      pull = { controls: pad?.held('a') ? 'pad' : 'keys', angle: 0, ax: 0, az: -1, power: .1 };
+```
+
+`src/games/bunker-breakout.js` (Bunker Breakout, Next Gen · Shooter, 1209 lines):
+
+```js
+      actions?.setContext(state === 'play' && !pl.dead ? 'game' : 'menu');
+      actions?.update(dt, gs.pad.pad());
+```

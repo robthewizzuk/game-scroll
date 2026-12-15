@@ -6,9 +6,10 @@
 // go of (a material already made keeps its own; one made after that is painted again), and read back once
 // memory is fine again.
 // Kit use only (games can't reach storage; they just ask gs.models for a material).
+import { cacheStore } from '../cache-store.js';
 import { onMemory } from '../memory.js';
 
-const DB = 'gs-bakes', STORE = 'bakes', KEEP = 64, VERSION = 1;
+const DB = 'gs-bakes', STORE = 'bakes', KEEP = 64;
 // (lossless: saved at WebP's quality 1, which Chrome writes without loss, the same bytes back as were painted. They were saved
 // at .92 until 11-23, which changed most of a picture's bytes, by up to 157 of 255 in a noisy one: every launch after the first
 // drew blurrier, blockier bricks and bumps than the first, and the real surface detail built from a height picture got a new
@@ -16,15 +17,8 @@ const DB = 'gs-bakes', STORE = 'bakes', KEEP = 64, VERSION = 1;
 const FORMAT = 2;
 const mem = new Map();   // key -> { w, h, layers: { name: ImageBitmap } }
 const saved = new Set(); // the keys in the database, so a bake painted again isn't saved twice
-let dbp = null, dropped = false;
-const open = () => dbp ||= new Promise(res => {
-  try {
-    const rq = indexedDB.open(DB, VERSION);
-    rq.onupgradeneeded = () => rq.result.createObjectStore(STORE);
-    rq.onsuccess = () => res(rq.result); rq.onerror = () => res(null);
-  } catch (e) { res(null); }
-});
-const tx = (db, mode, fn) => new Promise(res => { try { const t = db.transaction(STORE, mode), s = t.objectStore(STORE), r = fn(s); t.oncomplete = () => res(r?.result); t.onerror = t.onabort = () => res(null); } catch (e) { res(null); } });
+let dropped = false;
+const { open, tx } = cacheStore(DB, [STORE]);
 
 /** Reads the saved bakes into memory (the 3D parts wait for this while loading; never rejects). */
 export async function warm() {

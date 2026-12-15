@@ -177,18 +177,14 @@ From [Vehicles made in code](../maker-kit.md#vehicles-made-in-code):
 
 2 games use it (`node scripts/examples.mjs gs.combat` lists them). The shortest:
 
-`src/games/long-shadow.js` (Long Shadow, village, 4148 lines):
+`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
 
 ```js
 const { Sky, Weather } = gs.sky;
 const { Gun, Health, Explosives } = gs.combat;
 // …
-    // (seen along its length the stock is all grazing angles, where any surface mirrors the sky: its wood is given less of that, and a little of its 
-    for (const m of near) m.side = THREE.DoubleSide; near[1].roughness = .46; near[1].metalness = .75; gun.add(new Mesh(P.wood, near[0]), new Mesh(P.s
-  gun.scale.setScalar(1.5); gun.position.set(.27, -.3, -.56); gun.rotation.set(.05, .13, -.1); gun.traverse(m => { m.castShadow = false; m.userData.no
-// …
-  const camp = new Campaign(CHAPTERS).attach(api);
-  const gun = new Gun({ damage: 100, rate: .95, mag: 5, reload: 2.6, spread: 0, bloom: 0, recoil: .03, sideways: .3, recover: 3, auto: false, range: 6
+  if (!WD) human.need(castFor(regionFor(chapterFor(api.load({})))));
+  const gun = new Gun({ damage: 100, rate: KN.fireRate, mag: 5, reload: KN.reload, spread: 0, bloom: 0, recoil: .03, sideways: .3, recover: 3, auto: f
   const me = new Health({ max: 100, regen: 14, delay: 4 });
 // …
     const d = dirOf(look.yaw + sy, look.pitch + sp + BORE, tmpB).clone();
@@ -199,9 +195,11 @@ const { Gun, Health, Explosives } = gs.combat;
 // …
   }
   function drumHit(b) { if (b.gone) return; boom.light(b, true); }
+  const boom = new Explosives({ fuse: .2, radius: 7, damage: 100 });
+  boom.on('boom', (e, b) => {
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
 
 ```js
 const { Swimmer } = gs.climb;

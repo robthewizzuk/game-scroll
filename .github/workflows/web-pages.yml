@@ -41,7 +41,12 @@ jobs:
         run: npm ci
 
       - name: Build the web version
+        env:
+          GS_RELEASE: '1'
         run: npm run build:web
+
+      - name: Check the published app's catalogue reader
+        run: node scripts/release-status.mjs dist --publishing
 
       - uses: actions/configure-pages@v6
 

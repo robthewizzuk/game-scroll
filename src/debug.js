@@ -4,7 +4,8 @@
 //   `  (backquote) or F2   overlay on / off   (or __gs.debug() in the console, or ?debug in the URL)
 //   [  ]                   slower / faster: 0.1x, 0.25x, 0.5x, 1x, 2x
 //   P                      pause the game
-//   .                      while paused: step one frame (1/60 s)
+//   .                      while paused: one fixed tick (or 1/60 s for variable dt)
+//   F4                     maker inspector, recording and regression cases
 //   H                      hitboxes on / off (draws your game's debug(c) hook)
 //   B                      Tiny Brains: copy each brain's and shadow's starting brain (pack()) to the
 //                          clipboard and the console, for new Brain(api, { start }) ("teach by playing")
@@ -15,6 +16,7 @@
 // state. Hitboxes: give your game object a debug(c) method that outlines whatever you like, in game
 // units (a gs.physics world's debugDraw(c) outlines every body); it's drawn on top while H is on.
 import { liveBrains } from './kit/brains.js';
+import { tickRate } from './kit/tick.js';
 const SPEEDS = [.1, .25, .5, 1, 2];
 const pct = v => (v * 100).toFixed(0).padStart(3) + '%';
 function brainLines(s) {
@@ -37,8 +39,25 @@ function copyBrains(s) {
   try { navigator.clipboard?.writeText(text); } catch (_) {}
 }
 
-export function makeDebug() {
+export function makeDebug(host) {
   const D = { on: false, boxes: true, speed: 3, paused: false, steps: 0, el: null, fps: 60, upd: 0, drw: 0, lastPaint: 0 };
+  Object.defineProperty(D, 'engaged', { get: () => D.on || !!D.inspector });
+  let opening;
+  D.inspect = async (show = !(D.inspector || opening)) => {
+    if (!show) { opening = null; D.inspector?.close(); return null; }
+    if (D.inspector || opening) return D.inspector || opening;
+    const pending = opening = import('./inspector.js').then(m => {
+      if (opening !== pending) return null;
+      return D.inspector = m.openInspector({ ...host, debug: D, closed() {
+        D.inspector = null;
+        if (!D.on) { D.paused = false; D.speed = 3; D.steps = 0; }
+      } });
+    });
+    try { return await pending; } finally { if (opening === pending) opening = null; }
+  };
+  D.pause = (v = !D.paused) => { D.paused = v; D.steps = 0; };
+  D.step = () => { D.paused = true; D.steps++; };
+  D.speedOf = () => SPEEDS[D.speed];
   const panel = () => {
     if (D.el) return D.el;
     const el = document.createElement('div');
@@ -47,30 +66,37 @@ export function makeDebug() {
     document.body.appendChild(el);
     return D.el = el;
   };
-  D.toggle = (v = !D.on) => { D.on = v; panel().style.display = v ? '' : 'none'; if (!v) { D.paused = false; D.speed = 3; } return v; };
+  D.toggle = (v = !D.on) => { D.on = v; panel().style.display = v ? '' : 'none'; if (!D.engaged) { D.pause(false); D.speed = 3; } return v; };
   addEventListener('keydown', e => {
+    if (e.key === 'F4') { if (!e.repeat) D.inspect(); e.preventDefault(); e.stopImmediatePropagation(); return; }
+    if (e.target.closest?.('input,select,textarea,[contenteditable]')) return;
     if (e.key === '`' || e.key === 'F2') { D.toggle(); e.preventDefault(); e.stopImmediatePropagation(); return; }
-    if (!D.on) return;
+    if (!D.engaged) return;
     const k = e.key.toLowerCase(); let used = true;
     if (k === '[') D.speed = Math.max(0, D.speed - 1);
     else if (k === ']') D.speed = Math.min(SPEEDS.length - 1, D.speed + 1);
-    else if (k === 'p') D.paused = !D.paused;
-    else if (k === '.') { D.paused = true; D.steps++; }
+    else if (k === 'p') D.pause();
+    else if (k === '.') D.step();
     else if (k === 'h') D.boxes = !D.boxes;
-    else if (k === 'b') { if (D.s) copyBrains(D.s); }
+    else if (k === 'b') { const s = host.active(); if (s) copyBrains(s); }
     else used = false;
     if (used) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
   /** The game's dt this frame, and whether update() should run at all. */
-  D.time = dt => {
-    if (!D.on) return { dt, run: true };
-    if (D.paused) { if (D.steps > 0) { D.steps--; return { dt: 1 / 60, run: true }; } return { dt: 0, run: false }; }
+  D.time = (dt, s) => {
+    if (!D.engaged) return { dt, run: true };
+    if (D.paused) {
+      if (D.steps && s.state === 'playing' && !s.paused) {
+        D.steps--; s.tickLeft = 0;
+        return { dt: 1 / (tickRate(s.def) || 60), run: true };
+      }
+      return { dt: 0, run: false };
+    }
     return { dt: dt * SPEEDS[D.speed], run: true };
   };
   /** After the frame is painted: hitboxes and the stats panel. */
   D.after = (s, upd, drw, now) => {
     if (!D.on) return;
-    D.s = s;
     if (D.lastPaint) D.fps = D.fps * .92 + (1000 / Math.max(1, now - D.lastPaint)) * .08;
     D.lastPaint = now; D.upd = D.upd * .9 + upd * .1; D.drw = D.drw * .9 + drw * .1;
     if (D.boxes && s.game.debug) { const c = s.ctx; c.save(); try { s.game.debug(c); } catch (e) { console.warn('[debug]', e); } c.restore(); }
@@ -81,8 +107,9 @@ export function makeDebug() {
       `size ${s.w}x${s.h}  score ${s.score}${s.def.goal ? '/' + s.def.goal : ''}\n` +
       `hitboxes ${s.game.debug ? (D.boxes ? 'on' : 'off') : '(add debug(c))'}\n` +
       brainLines(s).map(l => l + '\n').join('') +
-      '[ ] speed  P pause  . step  H boxes  B brains';
+      '[ ] speed  P pause  . step  H boxes  B brains  F4 inspect';
   };
   if (/[?&]debug\b/.test(location.search)) D.toggle(true);
+  if (/[?&]inspect\b/.test(location.search)) D.inspect(true);
   return D;
 }

@@ -4,6 +4,9 @@ A living town: a world clock, a seeded town plan, townsfolk with daily routines,
 
 Guide: [Towns that live](../maker-kit.md#towns-that-live).
 
+Give `Folk` its own [ActorBudget](../maker-kit.md#actor-budgets) and a `near(person)` callback
+to reduce distant display work while schedules, arrivals and actual positions continue every tick.
+
 `gs.town` (`Clock` a world clock: `hour`, `day`, `night`, `dark`, `wait(hours)`, `sleep('dawn')`, `every(hour, fn)`, drives the Sky; `plan({ seed, kind: 'village'|'castle', houses })` a seeded town as data; `Folk(plan, { crowd })` townsfolk with daily routines by the clock, `rest('dawn', hero)`; `Shop` opening hours, buy and sell, restocks, `price` hook for reputation; `Night(plan)` monsters from the edge at night, kept off by torches, gone at dawn) and `gs.city.Town(view, { seed, kind })` built in 3D (buildings `cottage`, `timberframe`, `keep`, `gs.models.fort` walls, towers and gate, windows and torches lit by the clock).
 
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
@@ -111,6 +114,10 @@ update(dt) { clock.update(dt); town.update(dt); folk.update(dt); night.update(dt
   do: 'work' }, ...] }`). Read `doing`, `moving`, `inside` (a building id: indoors), `x`, `z`, `turn`.
   `folk.hold(person, 6, hero)` stops one to talk, `folk.near(x, z, r)`, `folk.at(building)`, `folk.of(job)`.
   After a wait everyone is where the clock says.
+- To limit distant rendering, give `gs.town.Folk` its own `budget: new gs.ai.ActorBudget({ distant: 8, every: 4 })`
+  and a `near` function such as `p => Math.hypot(p.x - hero.x, p.z - hero.z) < 20`. Conversations and changes
+  of visibility update immediately. A distant person's displayed position and ground height may wait.
+  Their actual position, schedule, shop hours and arrival events still update every tick. See [Actor budgets](#actor-budgets).
 - Sleep and wait: `folk.rest('dawn', hero)` gives `{ ok, done }`, or `{ ok: false, why: 'danger' }` with a monster
   within 30 m. Fade the screen while `clock.waiting`.
 - Shops: `open` by their hours and their keeper (shut while the keeper is away or hiding), `buy(id, n, wallet,

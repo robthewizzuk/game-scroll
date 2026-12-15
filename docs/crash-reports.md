@@ -27,6 +27,52 @@ remade from what is left. A finished page is kept in D1 for every Cloudflare loc
 `cd workers/hearts && npm run reads` measures the rows each request reads on a local database the size
 of the live one, and each deploy's summary lists the live top queries by rows read.
 
+## Delivery, retries and upgrades
+
+The app keeps one unacknowledged upload each for play totals and performance. It saves that
+upload with the fresh counters in a single local storage write before sending it. Frames and
+repeated errors that arrive during an upload go into the next one, with their own longest
+frame. A change of screen size or game version also stays separate. The phone's QA totals
+continue to include frames recorded while sharing is off.
+
+An uncertain reply, a timeout or a rate limit leaves the same upload ready for the next flush.
+Each upload has a random 128-bit `batch` value. The app retries it for up to 24 hours, then
+discards it because the server may already have counted it. It keeps up to 640 fresh counter
+rows per endpoint and ten fresh performance errors. Long offline runs can lose the oldest rows.
+The server's per-request limits still apply. A full local store delays sending. Turning off
+sharing clears both queues, cancels active requests where possible and suppresses late replies.
+A request already processed by the server cannot be recalled.
+
+Before sending, the app checks the stored sharing choice again. This covers a suspended
+tab that missed an opt-out in another window. If it cannot read that choice or confirm
+the exact queued bytes after a write, it leaves the upload waiting. A broken row in
+the diagnostic cache no longer prevents the next game from starting. Other valid rows
+can still be reported.
+
+The Worker adds a temporary receipt and all increments to one [D1 batch](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch).
+It acknowledges a repeated upload without incrementing the totals. Reusing the same key with
+different report fields returns HTTP 409. The receipt contains the endpoint, single-use key,
+receipt time and a digest salted with the key. The existing rate-limit device value is excluded.
+Daily maintenance removes receipts at least 48 hours old. Each new keyed request adds one
+receipt and an index entry. A duplicate also needs a receipt lookup.
+
+**Rollout order**
+
+1. Apply [migration 0013](../workers/hearts/migrations/0013_report_receipts.sql) to the hearts
+   database through the usual release procedure. For a manual rollout, verify the receipt table
+   and its time index before switching Workers. Existing totals need no conversion.
+2. Release the Worker with the existing daily maintenance trigger. Older app versions still
+   send independent unkeyed increments. A lost reply from those clients can still count twice.
+3. Release clients using `batch`. An older Worker accepts the extra field but ignores it, so keep
+   the upgraded Worker in place while keyed clients are live. Leave the receipt table intact
+   through rollback and the retry window.
+
+To verify locally, run `node scripts/kit-test.mjs report-batch` from the repository root. In a
+disposable copy of `workers/hearts`, run `npm ci`, then
+`npx wrangler d1 migrations apply game-scroll-hearts --local` and `npm test`. The Worker tests
+use a local database and temporary development variables. They cover concurrent retries,
+legacy callers, rollback, retained totals across midnight and receipt expiry.
+
 ## When did it happen, and is it already fixed?
 
 Every row says when it was reported and by which build, so something an older build did isn't
@@ -63,6 +109,7 @@ The first table lists every phone model that has sent reports. Not all of them a
 | Label | What it is |
 | --- | --- |
 | phone | A real phone or tablet. |
+| computer | The Mac, Windows or Linux app. Linux includes supported handhelds. Older Linux app reports were grouped with web browsers and cannot be separated retroactively. |
 | web browser | The test website, opened in a browser. Rows from before 13 November 2026 also include our own test scripts, as an "iPhone" at a few frames a second (they draw 3D without a graphics chip). Test builds, `npm run dev` and browsers driven by a script now count for themselves only and send nothing. |
 | emulator | An Android emulator, such as `sdk_gphone64_arm64`. |
 | test robot | The phone itself says a test robot is driving it. Google Play runs every build sent to a testing track on phones of its own (Firebase Test Lab), and Android lets an app ask. These are stored apart from the same phone model in someone's hand, and left out of the totals in the raw JSON. Android only, and only from apps built after 13 November 2026. |
@@ -106,7 +153,9 @@ How much it can say depends on the phone:
   The app being **closed by its player** (swiped away, or Force stop) is not a crash and is not
   reported, even at a moment when the app can't tell the difference. Neither is the system quietly
   letting go of the app while it is in the background. The "Where" column carries the system's own
-  short note (`android: lmk`).
+  short note (`android: lmk`). Duplicate records for the same main-process exit time count once.
+  If the app already filed a marker because Android was unavailable, a late record for that
+  session is skipped. An app update also prevents an old exit being blamed on the new build.
 - **iPhone, the web, Android 10 and older:** the app can only tell that it was not closed tidily:
   it keeps a small marker while it is on screen and finds it still there at the next start. That
   reads "App closed while playing" (or "while open") with no reason, and its time is when the app

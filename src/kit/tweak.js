@@ -54,6 +54,8 @@ export function tweak(name, spec) {
   spec = spec || {};
   const from = {}; for (const [k, v] of Object.entries(spec)) from[k] = startOf(v);
   const card = currentOwner(), id = card?.def?.id || '?', key = id + '/' + name;
+  // A replay has its own values, even if the same game is open in the feed or editor.
+  if (card?.replayKnobs) return card.replayKnobs.register({ id, name, spec, values: from });
   if (!DEV) {
     const values = { ...from, ...set.get(key) };
     track(key, { id, name, spec, values });
@@ -108,6 +110,9 @@ async function build(card, p) {
   }
   gui.add({ 'Copy values': () => copy(p) }, 'Copy values');
   gui.add({ 'Save to file': () => save(card, p, gui) }, 'Save to file');
+  if (DEV && card.def?.id === 'echo-loop') {
+    gui.add({ 'Edit room': () => import('../room-editor.js').then(m => m.openRoomEditor()) }, 'Edit room');
+  }
   gui.domElement.style.display = shown === card ? '' : 'none';
 }
 
@@ -139,8 +144,11 @@ async function save(card, p, gui) {
 
 /** Every game's knobs as it read them last: [{ game, folder, key, value, from, min, max, step, says, choices }] (id: one game). */
 export function knobs(id) {
+  return knobRows(live.values(), id);
+}
+export function knobRows(entries, id) {
   const out = [];
-  for (const { id: game, name, spec, values } of live.values()) {
+  for (const { id: game, name, spec, values } of entries) {
     if (id && game !== id) continue;
     for (const [k, v] of Object.entries(spec)) {
       if (typeof v === 'function') continue;

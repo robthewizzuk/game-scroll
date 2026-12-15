@@ -17,12 +17,27 @@
 // have several ('enemy', 'flying'). things.reuse('spark', () => ({})) recycles killed objects so
 // busy games make less garbage.
 
+import { createInstance, dropInstance, duringInstance, rememberNode, rememberOwner } from './recipes.js';
+export { Signals } from './recipes.js';
+
 const shapeOf = t => t.w != null ? 'box' : t.r != null ? 'circle' : 'point';
+function expire(dt, list) { this.life -= dt; if (this.life <= 0) list.kill(this); }
+
+/** A plain recipe for short-lived objects. The game supplies their fields and draws them. */
+export const timed = (seconds = 1) => data => ({ ...data, life: seconds, update: expire });
 
 export class Things {
+  #spawned;
   constructor({ plane = 'xy', cell = 0 } = {}) {
+    rememberOwner(this);
     this.list = []; this.byTag = new Map(); this.pool = new Map(); this.plane = plane; this.cell = cell;
     this.yk = plane === 'xz' ? 'z' : 'y';
+  }
+  /** Build an instance. Signals attached inside make are removed on kill, clear or round disposal. */
+  spawn(make, data, ...tags) {
+    const item = createInstance(this, make, data);
+    try { (this.#spawned ||= new WeakSet()).add(item); return this.add(item, ...tags); }
+    catch (e) { dropInstance(item); throw e; }
   }
   /** Adds your object with one or more tags and returns it. */
   add(obj, ...tags) {
@@ -40,7 +55,13 @@ export class Things {
     return this.add(o, tag);
   }
   /** Marks it killed: it's skipped from now on and dropped at the end of update() (or sweep()). */
-  kill(obj) { if (obj && !obj.dead) { obj.dead = true; this.dirty = true; } return obj; }
+  kill(obj) {
+    if (obj && !obj.dead) {
+      obj.dead = true; this.dirty = true;
+      if (this.#spawned?.has(obj)) dropInstance(obj);
+    }
+    return obj;
+  }
   /** Tag changes on the fly ('enemy' becomes 'frozen'). */
   tag(obj, tag) { if (!obj.tags.has(tag)) { obj.tags.add(tag); this.bucket(tag).push(obj); } return obj; }
   untag(obj, tag) { if (obj.tags.delete(tag)) { const b = this.byTag.get(tag); b.splice(b.indexOf(obj), 1); } return obj; }
@@ -106,16 +127,31 @@ export class Things {
     for (const t of tag ? this.byTag.get(tag) || [] : this.list) if (!t.dead && (t.x < x0 - margin || t.x > x1 + margin || t[yk] < y0 - margin || t[yk] > y1 + margin)) this.kill(t);
   }
   /** Calls each live thing's own update(dt, things), if it has one, then sweeps. */
-  update(dt) { for (const t of this.list) if (!t.dead && typeof t.update === 'function') t.update(dt, this); this.sweep(); }
+  update(dt) {
+    const items = this.list;
+    for (const t of items) {
+      if (this.list !== items) break; // cleared from inside update
+      if (t.dead || typeof t.update !== 'function') continue;
+      if (this.#spawned?.has(t)) duringInstance(t, () => t.update(dt, this));
+      else t.update(dt, this);
+    }
+    this.sweep();
+  }
   /** Drops killed things (and keeps them for reuse()). */
   sweep() {
     if (!this.dirty) return; this.dirty = false;
-    for (const t of this.list) if (t.dead) for (const tag of t.tags) { let p = this.pool.get(tag); if (!p) this.pool.set(tag, p = []); if (p.length < 256) p.push(t); break; }
+    // Recipe instances can hold closures over level data. Only pool ordinary objects.
+    for (const t of this.list) if (t.dead && !this.#spawned?.has(t)) for (const tag of t.tags) { let p = this.pool.get(tag); if (!p) this.pool.set(tag, p = []); if (p.length < 256) p.push(t); break; }
     this.list = this.list.filter(t => !t.dead);
     for (const [k, b] of this.byTag) this.byTag.set(k, b.filter(t => !t.dead));
     for (const p of this.pool.values()) for (const t of p) t.tags = new Set();
   }
-  clear() { this.list = []; this.byTag.clear(); this.dirty = false; }
+  clear() {
+    const old = this.list, own = this.#spawned;
+    this.list = []; this.byTag.clear(); this.dirty = false; this.#spawned = undefined;
+    // A plain add can index a node whose tree still owns its recipe.
+    if (own) for (const t of old) if (own.has(t)) dropInstance(t);
+  }
 }
 
 /* ---------- parent and child: things that move with other things ---------- */
@@ -132,19 +168,42 @@ export class Things {
 // their place in the world.
 export class Node {
   constructor({ x = 0, y = 0, angle = 0, scale = 1, ...rest } = {}) {
+    rememberNode(this);
     Object.assign(this, rest); this.x = x; this.y = y; this.angle = angle; this.scale = scale;
     this.parent = null; this.children = []; this.visible = rest.visible ?? true;
     this.wx = x; this.wy = y; this.wangle = angle; this.wscale = scale;
     this.m = [1, 0, 0, 1, x, y];
   }
+  /** Make and attach a fresh child from a Node or ordinary node options. */
+  spawn(make, data) {
+    const child = createInstance(this, make, data, value => value instanceof Node ? value : new Node(value));
+    try { return this.add(child); }
+    catch (e) {
+      if (child.parent === this) this.remove(child);
+      else dropInstance(child);
+      throw e;
+    }
+  }
   /** Adds a child (taking it from any old parent) and returns it. */
-  add(child) { child.parent?.remove(child); child.parent = this; this.children.push(child); child.update(); return child; }
-  remove(child) { const i = this.children.indexOf(child); if (i >= 0) this.children.splice(i, 1); child.parent = null; return child; }
+  add(child) {
+    for (let node = this; node; node = node.parent) if (node === child) throw Error('A node cannot contain itself');
+    unlink(child); child.parent = this; this.children.push(child); child.update(); return child;
+  }
+  /** Removing ends the child's recipe. Reparent with add or attach to keep it live. */
+  remove(child) {
+    if (child.parent === this) {
+      unlink(child);
+      const removed = [];
+      child.each(node => removed.push(node));
+      for (const node of removed.reverse()) dropInstance(node);
+    }
+    return child;
+  }
   /** Moves the node to a new parent, keeping where it is on screen (a rider jumping off the horse: attach(null)). */
   attach(parent) {
     this.update();
     const { wx, wy, wangle, wscale } = this;
-    if (this.parent) this.parent.remove(this);
+    unlink(this);
     if (parent) {
       parent.update(); const p = parent.toLocal(wx, wy);
       this.x = p.x; this.y = p.y; this.angle = wangle - parent.wangle; this.scale = wscale / parent.wscale; parent.add(this);
@@ -195,4 +254,11 @@ export class Node {
     for (const k of this.children) k.drawUnder(c, fn, B);
     return this;
   }
+}
+
+function unlink(child) {
+  if (!child.parent) return;
+  const siblings = child.parent.children, i = siblings.indexOf(child);
+  if (i >= 0) siblings.splice(i, 1);
+  child.parent = null;
 }

@@ -33,6 +33,55 @@ let canSimplify = false;
 /** Resolves once simplify() can work (gamescroll.js waits for it while loading the 3D parts). */
 export const simplifyReady = MeshoptSimplifier.ready.then(() => { canSimplify = true; }, () => {});
 
+// InstancedMesh2 writes its own WebGL visibility list into geometry.attributes.instanceIndex,
+// sometimes only after its first draw. Parked cars in two districts can use the same shape but
+// different list sizes. A list of 6 replacing a neighbour's list of 73 made that whole draw fail.
+// Give each set/level its own attribute table on WebGL. The vertex data stays shared, and WebGPU
+// keeps the original geometry (and its cached detail levels) without making an extra object.
+const copySource = new WeakMap();
+function copyView(source) {
+  const g = new BufferGeometry();
+  copySource.set(g, source);
+  g.name = source.name; g.index = source.index; g.attributes = { ...source.attributes };
+  delete g.attributes.instanceIndex;
+  g.groups = source.groups; g.drawRange = source.drawRange;
+  g.morphAttributes = source.morphAttributes; g.morphTargetsRelative = source.morphTargetsRelative;
+  g.boundingBox = source.boundingBox; g.boundingSphere = source.boundingSphere; g.userData = source.userData;
+  return g;
+}
+function releaseView(o) {
+  const g = o.geometry, source = copySource.get(g);
+  if (!source) return;
+  const attr = o.instanceIndex;
+  // Only the private list belongs to the view. Disposing shared attributes here also invalidates
+  // a live district's vertex buffers. An index made but never drawn isn't registered with Three.
+  g.attributes = attr ? { instanceIndex: attr } : {}; g.index = null;
+  g.dispose();
+  const gl = o._renderer?.getContext?.();
+  if (attr?.buffer && gl?.isBuffer?.(attr.buffer)) gl.deleteBuffer(attr.buffer);
+  o.instanceIndex = null; o.geometry = source; o.count = 0;
+}
+class Copies extends InstancedMesh2 {
+  initIndexAttribute() {
+    if (this._renderer && !this.instanceIndex) this.geometry = copyView(this.geometry);
+    super.initIndexAttribute();
+  }
+  addLevel(list, geometry, ...args) {
+    // The library creates ordinary InstancedMesh2 children. A shadow level using an existing
+    // shape shares its own set's object, and a level added after first draw already has a renderer.
+    const own = this.LODinfo.objects.find(o => o.geometry === geometry || copySource.get(o.geometry) === geometry);
+    const shape = own?.geometry ?? (this._renderer ? copyView(geometry) : geometry);
+    const level = super.addLevel(list, shape, ...args);
+    level.initIndexAttribute = Copies.prototype.initIndexAttribute;
+    return level;
+  }
+  dispose() {
+    if (this.LODinfo) for (const o of this.LODinfo.objects) releaseView(o);
+    else releaseView(this);
+    super.dispose();
+  }
+}
+
 // A set of copies says when one of them is moved, hidden or shown (userData.gsChanged, a count that goes
 // up): the Next Gen view keeps the shadows of still things from frame to frame (hd3d.js shadowLights), and
 // nothing else about the set changes when one copy does.
@@ -144,7 +193,7 @@ class Copy {
   }
 }
 export function perCopy(im, { renderer = null } = {}) {
-  const n = im.count, m = watched(new InstancedMesh2(im.geometry, im.material, { capacity: Math.max(1, n), renderer: renderer || undefined }));
+  const n = im.count, m = watched(new Copies(im.geometry, im.material, { capacity: Math.max(1, n), renderer: renderer || undefined }));
   for (const k of ['name', 'castShadow', 'receiveShadow', 'renderOrder', 'visible']) m[k] = im[k];
   m.layers.mask = im.layers.mask; Object.assign(m.userData, im.userData);
   m.position.copy(im.position); m.quaternion.copy(im.quaternion); m.scale.copy(im.scale);
@@ -177,7 +226,7 @@ export class Props {
    */
   kind(name, geometry, material, { lod = [], keep = [.45, .15], shadows = this.shadows, shadowFar = 40, capacity = 256 } = {}) {
     if (geometry?.isObject3D) { const o = typeof material === 'object' && material && !material.isMaterial && !Array.isArray(material) ? material : null; ({ geometry, material } = merge(geometry)); if (o) return this.kind(name, geometry, material, o); }
-    const m = watched(new InstancedMesh2(geometry, material, { capacity, renderer: this.renderer || undefined }));
+    const m = watched(new Copies(geometry, material, { capacity, renderer: this.renderer || undefined }));
     m.castShadow = shadows; m.receiveShadow = true; m.name = 'props:' + name;
     if (lod === 'auto') { m.userData.detail = true; lod = []; } else if (lod === false) { m.userData.detail = false; lod = []; }
     if (lod.length) {

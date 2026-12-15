@@ -83,6 +83,16 @@ const plain = new MeshStandardMaterial({ vertexColors: true, roughness: .8 });
   // a copy moved: sent again
   a.matricesTexture._data[12] = 7; a.setVisibilityAt(0, true); M.sync(r, cam, []);
   assert.equal(M.sent.places[12], 107, 'a copy the game moved is sent again');
+  // The sets, camera and scene are all drawn relative to the same centre. A merged bin must
+  // follow its own set exactly once, including a frame back at the world's centre.
+  const identity = new Matrix4();
+  for (const [x, z] of [[768, -512], [0, 0]]) {
+    scene.matrixWorldAutoUpdate = false; scene.matrixWorld.makeTranslation(-x, 0, -z);
+    place.makeTranslation(100 - x, 0, 50 - z); cam.position.set(-x, 2, 5 - z);
+    scene.updateMatrixWorld(true); M.sync(r, cam, []);
+    assert.ok(M.mesh.matrixWorld.equals(identity), 'the carrier draws in the same space as the sent copies');
+    assert.deepEqual([M.sent.places[12], M.sent.places[14]], [107 - x, 40 - z]);
+  }
   // the same sets again: nothing made again; another set: the pool made again
   assert.equal(M.take([a, b]), false); assert.equal(M.take([a]), true);
   M.dispose(); assert.equal(scene.children.length, 0, 'gone when disposed');

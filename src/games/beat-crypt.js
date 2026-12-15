@@ -3,7 +3,7 @@ import gs from '../gamescroll.js';
 const { PAL } = gs.palettes;
 const { Feel } = gs.effects;
 const { Ready } = gs.rounds;
-const { Beat } = gs.rhythm;
+const { Beat, lag = () => 0 } = gs.rhythm;
 const { maze, proven, reach, fov } = gs.gen;
 const { Gestures } = gs.controls;
 const { text, sprite } = gs.pixel;
@@ -38,7 +38,8 @@ function make(api) {
   });
 
   const palMap = { 0: R[0], 1: R[1], 2: R[2], 3: R[3] };
-  const heroA = sprite([
+  const art = rows => sprite(rows.join('\n'), palMap);   // older players only accept a text block
+  const heroA = art([
     '...0000...',
     '..033330..',
     '..003300..',
@@ -49,8 +50,8 @@ function make(api) {
     '..00..00..',
     '..0....0..',
     '..........',
-  ], palMap);
-  const heroB = sprite([
+  ]);
+  const heroB = art([
     '..........',
     '...0000...',
     '..033330..',
@@ -61,8 +62,8 @@ function make(api) {
     '...0220...',
     '..00..00..',
     '..0....0..',
-  ], palMap);
-  const wardenA = sprite([
+  ]);
+  const wardenA = art([
     '..000000..',
     '.00111100.',
     '.01300310.',
@@ -73,8 +74,8 @@ function make(api) {
     '..00..00..',
     '..0....0..',
     '..........',
-  ], palMap);
-  const wardenB = sprite([
+  ]);
+  const wardenB = art([
     '0.000000.0',
     '0001111000',
     '.01300310.',
@@ -85,8 +86,8 @@ function make(api) {
     '..0....0..',
     '.0......0.',
     '..........',
-  ], palMap);
-  const gemSpr = sprite([
+  ]);
+  const gemSpr = art([
     '...00...',
     '..0320..',
     '.033220.',
@@ -95,8 +96,8 @@ function make(api) {
     '.021110.',
     '..0110..',
     '...00...',
-  ], palMap);
-  const stairsSpr = sprite([
+  ]);
+  const stairsSpr = art([
     '0000000000',
     '0333333330',
     '0333330000',
@@ -107,31 +108,31 @@ function make(api) {
     '0000000000',
     '0000000000',
     '0000000000',
-  ], palMap);
-  const heartFull = sprite([
+  ]);
+  const heartFull = art([
     '.00.00.',
     '0220220',
     '0232210',
     '.02110.',
     '..010..',
     '...0...',
-  ], palMap);
-  const heartEmpty = sprite([
+  ]);
+  const heartEmpty = art([
     '.11.11.',
     '1331331',
     '1333331',
     '.13331.',
     '..131..',
     '...1...',
-  ], palMap);
-  const torchSpr = sprite([
+  ]);
+  const torchSpr = art([
     '..0..',
     '.030.',
     '.020.',
     '..0..',
     '..1..',
     '..1..',
-  ], palMap);
+  ]);
 
   const vis = new Uint8Array(GW * GH);
   const seen = new Uint8Array(GW * GH);
@@ -142,6 +143,8 @@ function make(api) {
   let gridText, exit, gems, wardens;
   let pCol, pRow, pPrevCol, pPrevRow, pFromCol, pFromRow, pAnim, flashDir, flashT;
   let actedBeat, checkedBeat, enemyBeat, beatPulse, floorDelay, msg, msgT, ignoreUpId;
+  let tapLag = 0;
+  const judgedBeat = () => beat.beat - tapLag / beat.spb;
 
   function showMsg(txt) {
     msg = txt;
@@ -324,7 +327,7 @@ function make(api) {
 
   function attemptMove(dirName) {
     if (!ready.playing || floorDelay > 0 || hearts <= 0) return;
-    const b = beat.beat;
+    const b = judgedBeat();
     const nearest = Math.max(0, Math.round(b) | 0);
     const dist = Math.abs(b - nearest);
 
@@ -471,7 +474,7 @@ function make(api) {
 
   function startBeat() {
     beat.bpm = K.bpm;
-    if (!beat.running) beat.start();
+    if (!beat.running) { tapLag = lag(); beat.start(); }
   }
 
   return {
@@ -501,8 +504,7 @@ function make(api) {
         return;
       }
 
-      beat.bpm = K.bpm;
-      if (!beat.running) beat.start();
+      startBeat();
       beat.update(dt);
 
       pAnim = Math.max(0, pAnim - dt * 10);
@@ -516,7 +518,8 @@ function make(api) {
         sfx(Math.floor(beat.beat) % 4 === 0 ? 480 : 340, .02, 'triangle', .05);
       }
 
-      while (beat.beat > checkedBeat + K.window) {
+      // Beat zero starts the round. Only charge beat n once its own late window closes.
+      while (judgedBeat() > checkedBeat + 1 + K.window) {
         checkedBeat++;
         if (checkedBeat >= 1) {
           if (actedBeat < checkedBeat) {

@@ -190,7 +190,7 @@ export function verdict(r) {
 // SpeechAudio.render has the phone write three words of speech to sound, which nobody hears).
 const PLUGINS = [
   ['Device', 'getInfo'], ['App', 'getState'], ['Haptics', 'selectionStart'], ['KeepAwake', 'isSupported'], ['Geolocation', 'checkPermissions'],
-  ['Motion', null], ['Filesystem', 'checkPermissions'], ['Share', 'canShare'], ['TextToSpeech', 'getSupportedLanguages'],
+  ['Filesystem', 'checkPermissions'], ['Share', 'canShare'], ['TextToSpeech', 'getSupportedLanguages'],
   ['PowerState', 'get'], ['PowerState', 'battery', {}, r => r, 'android'], ['AppHealth', 'get', { since: 0 }, r => r ? { robot: r.robot, known: r.known, exits: (r.exits || []).length, web: !!r.web } : r, 'android'], ['ScreenRate', 'get'], ['PhoneSensors', 'available'], ['PhoneSensors', 'output'], ['RichHaptics', 'supported'],
   ['NativeAR', 'available'], ['NPU', 'available'], ['PhoneAI', 'modelAvailable'], ['PhoneAI', 'speechAvailable', { language: 'en-US' }],
   ['GameServices', 'signIn', {}],
@@ -202,14 +202,18 @@ const brief = v => { let t; try { t = JSON.stringify(v); } catch { t = String(v)
  * Asks every native plugin its question. Gives [{ name, state: 'ok' | 'FAIL' | 'MISSING', ms, note }],
  * or null on the web, where there are none. cap: Capacitor (a stand-in, for tests).
  */
-export async function checkPlugins(cap = Capacitor, limit = PLUGIN_LIMIT) {
+export async function checkPlugins(cap = Capacitor, limit = PLUGIN_LIMIT, events = globalThis) {
   if (!cap.isNativePlatform()) return null;
-  const out = [];
+  // device.js consumes browser events even on iOS and Android. Check what the
+  // web view exposes without asking for permission or starting a sensor.
+  const available = ['DeviceMotionEvent', 'DeviceOrientationEvent'].filter(k => events[k]);
+  const details = available.map(k => k + (typeof events[k].requestPermission === 'function' ? ' (permission gate)' : ''));
+  const out = [{ name: 'Motion', state: available.length ? 'ok' : 'MISSING', ms: 0,
+    note: available.length ? details.join(', ') + ', readings untested' : 'no motion or orientation events in this web view' }];
   for (const [name, method, args, tell, only] of PLUGINS) {
-    const label = method ? `${name}.${method}` : name;
+    const label = `${name}.${method}`;
     if (only && cap.getPlatform && cap.getPlatform() !== only) continue;   // (a plugin one kind of phone has no use for)
     if (!cap.isPluginAvailable(name)) { out.push({ name: label, state: 'MISSING', ms: 0, note: 'not in this build of the app' }); continue; }
-    if (!method) { out.push({ name: label, state: 'ok', ms: 0, note: 'in the app (not asked: it only sends readings)' }); continue; }
     const t0 = performance.now();
     try {
       const p = cap.Plugins?.[name] || registerPlugin(name);

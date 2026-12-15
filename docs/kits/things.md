@@ -6,6 +6,50 @@ Game objects: add, tag, hit tests between tags, near, nearest, reuse; parent and
 
 `gs.things.Node`: parent and child places (`add`, `update()`, `wx`/`wy`/`wangle`, `toWorld`, `hit`, `pick`, `attach`, `draw`).
 
+## Reuse an object recipe
+
+A recipe is a synchronous function returning a fresh object. Pass it to `things.spawn` for
+automatic cleanup. Make the list inside `reset()` so its instances follow this round.
+
+```js
+const { Things, Signals, timed } = gs.things;
+const events = new Signals();
+const flash = timed(.35);
+const coin = ({ x, y }, onRelease) => {
+  const item = { x, y, r: 6, value: 1 };
+  events.on('double', () => { item.value *= 2; });
+  return item;
+};
+let things;
+// In reset()
+things = new Things();
+const a = things.spawn(coin, { x: 40, y: 60 }, 'coin');
+const b = things.spawn(coin, { x: 80, y: 60 }, 'coin');
+things.kill(a);
+events.emit('double'); // only b changes
+things.spawn(flash, { x: b.x, y: b.y }, 'spark');
+// In update(dt)
+things.update(dt);
+```
+
+`Signals.on(name, fn)` returns an unsubscribe function. A subscription made in a recipe
+or its `update` callback ends on kill, clear or owner release. Use the second factory argument,
+`onRelease(cleanup)`, to register other cleanup work. A plain function accepting only
+its data works too. Build mutable state inside the function. A shared array supplied in
+the data stays shared.
+
+`timed(seconds)` is the same countdown recipe used by Block Fit and Merge Drop. Each
+object has its own `life` and retires when `things.update(dt)` counts down to zero.
+Supply the fields to draw. A plain `things.add(obj)` still works, and ordinary objects
+can use `reuse()`. Instances built with `spawn` stay out of the reuse pool.
+
+For a transform tree, `parent.spawn(make, data)` accepts node options or a fresh
+`new Node(...)`. Return the Node itself when handlers need to change its fields.
+`parent.remove(child)` releases the attached subtree. Use `other.add(child)` or
+`child.attach(other)` to reparent a live child. A [scene recipe](rounds.md) can own
+its own list, tree and subscriptions. Adding a node to an ordinary `Things` list for
+collision queries leaves its lifetime with the tree.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
@@ -28,6 +72,7 @@ From `src/gamescroll.d.ts` (`ThingsPart`), where every option and field is descr
   - `readonly wscale: number`
   - `parent: Node | null`
   - `children: Node[]`
+  - `spawn<Data, T extends object>(make: Recipe<Data, T>, data?: Data): Node & T` A factory may return node options or a new Node.
   - `add<T extends Node>(child: T): T`
   - `remove<T extends Node>(child: T): T`
   - `attach(parent: Node | null): this`
@@ -38,7 +83,12 @@ From `src/gamescroll.d.ts` (`ThingsPart`), where every option and field is descr
   - `pick(x: number, y: number): Node | null`
   - `each(fn: (n: Node) => void): this`
   - `draw(c: Ctx, fn: (c: Ctx, n: Node) => void): this`
-- `Things: new (o?: { plane?: 'xy' | 'xz'; cell?: number }) => { add<T extends object>(obj: T, ...tags: string[]): T & Thing; reuse<T extends object>(tag: string, make?: …`
+- `Signals: typeof Signals`
+  - `on(name: string, fn: (...args: Loose[]) => void): () => void`
+  - `emit(name: string, ...args: Loose[]): void`
+  - `clear(name?: string): void`
+- `timed(seconds?: number): <T extends object>(data: T) => T & { life: number; update(dt: number, things: Loose): void }` A recipe for a thing whose life counts down and ends on update().
+- `Things: new (o?: { plane?: 'xy' | 'xz'; cell?: number }) => { /** All objects, including killed objects until sweep() or update(). */ readonly list: readonly Thing[]; …`
 
 ## From the maker kit
 
@@ -74,4 +124,44 @@ planet. Nodes have `x`, `y`, `angle`, `scale` relative to their parent; `root.up
 
 ## In real games
 
-No game uses `gs.things` yet: the examples above are what there is.
+2 games use it (`node scripts/examples.mjs gs.things` lists them). The shortest:
+
+`src/games/block-fit.js` (Block Fit, Casual · Block puzzle, 82 lines):
+
+```js
+const { Feel } = gs.effects;
+const { Things, timed = null } = gs.things;
+const clearFlash = timed?.(.35);
+// …
+  function flash(cell) {
+    if (clearFlash) clears.spawn(clearFlash, cell);
+    else clears.add({ ...cell, life: .35, update(dt, list) { if ((this.life -= dt) <= 0) list.kill(this); } });
+// …
+  return {
+    reset() { grid = Array(N * N).fill(0); score = 0; combo = 0; clears = new Things(); t = 0; drag = null; feel.clear(); deal(); newQuest(); },
+// …
+    replayFields: ['flashes', 'cells'],
+    inspect() { return { flashes: clears.count(), cells: grid.filter(Boolean).length }; },
+    update(dt) { feel.update(dt); t += dt; clears.update(dt); },
+```
+
+`src/games/merge-drop.js` (Merge Drop, wall, 121 lines):
+
+```js
+const { Physics } = gs.physics;
+const { Things, timed = null } = gs.things;
+const ring = timed?.(.4);
+// …
+      const pop = { x: mx, y: my, r: SIZES[lv], c: COLS[lv] };
+      if (ring) pops.spawn(ring, pop);
+      else pops.add({ ...pop, life: .4, update(dt, list) { if ((this.life -= dt) <= 0) list.kill(this); } });
+// …
+      });
+      balls = []; pending = []; cur = pick(); next = pick(); aimX = W / 2; score = 0; cool = 0; over = 0; t = 0; pops = new Things(); dead = 0; feel.c
+// …
+    replayFields: ['pops', 'balls'],
+    inspect() { return { pops: pops.count(), balls: balls.length }; },
+// …
+      if (pending.length) doMerges();   // every same-tier contact merges this frame, not just one
+      pops.update(dt);
+```

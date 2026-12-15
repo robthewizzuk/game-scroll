@@ -48,7 +48,7 @@ shows, for enemies' aim.
 
 2 games use it (`node scripts/examples.mjs gs.tactics` lists them). The shortest:
 
-`src/games/long-shadow.js` (Long Shadow, village, 4148 lines):
+`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
 
 ```js
 const { Gun, Health, Explosives } = gs.combat;
@@ -57,10 +57,11 @@ const { CoverMap, Squad } = gs.tactics;
   }
   WD.cover = new CoverMap(GC, GR, coverAt, { size: CELL, x0: GX0, y0: GZ0, low: (c, r) => WD.lowCells.has(c + ',' + r) });
 // …
+    faceOf(s.m, 'alert');
     s.alert = true; s.sus = 1; s.alertT = 0; s.shoutT = t; if (!squad.members.includes(s)) squad.members.push(s);
     if (!squad.alerted) { squad.alerted = true; squad.call(s, 'contact'); }
 // …
-    for (const o of men) if (o !== s && !o.ko && Math.hypot(o.x - s.x, o.y - s.y) < 16) { o.shaken = Math.max(o.shaken || 0, .75); if (Math.hypot(o.x 
+    for (const o of men) if (o !== s && !o.ko && Math.hypot(o.x - s.x, o.y - s.y) < 16) { o.shaken = Math.max(o.shaken || 0, .75); if (Math.hypot(o.x
     squad.hurt(s); squad.cover.free(s);
 // …
     // he'd have shown himself here, but men fell doing that in spots like this one: he says so (now and then) and does something else
@@ -71,12 +72,9 @@ const { CoverMap, Squad } = gs.tactics;
 // …
       if (d < 30) { s.order = { do: 'shoot', at, spot: null, from: null }; return; }   // close enough: fight from here
       squad.order(s, 'advance', tgt, { band: [2 * C, Math.max(3 * C, d - 3 * C)], near: 14 * C });
-// …
-      if (!s.order.spot) { const k = clamp(Math.min(40, d - 24) / d, 0, 1); s.order.to = { x: s.x + (tgt.x - s.x) * k, y: s.y + (tgt.y - s.y) * k }; }
-      squad.call(s, 'moving');
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
 
 ```js
 const { Reputation } = gs.rpg;

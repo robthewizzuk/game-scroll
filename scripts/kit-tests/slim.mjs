@@ -39,6 +39,9 @@ import assert from 'node:assert/strict';
     const top = wide ? 65535 : 255;
     const data = C.skin8([1, 2, 3, 4, 9, 7, 6, 5], [1, 2, 3, 4, 1, 1, 1, 1], 2, wide).array;
     assert.deepEqual([...data.slice(8)], [9, 7, 6, 5, (top + 1) / 4, (top + 1) / 4, (top + 1) / 4, (top - 3) / 4]);
+    const rigid = C.skin8([6, 2, 9, 5, 1, 2, 3, 4], [1, 0, 0, 0, 1, 0, .5, 0], 2, wide).array;
+    assert.deepEqual([...rigid.slice(0, 8)], [6, 0, 0, 0, top, 0, 0, 0]);
+    assert.deepEqual([...rigid.slice(8)], [1, 3, 0, 0, 2 * top / 3, top / 3, 0, 0], 'all four weights determine whether the point is rigid');
   }
   SI[9] = 300; const wide = C.skin8(SI, SW, m); assert.ok(wide.array instanceof Uint16Array && wide.top === 65535 && wide.array[2 * 8 + 4] + wide.array[2 * 8 + 5] + wide.array[2 * 8 + 6] + wide.array[2 * 8 + 7] === 65535, 'more than 256 bones: 16 bits each'); SI[9] = 3;
   // places on a 16-bit grid: a power of two apart, through the mesh's own zero, so shared edges still meet
@@ -70,6 +73,16 @@ import assert from 'node:assert/strict';
   assert.ok(f instanceof Float32Array && f.length === pts * 3 && Math.abs(f[4] - bn.getY(1)) < 1e-9 && fo !== big.attributes.position.array && fo[5] === big.attributes.position.array[5] && S.floats(big.attributes.position) === big.attributes.position.array, 'floats(): the real numbers, the list itself where it is plain');
   assert.ok(!S.isSlim(fatG) && Object.values(fatG.attributes).every(a => a.array instanceof Float32Array && !a.normalized) && fatG.index === big.index && mergeGeometries([fatG, S.fat(small)].map(g => { const c = g.clone(); c.deleteAttribute('color'); c.deleteAttribute('mask'); return c; }), false).attributes.position.count === pts + small.attributes.position.count, 'fat(): plain lists again, which merge with any other');
   const pick = S.pickLists(big, ['position', 'normal', 'color'], [5, 9, 5]);
+  // Views into larger files can start between words. Test the raw
+  // record copies and the fallback, including duplicate points.
+  for (const [Type, stride, offset] of [[Uint16Array, 3, 1], [Uint16Array, 4, 1], [Uint8Array, 8, 3], [Float32Array, 3, 2], [Float32Array, 4, 2]]) {
+    const raw = new Type(offset + 4 * stride).map((_, i) => i * 7 - 4).subarray(offset);
+    const mesh = new THREE.BufferGeometry();
+    mesh.setAttribute('sample', new THREE.BufferAttribute(raw, stride));
+    const order = [3, 1, 1, 2, 0], got = S.pickLists(mesh, ['sample'], order).sample;
+    assert.deepEqual(got.array, new Type(order.flatMap(i => [...raw.subarray(i * stride, (i + 1) * stride)])));
+    assert.notEqual(got.array.buffer, raw.buffer);
+  }
   assert.ok(pick.normal.array instanceof Int8Array && pick.normal.normalized && pick.normal.count === 3 && pick.normal.getX(1) === bn.getX(9) && pick.position.getY(2) === big.attributes.position.getY(5) && pick.color.array.constructor === bc.array.constructor, 'picked points are kept the way the mesh keeps them');
   const same = S.sameList(bn); assert.ok(same !== bn && same.array === bn.array && same.normalized && same.itemSize === 3, 'a second list over the same numbers');
   // a figure: bone numbers and weights in one list of bytes, shared by its levels of detail

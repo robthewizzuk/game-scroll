@@ -6,7 +6,9 @@
 // the wear has corners to sit on.
 // Kit use only: games reach it as gs.models.wear.
 import { BufferAttribute, Color, Vector3 } from 'three';
-import { LoopSubdivision } from 'three-subdivide';
+// 1.1.5's package entry uses require('three') in Node. Pin its published ESM entry
+// for both the worker and Node until upstream exposes it via exports (kit test subdivide).
+import { LoopSubdivision } from 'three-subdivide/src/index.js';
 import { JS } from './ops.js';
 import { pause, built, need, loading } from '../slices.js';
 import { canRun, run } from '../jobs.js';

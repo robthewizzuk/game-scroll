@@ -66,6 +66,7 @@ Make the city once (in `make()` or the first `reset()`, like the view) and call 
 | `walls` | What the street walls wear (default on): posters pasted between the ground floor's windows (made-up bands, fairs and a lost cat, some pasted over others, torn and faded), a few tags in made-up words low on the walls, each its own colour, a big painted piece across the harbour's sheds, damp streaks and rust runs under some sills, and grime along the foot of every street wall. One picture made in code, one mesh a chunk, shown within `detail` metres. `false`: bare walls. |
 | `parked` | Parked cars along the kerbs where a road is wide enough for them, and on the suburb's drives (default on a Next Gen view): the city's three commonest styles, whole close by (seats behind see-through glass, its glass one draw a style) and simpler further off, each its own colour. They are solid: `city.collide()` pushes out of them and returns the car (`{ parked: true, ... }`); `city.parked` lists them. |
 | `crowd` | The pavements full of sculpted people (`gs.models.human` in a `gs.props.Crowd`, default on a Next Gen view): walking, running from a scare, waiting at the lights, lying where they were knocked. They are sculpted the first time a phone meets them (the card says "Loading…" a few seconds, once) and kept. `false`: figures of boxes. |
+| `farPoses` | Off by default. Let calm, distant walkers skip one off-camera pose at most. Parcel Dash uses this with a large street crowd. |
 
 Any style setting can be passed straight in too: `new City(v, { style: 'oldtown', floors: [2, 4], trees: 1 })`.
 A style is `STYLES.downtown` and friends: `block` (sizes), `street` and `avenue` (road widths; every
@@ -121,6 +122,33 @@ pass, look in shop windows and go in at doors. They jump out of the way of a car
 look at a crash, and phone the police about what they saw. Near the camera on a Next Gen view, a few of them
 become full people (`gs.models.human` with `gs.characters.Reactions`): they look at you, and when knocked
 they stagger, brace or fall as a ragdoll and get up. How many depends on the phone (one to three).
+
+Top desktop and handheld profiles can promote twenty people. With `farPoses: true`, the scheduler
+picks one optional pose per tick among calm walkers over 11 metres from both the camera and player
+and at least four metres outside the picture. A walker who misses a pose always catches up by the
+next scheduled sample. If the camera turns or widens to reveal them, they catch up before the draw.
+A new action starts with its own clock.
+The first pose, movement, reactions, promotion distances and ordinary phone caps are unchanged.
+If your game reads exact joint positions off camera, leave this option off.
+
+The Studio inspector shows the **Street poses** queue. Frame Lab measures the scheduler under
+**AI jobs**. Run `node scripts/kit-test.mjs city-poses` to compare the same seeded walk with
+and without the option and check camera cuts, action timing and cleanup.
+
+Parcel Dash's pilot used the downtown layout with seed 7, the starting lane from seed 11, 189
+pedestrians and up to 20 promoted twins of the first top-tier street model. We alternated the default
+and budgeted steps for 720 ticks at 60 Hz. The driving fixture moved the focus along the starting
+lane by `49 * sin(0.225 * seconds)` metres, with the camera 8.4 metres behind. Timings omit the
+first 60 ticks. Counts cover all 720.
+
+| View | Rig updates, default → budgeted | Median CPU | 95th percentile CPU |
+| --- | ---: | ---: | ---: |
+| Driving | 9,367 → 7,325 | 8.60 → 6.76 ms | 15.98 → 12.70 ms |
+| Parked | 11,532 → 10,636 | 10.01 → 9.12 ms | 19.51 → 17.91 ms |
+
+These Node measurements cover the full-person step and pre-draw check only. The fixture used
+articulated models, stubbed texture drawing and no traffic. Whole-frame performance on a phone
+requires separate measurements. Chrome drives on WebGL and WebGPU also exercised the live queue.
 
 ## Police and the wanted level
 

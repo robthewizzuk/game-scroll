@@ -5,15 +5,16 @@
 //
 // Runs the same seeded inputs through each function in Node (V8), Chromium (V8) and WebKit (JSC),
 // hashes the exact bits, and lists the functions that differ with the first input that does.
-//   node scripts/math-probe.cjs            (skips a browser Playwright can't start)
+//   node scripts/math-probe.cjs            (skips a browser Playwright can't start, enforces sculptor maths)
 //   node scripts/math-probe.cjs --strict   (exit 1 when an engine differs)
 // Results as of 2026-11-08: see docs/maker-kit.md, "Same on every phone".
 const { chromium, webkit } = require('playwright');
+const { readFileSync } = require('node:fs');
 
 const N = 200000, BLOCK = 1000;
 
 // Runs inside each engine, so it must stand alone (no closures over this file).
-function probe(N, BLOCK, only) {
+function probe(N, BLOCK, only, ref) {
   let s = 0x2545f491;
   const rnd = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
   const P = Math.PI;
@@ -28,11 +29,15 @@ function probe(N, BLOCK, only) {
     log: [x => Math.log(x), () => rnd() * 1e4 + 1e-9],
     pow: [(x, y) => Math.pow(x, y), () => rnd() * 4, () => (rnd() * 2 - 1) * 8],
     hypot: [(x, y) => Math.hypot(x, y), () => (rnd() * 2 - 1) * 1000, () => (rnd() * 2 - 1) * 1000],
+    sculptAtan2: [ref.sculptAtan2, () => (rnd() * 2 - 1) * 1000, () => (rnd() * 2 - 1) * 1000],
+    sculptHypot2: [ref.sculptHypot2, () => (rnd() * 2 - 1) * 1000, () => (rnd() * 2 - 1) * 1000],
+    sculptHypot3: [ref.sculptHypot3, () => (rnd() * 2 - 1) * 1000, () => (rnd() * 2 - 1) * 1000, () => (rnd() * 2 - 1) * 1000],
     tanh: [x => Math.tanh(x), () => (rnd() * 2 - 1) * 4],   // Tiny Brains' cells
   };
   const out = {}, f64 = new Float64Array(1), u32 = new Uint32Array(f64.buffer);
   for (const [name, [f, ...gens]] of Object.entries(fns)) {
-    s = 0x2545f491 ^ name.length * 2654435761;
+    const seed = name.startsWith('sculpt') ? 5 : name.length;  // match the native atan2 and hypot inputs
+    s = 0x2545f491 ^ seed * 2654435761;
     const blocks = [], vals = only && only.name === name ? [] : null;
     let h = 2166136261;
     for (let i = 0; i < N; i++) {
@@ -49,22 +54,24 @@ function probe(N, BLOCK, only) {
 
 (async () => {
   const strict = process.argv.includes('--strict');
-  const engines = [{ name: 'node (V8)', run: only => probe(N, BLOCK, only) }];
+  const ref = await import('../src/kit/models/sculpt-math.js');
+  const mod = 'data:text/javascript;base64,' + readFileSync(require.resolve('../src/kit/models/sculpt-math.js')).toString('base64');
+  const engines = [{ name: 'node (V8)', run: only => probe(N, BLOCK, only, ref) }];
   for (const [name, type] of [['chromium (V8)', chromium], ['webkit (JSC)', webkit]]) {
     let b;
     try { b = await type.launch(); } catch (e) { console.log(`(skipping ${name}: ${String(e.message).split('\n')[0]})`); continue; }
     const page = await b.newPage();
-    engines.push({ name, b, run: only => page.evaluate(([src, n, bl, o]) => (0, eval)('(' + src + ')')(n, bl, o), [probe.toString(), N, BLOCK, only]) });
+    engines.push({ name, b, run: only => page.evaluate(async ([src, n, bl, o, url]) => (0, eval)('(' + src + ')')(n, bl, o, await import(url)), [probe.toString(), N, BLOCK, only, mod]) });
   }
   const res = [];
   for (const e of engines) res.push(await e.run(null));
   const names = Object.keys(res[0]);
   console.log(`${N.toLocaleString()} inputs per function\n`);
-  console.log('function  ' + engines.map(e => e.name.padEnd(16)).join('') + 'same?');
+  console.log('function'.padEnd(16) + engines.map(e => e.name.padEnd(16)).join('') + 'same?');
   const differ = [];
   for (const fn of names) {
     const hs = res.map(r => r[fn].hash), same = hs.every(h => h === hs[0]);
-    console.log(fn.padEnd(10) + hs.map(h => h.padEnd(16)).join('') + (same ? 'yes' : 'NO'));
+    console.log(fn.padEnd(16) + hs.map(h => h.padEnd(16)).join('') + (same ? 'yes' : 'NO'));
     if (!same) differ.push(fn);
   }
   for (const fn of differ) {
@@ -83,5 +90,5 @@ function probe(N, BLOCK, only) {
     const msg = `engines differ on ${differ.join(', ')}: a game that records replays or daily runs should not let these decide what happens`;
     console.log((process.env.GITHUB_ACTIONS ? '::warning title=Maths probe::' : '\n') + msg);
   } else console.log(`\nall ${engines.length} engines agree`);
-  process.exit(strict && differ.length ? 1 : 0);
+  process.exit(differ.some(name => strict || name.startsWith('sculpt')) ? 1 : 0);
 })();

@@ -50,6 +50,40 @@ A real face's hair (`human-groom.js`, styles `long`, a woman's `short` (a bob), 
 
 Games that set `person.lod` directly and never call `person.see()` can pass `bakedNear: false` to `human()` to skip building the extra WebGPU mesh. All three regular levels remain available.
 
+The bundled app can keep a realistic character's WebGPU hair in a separate local file. Use `streamStrands: true` on the same look in `openingCast()` and `human()`, as Solis Bay does for its two leads. WebGL reads the head and its hair strips. WebGPU reads the individual strands too, before the first playable frame, so a camera cut needs no further cast files. The app can reuse an older complete sculpt. `human.ready()` and standalone model tools always load the full head.
+
+The [cast file format](../../src/kit/models/cast-cache.js) stores one sample for each pair of ribbon corners.
+It predicts the tangent by normalising the vector between neighbouring points on that strand.
+At fraction `f` along the strand it predicts the width from the root width times `1 − 0.7f²`.
+For each of the four numbers it stores the difference between the original and predicted
+32-bit patterns, modulo 2³². Adding the difference back restores the exact original bits.
+Grouping matching byte positions helps gzip compress them. The worker checks the restored
+words against a checksum and falls back to sculpting on the device if they differ.
+
+Each point of a hair ribbon keeps its four bone numbers in four bytes, or eight bytes
+when a number exceeds 255. On skeletons with up to 256 bones, the default slim setting
+stores each weight in 16 bits. Rounding the cumulative weights preserves their order
+and unit sum. The largest error is one step (1/65535) plus float rounding. To compare
+with the original weights, use the bundled test page's console to set
+`window.__hd.slim = false` after loading HD and before making the person. This setting
+applies to the whole engine. Restore it after the comparison.
+
+Both Solis Bay leads together use 21.23 MB of WebGPU joint and weight buffers, down
+from 56.63 MB. Fitting a collar copies the sculpt's positions only on contact, saving
+another 23.68 MB of CPU arrays for those two outfits. WebGL uses just the hair strips.
+
+When `person.see()` keeps at most one eighth of the strands, it can skip indexing the ribbons
+the WebGPU shader would give zero width. A twin close to the camera keeps the full list.
+Run `CHANNEL=chrome node scripts/detail-test.cjs --page strands --webgpu` to compare both twins
+at rest and in motion. Adding even an empty triangle can change a few pixels on Apple GPUs.
+The test measures that effect and also requires exact pixels with the skipped triangles
+zeroed in place or moved to the end. Add `--q pairs=36` for paired scene and frame timings.
+Use `--q weights` for a close-up with moving bones and `--q "weights&lead=nadia"` for
+the other lead. These checks compare the projected points and rendered pixels against
+full-precision weights. Across 12 poses in desktop Chrome on WebGPU at 512 × 320, the
+largest sampled shift was 0.0011 pixels. Up to nine pixels changed in a frame. The
+largest colour channel difference was 23/255 and alpha was unchanged.
+
 A person's near level (WebGPU only; `HD.bakedNear = false` turns it off, `person.nearLevel` forces it): from about 700 pixels tall down to the middle level, each piece drawn with about a third to a half of its close triangles. Where the piece is sculpted, `bake-normals.js` thins it (meshoptimizer, what must stay locked: eyes, lids, lips, the parts of the face a smile or a blink bends, a face's hairs), lays it flat in charts, and bakes the close surface's normal and its shade (how shut in, as the colours are darkened by it) into a picture of its own, read in a frame the shader makes from the derivatives (no tangents kept). Pictures go into one shared array (`bake-atlas.js`: squares of 64 to 512, kept only while someone is drawn near, shared by everyone in the same piece). Half a brow's hairs and a quarter of a beard's are kept, each that much wider (the hairs shader turns width into see-through at that size, so the brow is as dark). Whole people at that size: 0.2 to 0.7 of 255 apart on average from the close level (`scripts/face-lab.cjs ... near=both`, or `near=0` against `near`; the counts print with `near`).
 - Two meshes sharing a material must lay out lists of one name the same way: the near level's `gsBake` is a list of its own (engine-traps.md).
 - The skin is not baked (a stage's 16 sampled pictures are spent); its still parts are only thinned within 1.2 mm.
@@ -168,7 +202,7 @@ From `src/gamescroll.d.ts` (`ModelsPart`), where every option and field is descr
 - `readonly forts: readonly string[]` The castle pieces fort() makes.
 - `readonly buildings: Record<string, Record<string, Loose>>` The building styles (copy one and change it: { ...gs.models.buildings.brick, bay: 3 }).
 - `relief: { <M = Loose>(target: M, o?: false | { depth?: number; fine?: number; coarse?: number; error?: number; maxTris?: number; height?: Loose; mid?: number; auto?: b…` Real surface detail for a mesh (or every mesh under a group): the bumps its material only paints (the height layer of pbr({ tex: surface() }) or gs.models.material(): roof tiles, mortar, bark) made into real…
-- `human: { (o?: { look?: 'clean' | 'real'; seed?: number | string; age?: number; weight?: number; muscle?: number; sex?: 'm' | 'f'; heritage?: 'african' | 'east-asian' |…` A person to see up close, sculpted in code (a face with eyes, hands with fingers, clothes cut and worn, hats, webbing, a pack; creases in soft shadow, no texture files), on gs.poses' skeleton in three levels of detail.
+- `human: { (o?: { bakedNear?: boolean; look?: 'clean' | 'real'; seed?: number | string; age?: number; weight?: number; muscle?: number; sex?: 'm' | 'f'; heritage?: 'afri…` A person to see up close, sculpted in code (a face with eyes, hands with fingers, clothes cut and worn, hats, webbing, a pack; creases in soft shadow, no texture files), on gs.poses' skeleton in three levels of detail.
 - `fur: { (mesh: Loose, o?: FurOptions): FurCoat; /** The geometry a coat's layers share, by itself (hand it to several coats as `shell`). */ shell(geometry: Loose, o?: F…` Fur or hair on any mesh, in layers: copies of the surface pushed out along its normals, each cut by one picture of strands made in code, so strands seem to stand in the coat.
 - `creature: { (o?: CreatureOptions): CreatureT; /** The kinds: 'quad', 'bird', 'fish', 'insect', 'monster'. */ readonly kinds: readonly string[]; /** Every animal a crea…` An animal or a monster made in code from a seed, sculpted the way gs.models.human is (no model or texture files): one skinned mesh in three levels of detail on a skeleton of its own, with gaits made for its own legs,…
 - `vehicle: { (kind: 'train', o?: VehicleOptions): TrainT; (kind?: 'car' | 'truck' | 'tank' | 'bus' | 'bike' | 'boat' | 'plane' | 'helicopter', o?: VehicleOptions): Vehic…` A vehicle made in code (no model or texture files): a shell skinned over cross-sections from a few measures, in paint, glass, chrome and rubber, aged, with the parts that turn on their own pivots.
@@ -301,9 +335,16 @@ More in docs/maker-kit.md: "Action and adventure kits", "Worlds, craft, soft thi
 
 ## In real games
 
-3 games use it (`node scripts/examples.mjs gs.models` lists them). The shortest:
+4 games use it (`node scripts/examples.mjs gs.models` lists them). The shortest:
 
-`src/games/chalk-ridge.js` (Chalk Ridge, hill, 1487 lines):
+`src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 411 lines):
+
+```js
+  if (City.prepareOpening) City.prepareOpening(City.folk, ['downtown']);
+  else gs.models.human.need(City.folk);
+```
+
+`src/games/chalk-ridge.js` (Chalk Ridge, hill, 1517 lines):
 
 ```js
 const { Sky } = gs.sky;

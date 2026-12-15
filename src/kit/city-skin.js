@@ -31,7 +31,7 @@ export function facadeSkin(name, F, win, cells = 8) {
   if (phoneClass() === 'low') { SKINS.set(name, null); return null; }
   // (a house's and a shed's windows skip bays by a pattern of 8: their skin holds all 8 x 8, at half the detail)
   const n = F.kind === 'house' || F.kind === 'shed' ? cells : 4, size = 1024;
-  const set = surface(size, g => paint(g, name, F, win, n, size), { strength: 3.2 });
+  const set = surface(size, g => paintFacade(g, name, F, win, n, size), { strength: 3.2, pixelsOnly: true });
   const out = { set, cells: n, size };
   SKINS.set(name, out);
   return out;
@@ -39,9 +39,13 @@ export function facadeSkin(name, F, win, cells = 8) {
 
 const col = c => '#' + c.getHexString();
 const tone = (hex, k, warm = 0) => { const c = new Color(hex); c.r *= k * (1 + warm); c.g *= k; c.b *= k * (1 - warm); return col(c); };
-const grey = v => { const b = Math.max(0, Math.min(255, Math.round(v * 255))); return `rgb(${b},${b},${b})`; };
+const greys = [];
+const grey = v => {
+  const b = Math.max(0, Math.min(255, Math.round(v * 255)));
+  return greys[b] ??= '#' + b.toString(16).padStart(2, '0').repeat(3);
+};
 
-function paint(g, name, F, win, n, S) {
+export function paintFacade(g, name, F, win, n, S) {
   const c = S / n, R = rng(name.length * 7919 + name.charCodeAt(0) * 31 + 5);
   const W = F.win, H = F.floor, kind = F.bricks && F.kind !== 'shed' ? 'brick' : F.kind === 'shed' ? 'shed' : F.kind === 'curtain' ? 'curtain' : F.kind === 'house' ? 'house' : F.deco ? 'deco' : name === 'stone' ? 'stone' : name === 'concrete' ? 'concrete' : 'plaster';
   const wear = WEAR[kind] ?? .6, wallCol = F.kind === 'curtain' ? F.trim : F.wall;
@@ -55,7 +59,7 @@ function paint(g, name, F, win, n, S) {
     // (a house's and a shed's bays without a window: as the facade picture and the rooms skip them)
     const none = (F.kind === 'house' && (cx * 7 + cy * 3) % 5 > 2) || (F.kind === 'shed' && (cx + cy) % 3 === 1);
     const w = none ? null : { x0: win[0] * W, y0: win[1] * H, x1: win[2] * W, y1: win[3] * H };
-    bay(g, { kind, F, W, H, w, R, rowR, wear, wallCol, cx, cy });
+    bay(g, { kind, F, W, H, w, R, rowR, wear, wallCol, cx, cy, pixel: Math.max(W, H) / c });
     for (const x of all) { x.restore(); x.setTransform(1, 0, 0, 1, 0, 0); }
   }
 }
@@ -78,20 +82,27 @@ function course(W, lens, shift, fn) {
 const fitLens = (W, R, lo, hi) => { const out = []; let t = 0; while (t < W - lo * .5) { const L = lo + R() * (hi - lo); out.push(L); t += L; } const k = W / t; return out.map(L => L * k); };
 
 function bay(g, o) {
-  const { kind, F, W, H, w, R, rowR, wear, wallCol } = o, X = g.col;
+  const { kind, F, W, H, w, R, rowR, wear, wallCol, pixel } = o, X = g.col;
+  // The window overwrites all three wall layers. Leave a full pixel round its edges for antialiasing.
+  const behind = (x, y, dx, dy = dx) => w && x > w.x0 + pixel && y > w.y0 + pixel && x + dx < w.x1 - pixel && y + dy < w.y1 - pixel;
   // 1. the wall itself
   if (kind === 'brick' || kind === 'shed') {
     const ch = H / Math.round(H / .075), nb = Math.max(1, Math.round(W / .225)), bw = W / nb, j = .011, mortar = F.mortar || '#b5aa98';
     box(g, 0, 0, W, H, tone(mortar, .92 + R() * .08), .38, .97);
-    const base = new Color(wallCol);
+    const base = new Color(wallCol), c2 = new Color(), charred = new Color('#3a2a26'), lengths = Array(nb).fill(bw);
     for (let r = 0, y = 0; y < H - 1e-4; r++, y += ch) {
       const shift = (r % 2) * bw / 2;
-      course(W, Array(nb).fill(bw), shift, (s, L, i, cross) => {
+      course(W, lengths, shift, (s, L, i, cross) => {
         const t = cross ? rowR(r, 1) : R(), dark = (cross ? rowR(r, 2) : R()) < .09, burnt = (cross ? rowR(r, 3) : R()) < .05;
-        const k = (dark ? .66 : .82) + t * .32, c2 = base.clone().multiplyScalar(k); if (burnt) c2.lerp(new Color('#3a2a26'), .45); c2.offsetHSL((t - .5) * .02, (t - .5) * .08, 0);
+        const chipped = R() < .25;
+        if (behind(s, y, L, ch)) {
+          if (chipped) { R(); R(); R(); }   // still consume the chip's position and size for the same seeded wall
+          return;
+        }
+        c2.copy(base).multiplyScalar((dark ? .66 : .82) + t * .32); if (burnt) c2.lerp(charred, .45); c2.offsetHSL((t - .5) * .02, (t - .5) * .08, 0);
         box(g, s + j / 2, y + j / 2, L - j, ch - j, col(c2), .54 + t * .08, .84 + t * .08);
         // a chip or two off the face, and the face's own grain
-        if (R() < .25) box(g, s + j + R() * (L - .05), y + j + R() * (ch - .03), .015 + R() * .02, .01, tone(col(c2), .8), .46, null);
+        if (chipped) box(g, s + j + R() * (L - .05), y + j + R() * (ch - .03), .015 + R() * .02, .01, tone(col(c2), .8), .46, null);
       });
     }
     // efflorescence: pale salt on a few patches low down
@@ -113,7 +124,11 @@ function bay(g, o) {
   } else if (kind === 'plaster' || kind === 'deco') {
     box(g, 0, 0, W, H, wallCol, .5, kind === 'deco' ? .7 : .9);
     // the render's stipple: tiny lumps and pits
-    for (let i = 0; i < (kind === 'deco' ? 500 : 1400); i++) { const px = R() * W, py = R() * H, r = .002 + R() * .006; g.h.fillStyle = grey(.5 + (R() - .45) * .18); g.h.fillRect(px, py, r, r); }
+    for (let i = 0; i < (kind === 'deco' ? 500 : 1400); i++) {
+      const px = R() * W, py = R() * H, r = .002 + R() * .006, k = .5 + (R() - .45) * .18;
+      if (behind(px, py, r)) continue;
+      g.h.fillStyle = grey(k); g.h.fillRect(px, py, r, r);
+    }
     // patches made good over the years: a slightly different render, its edge a faint ridge
     for (let i = 0; i < (kind === 'deco' ? 1 : 2); i++) if (R() < .6) {
       const pw = .3 + R() * .8, ph = .25 + R() * .6, px = R() * (W - pw), py = R() * (H - ph), k = .95 + R() * .1;
@@ -128,7 +143,8 @@ function bay(g, o) {
     for (let y = 0; y < H; y += .15) { g.col.fillStyle = tone(wallCol, .94 + R() * .1); g.col.globalAlpha = .45; g.col.fillRect(0, y, W, .15); g.h.fillStyle = grey(.49 + R() * .03); g.h.fillRect(0, y, W, .15); }
     g.col.globalAlpha = 1;
     // pits (blowholes) in the face
-    for (let i = 0; i < 260; i++) { const px = R() * W, py = R() * H, r = .003 + R() * .007; box(g, px, py, r, r, tone(wallCol, .7), .36, null); }
+    const pit = tone(wallCol, .7);
+    for (let i = 0; i < 260; i++) { const px = R() * W, py = R() * H, r = .003 + R() * .007; if (!behind(px, py, r)) box(g, px, py, r, r, pit, .36, null); }
     // panel joints at the bay's edges and its foot, and tie holes in a grid
     box(g, 0, 0, W, .025, tone(wallCol, .45), .2, 1); box(g, 0, 0, .02, H, tone(wallCol, .45), .2, 1);
     for (let ty = .35; ty < H - .1; ty += .9) for (let tx = .3; tx < W - .1; tx += .6) {
@@ -182,7 +198,22 @@ function bay(g, o) {
   }
   // 3. the weather
   // grain: specks a little darker or paler over everything (no surface is one flat colour close up)
-  if (kind !== 'curtain') for (let i = 0; i < 1800; i++) { const r = .003 + R() * .008; X.fillStyle = R() < .55 ? `rgba(30,26,22,${.05 + R() * .08})` : `rgba(255,250,240,${.04 + R() * .06})`; X.fillRect(R() * W, R() * H, r, r); }
+  if (kind !== 'curtain') {
+    // Up to 115,200 specks per facade. Use two colours and the same 8-bit alpha as CSS instead of
+    // parsing a different rgba() string for every speck. Let CSS handle rounding near half a byte.
+    for (let i = 0; i < 1800; i++) {
+      const r = .003 + R() * .008, dark = R() < .55, a = dark ? .05 + R() * .08 : .04 + R() * .06;
+      const alpha = a * 255, byte = Math.round(alpha);
+      if (Math.abs(alpha - byte) > .495) {
+        X.globalAlpha = 1;
+        X.fillStyle = dark ? 'rgba(30,26,22,' + a + ')' : 'rgba(255,250,240,' + a + ')';
+      } else {
+        X.fillStyle = dark ? '#1e1a16' : '#fffaf0'; X.globalAlpha = byte / 255;
+      }
+      X.fillRect(R() * W, R() * H, r, r);
+    }
+    X.globalAlpha = 1;
+  }
   if (wear > 0) {
     // a mottle: big soft patches a little darker or paler
     for (let i = 0; i < 6; i++) blob(X, R() * W, R() * H, .4 + R() * .9, R() < .6 ? '40,36,30' : '250,246,236', (.03 + R() * .04) * wear);

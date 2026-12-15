@@ -68,28 +68,27 @@ a palette colour you pass. Call `ready.go()` from a tilt or a shout to start the
 
 ## In real games
 
-71 games use it (`node scripts/examples.mjs gs.pixel` lists them). The shortest:
+94 games use it (`node scripts/examples.mjs gs.pixel` lists them). The shortest:
 
-`src/games/quiet-ninja.js` (Quiet Ninja, Pocket · Mic, 78 lines):
+`src/games/colour-flood.js` (Colour Flood, Pocket · Puzzle, 53 lines):
 
 ```js
 const { Feel } = gs.effects;
 const { text } = gs.pixel;
 // …
-        if (g.wake > 0 && !awake) { c.fillStyle = P[0]; c.fillRect(gx - 6, FLOOR - 36, 12, 2); c.fillStyle = P[3]; c.fillRect(gx - 6, FLOOR - 36, Math
-        if (awake) { c.fillStyle = P[0]; c.font = '8px "Press Start 2P", monospace'; text(c, '!', gx - 2, FLOOR - 32 - 8, { color: P[0], font: 'big' }
+      if ((t * 3 | 0) % 2) { c.strokeStyle = R[0]; c.lineWidth = 1; c.strokeRect(OX - .5, OY - .5, CS + 1, CS + 1); }
+      for (let col = 0; col < K; col++) { const X = 20 + col * 32, Y = 140; c.fillStyle = R[0]; c.fillRect(X - 1, Y - 1, 26, 18); c.fillStyle = R[col]
+// …
+      feel.end(c, W, H);
+      text(c, `${moves}/${limit}`, 4, 2, { color: R[0] }); text(c, `${mineSize}%`, W - 4, 2, { align: 'right', color: R[0] });
 ```
 
-`src/games/sprint-feet.js` (Sprint Feet, Advance · Sport, 88 lines):
+`src/games/ice-slide.js` (Ice Slide, Pocket · Puzzle, 73 lines):
 
 ```js
-const { Feel } = gs.effects;
+const { Ready } = gs.rounds;
 const { text } = gs.pixel;
 // …
-      c.fillStyle = flashL ? '#f8f8f0' : '#383848'; c.fillRect(4, H - 44, bw, 40); c.fillStyle = flashR ? '#f8f8f0' : '#383848'; c.fillRect(W - 4 - bw
-      text(c, 'LEFT', 4 + bw / 2, H - 28, { align: 'center', color: flashL ? '#383848' : '#f8f8f0' }); text(c, 'RIGHT', W - 4 - bw / 2, H - 28, { alig
-      text(c, `HEAT ${heat}`, 4, 3, { color: '#f8f8f0' }); text(c, `${Math.min(RACE, Math.floor(you.d))}M`, W - 4, 3, { align: 'right', color: '#f8f8f
-      if (phase === 'set') text(c, cd > 1.2 ? 'ON YOUR MARKS' : 'GET SET', W / 2, 74, { font: 'big', align: 'center', color: '#f8f8f0', outline: '#202
-      if (ml > 0) text(c, msg, W / 2, 74, { font: 'big', align: 'center', color: '#f8d038', outline: '#202028' });
-      if (heat === 1 && phase !== 'done' && t < 6) text(c, 'TAP LEFT, RIGHT, LEFT...', W / 2, H - 54, { align: 'center', color: '#f8f8f0', outline: '#
+      feel.end(c, W, H);
+      text(c, `${Math.ceil(time)}S`, 4, 4, { color: R[0] }); text(c, `${moves}/${par}`, W - 4, 4, { align: 'right', color: R[0] });
 ```

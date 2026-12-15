@@ -12,6 +12,11 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 
 ## WebGPU and three.js (r187)
 
+- A shared Console colour or outline pass must update on **each render**. Three's default
+  `NodeUpdateType.FRAME` gives two cards painted during one animation frame the first card's
+  picture. Run `CHANNEL=chrome node scripts/console-release.cjs --webgpu` to draw both orders,
+  switch renderers, drop the cards and compare the reused view with its original pixels.
+
 **Shaders and builds**
 
 - **A pipeline may read 8 vertex lists at most** (Dawn's `maxVertexBuffers`, on every phone). A drawn twin of a big
@@ -354,6 +359,24 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 
 ## What is sent to the chip each frame
 
+- On a floating-origin frame, `originOn` moves the scene's matrices, including the camera. Keep each
+  position in a single coordinate system until its point of use. A merged prop's matrix already includes
+  the shift, so its carrier stays at identity. The relief rings use world metres. Add `ORIGIN` back to
+  positions read from the drawing matrices for normal maps, the ground underneath and lamp placement.
+  Crossing stripes sit 2 mm above the lane lines so rounding cannot change which colour covers the other.
+- A close face can still shake several hundred metres from the drawing centre. On shifted frames
+  `pose-origin.js` subtracts the person's position from the fine bones in double precision and compensates
+  in the inverse bind matrix. The texture and WebGPU compute paths then use the same small numbers.
+  CPU picking keeps the original bone transforms. On WebGPU the face and hair materials also combine
+  the model and view matrices before uploading them. Keep both steps when changing the skin path.
+
+- A crowd keeps a wider list for shadow casters and other cameras. `crowd.info` counts that
+  list. Its own camera can draw just the visible members at the front of it. Keep the extra
+  half render pixel for projection jitter and check the camera again at draw time. A different
+  camera, a wider lens or a move since `update()` needs the full list. Use
+  `node scripts/scene-probe.cjs --seed 1 --q "scene=square&mode=on&size=.1&tier=2&w=240&h=320&frames=45&seconds=1.5&draws"`
+  and compare `passes` with `mode=off`. Match the frame count and path. For a still comparison
+  add `&set=grain:0,upscale:false` and `--shots <dir>,0,0.5,1,1.5` in both runs.
 - A write to a dynamic attribute must raise its version (`needsUpdate`), or it is never sent (`sendChanged` in
   `gpu.js` sends only what changed).
 - A light coming or going on WebGL rebuilds every lit program. Pool lights and rest them (`LampPool.rest()`), do
@@ -444,6 +467,17 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 
 ## WebGL
 
+- An `InstancedMesh2` writes `instanceIndex` into its geometry, sometimes only on its first draw. Two
+  districts can share the same parked car shape and still need different visibility lists. `Copies` in
+  `props.js` makes each set and level its own attribute table when WebGL first needs it. Only that table
+  and its visibility buffer belong to the set. The static points and triangles can still be in use elsewhere.
+  Run `node scripts/detail-test.cjs --page traffic` for a pixel comparison with two districts, then
+  one district after its neighbour has gone. Add `--webgpu` for the driving and parked body buffers on WebGPU.
+
+- Console cards share a renderer and some games keep a view between cards. Restore pass settings
+  in `finally`, including the camera mask and shadow updates. On the last card's release, dispose
+  both shadow targets and clear their references so three can allocate them again. Leave shared
+  `G`, `toon()` and `flat()` objects alone. Run `node scripts/kit-test.mjs toon3d-release`.
 - A second picture that shares the scene's depth (GSSR's see-through mask, `sgsr2.js` `SeePass`): give the new
   target the scene target's own `depthTexture` (three r187 lets two targets share one). Three things then go wrong
   quietly. A scene with a coloured `background` clears the depth before it draws: set `scene.background = null` for
@@ -568,8 +602,11 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
 - **Build it after changing it:** `node scripts/build-wasm.mjs` (needs clang and lld; both are in the cloud image) writes
   `sculpt-core-wasm.js`. The kit test fails while the built file names an older hash of the C.
 - **The same sums, not near ones.** No fast-math and no FMA. `Math.max`/`min` are WebAssembly's own max/min (NaN and -0 as JavaScript
-  has them), `Math.atan2` is fdlibm's as V8 has it, `Math.hypot` is V8's (each over the largest, squares summed with Kahan's
-  correction), `| 0` is ToInt32 (modulo 2^32), `a || 1` is also 1 for NaN, and a grid field.js keeps in a Float32Array is 32-bit in C too.
+  has them). Use [sculpt-math.js](../src/kit/models/sculpt-math.js) for the JavaScript twins of the C angles and lengths.
+  Native `Math.atan2` differed in 31 of 300,000 seeded cases on one Mac. The test reports host drift separately and
+  requires exact agreement on every sculptor result. Bump `SCULPT_MATH` when the answers change. The release build
+  also hashes the file. `| 0` is ToInt32 (modulo 2^32), `a || 1` is also 1 for NaN, and a grid field.js keeps in a
+  Float32Array is 32-bit in C too.
 - **Memory from `alloc()` is not cleared.** Write every element of what you hand back. A press left unwritten where a shape has no lumps
   read the last person's numbers: the first person came out right, the second one wrong.
 - **One call into WebAssembly per point is slower than the JavaScript** (Node 22: lumps 70 ns a call against 35 in JavaScript). Hand it
@@ -586,6 +623,10 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
 
 ## What is kept between launches
 
+- [The shared disk budget](loading-groups.md#persistent-cache-budget) applies only to the five
+  rebuildable caches listed there. A worker transferring arrays must put them into IndexedDB
+  before handing over their buffers. A later transaction failure means rebuilding on the next
+  launch. Retrying with the detached arrays would save an unusable record.
 - **A hash of a function's text is the minifier's in a build.** `String(fn)` of the same function differs between
   two builds that changed only another file of the same chunk (names inside it are handed out chunk-wide). The
   version number of people's and creatures' kept pieces was such a hash, so every app update had every person
@@ -691,6 +732,13 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
 
 ## Tests and checks
 
+- Compare a moved drawing centre at the same simulation time with the same pose. A second scene step can
+  plant more grass or select new lamps. A fixed frame count can capture an empty cliff before its shader
+  arrives. `scripts/detail-test/origin.html` waits for material and detail work, reports `readyFrames`
+  for each pose, and checks both image limits at every pose. Run `node scripts/detail-test.cjs --page origin`
+  on both backends (add `--webgpu` for WebGPU). Use `--q 'scenes=forest,lane,faces,ground,opencity'`
+  to narrow a failure and `--shots <dir>` for the worst pair per scene and the pixel differences.
+
 - **Web speech kills the test browser's page.** In the checks' Chromium, `SpeechRecognition` exists (with
   `processLocally`), but `start()` crashes the page ("Target crashed"), even on a blank page with fake media flags. The
   sweep found it in Forge, whose random taps hit the microphone. `gs.hear.Voice` says `available: false` when
@@ -767,7 +815,9 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   fonts differently. The `gpu-fx-glitch` scene only repeats when run alone.
 - `npm run kit-browser` runs in the repository folder itself (not a worktree) and needs the software Vulkan
   arguments the other launchers pass.
-- The crowd test page's `pin()` must mirror `bake()` in `crowd.js`.
+- The crowd test page's `pin()` must mirror `bake()` in `crowd.js`. A fresh rig starts with its
+  fingers at rest. Keep the live hand correction off while sampling a whole sequence of
+  unrelated poses. At zero `dt` it can push an arm away from clothing but never relaxes again.
 - **The speed report on 3D games** times only 30 to 40 updates under software graphics, so its p95 swings. Do not
   run other browser tests while it times.
 - **A big 3D game loads three times slower when four browsers share the machine** (33 s alone, 93 s with four, on a

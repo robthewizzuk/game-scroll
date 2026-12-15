@@ -9,7 +9,8 @@
 import { ownedBy, release, stopAll } from './kit/cleanup.js';
 import { sound } from './sfx.js';
 import { rng as makeRng } from './kit/math.js';
-import { tickRate, clockStep } from './kit/tick.js';
+import { tickRate, clockStep, isolatedTicks } from './kit/tick.js';
+import { isolatedApi } from './play-isolation.js';
 
 const KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '];
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -21,7 +22,7 @@ export const THINKING = /\b(puzzle|word|logic|brain|memory|trivia|quiz|riddle|su
 
 // Plays rounds of a game much faster than real time, each following a plan of inputs (sorted by time) with a
 // seeded Math.random: run(plan, roundSeed, realLimit, stopAt) -> { score, goalAt, ended, sec, win }.
-function runner(def, baseApi, maxSec) {
+function runner(def, maxSec) {
   const W = def.w, H = def.h, goal = def.goal || 0, h = 1 / (tickRate(def) || 60);
   const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d'), errors = new Set(), stats = { evals: 0 };
@@ -29,14 +30,10 @@ function runner(def, baseApi, maxSec) {
   // one round following plan (sorted by time); deterministic for a given plan and seed
   function run(plan, roundSeed, realLimit = 4000, stopAt = maxSec) {
     const owner = {}, R = makeRng(roundSeed); let game, score = 0, ended = null, goalAt = null, best = 0;
-    const save = new Map();
-    const api = {
-      ...baseApi,
+    const api = isolatedApi(W, {
       score: n => { score = n; if (n > best) best = n; if (goal && n >= goal && goalAt == null) goalAt = t; },
       over: () => { ended = ended || 'over'; }, win: () => { ended = 'win'; if (goalAt == null) goalAt = t; },
-      has: () => false, save: d => { save.set('d', JSON.parse(JSON.stringify(d))); }, load: f => save.has('d') ? save.get('d') : f, clearSave: () => save.clear(),
-      away: () => 0,
-    };
+    });
     let t = 0;
     Math.random = R; stats.evals++;
     const t0 = performance.now();
@@ -76,7 +73,7 @@ function runner(def, baseApi, maxSec) {
     return { score: best, goalAt, ended, sec: t, win: goalAt != null };
   }
 
-  return { run, errors, stats };
+  return { run: (...args) => isolatedTicks()(() => run(...args)), errors, stats };
 }
 
 /**
@@ -86,7 +83,7 @@ function runner(def, baseApi, maxSec) {
 export async function playtest(def, baseApi, { budget = 20000, maxSec = 180, seed = 1, pop = 6 } = {}) {
   const W = def.w, H = def.h, goal = def.goal || 0, r = makeRng(seed);
   const wasMuted = sound.muted; sound.muted = true;
-  const R = runner(def, baseApi, maxSec), run = R.run, errors = R.errors;
+  const R = runner(def, maxSec), run = R.run, errors = R.errors;
   // plans
   const pt = () => ({ x: r.range(W * .04, W * .96), y: r.range(H * .04, H * .96) });
   const move = at => {
@@ -151,7 +148,7 @@ export const TRICKS = ['idle', 'hold the middle', 'mash one spot', 'circles', 's
 export async function lazy(def, baseApi, { maxSec = 120, seed = 1 } = {}) {
   const W = def.w, H = def.h, goal = def.goal || 0;
   const wasMuted = sound.muted; sound.muted = true;
-  const R = runner(def, baseApi, maxSec), out = [];
+  const R = runner(def, maxSec), out = [];
   const every = (gap, make) => { const p = []; for (let at = .3; at < maxSec; at += gap) p.push(make(at, p.length)); return p; };
   const spots = [[W / 2, H / 2], [W / 2, H * .82], [W / 2, H * .2]];
   const plans = {

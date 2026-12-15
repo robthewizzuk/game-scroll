@@ -22,6 +22,7 @@
 //   node scripts/detail-test.cjs --page cascades --webgpu [--shots dir] [--q "w=544&h=860&spacing=8"]   bounce light from screen-space radiance cascades (v.liveBounce = 'cascades'): the bounce page's room, the ceiling lit, the walls' colours on the white, no noise on a still camera, no crawl on a moving one, the sun going in the same frame, no shaders built again, chip time against SSGI
 //   node scripts/detail-test.cjs --page spread --webgpu [--shots dir]        heavy effects spread over frames (HD.spread): a room with ambient occlusion, volumetric light and bounce light, every sample against spread, held still, moving, a crate sliding and after cuts
 //   node scripts/detail-test.cjs --page sky [--webgpu] [--shots dir]         the sky on WebGPU (HD.atmosphere, HD.clouds): Hillaire's air and marched clouds against the sky before, at noon, late afternoon and sunset; cloud shadows, settling, turning, cuts
+//   node scripts/detail-test.cjs --page cloud-cost --webgpu --q "w=544&h=960&loops=48"   pixel equality, optional sunlight reuse and interleaved GPU times
 //   node scripts/detail-test.cjs --page lens [--webgpu] [--shots dir]        a camera like a real lens (v.lens): blur from the f-stop against the circle of confusion, bokeh discs and blades, near spill, autofocus, pulls, exposure in stops
 //   node scripts/detail-test.cjs --page bundles --webgpu [--shots dir] [--q "scenes="]   still scenery drawn from render bundles (src/kit/still.js, HD.bundle): a yard changed every way a game changes things, then the town, village and street, each against every thing drawn by itself
 //   node scripts/detail-test.cjs --page field --webgpu [--shots dir] [--q "blocks=5"]   the level's distance field (v.distanceField): a downtown under a low sun with no field, its far soft shadows, its shade and bounce light; far blocks in the towers' shadows past the sun's map, a deep street shaded and lit by bounce, following the camera, its cost
@@ -38,24 +39,62 @@
 //   node scripts/detail-test.cjs --page pictures --webgpu [--shots dir]      how many pictures a shader reads (WebGPU allows 16): a scene with a sky, a sun in two maps, lamps with shadows, rain, a real person and a clean one, stone with depth; none refused, none over the limit, skin with one to spare
 //   node scripts/detail-test.cjs --page react [--webgpu] [--shots dir]       the screen reacting to play (v.hit, v.health, v.aiming) and a gun held in first person (gs.camera GunRig): a hit pulses and wears off, low health drains and beats, aiming softens the edges; the gun kicks, aims to the middle, keeps its size; no shaders built
 //   node scripts/detail-test.cjs --page cuts [--webgpu] [--shots dir] [--q "scenes=coast&rate=60"]   GSSR's cut check (sgsr2.js) along the engine test scenes' flights: a flight is not taken for cuts, and ordinary frames read far under the line
+//   node scripts/detail-test.cjs --page ssgi [--webgpu]                 screen light, cuts and cost ladder
+//   node scripts/detail-test.cjs --page surfaces [--webgpu]             room and flowing liquid, both backends
+//   node scripts/detail-test.cjs --page packing --webgpu                compact colour with temporal upscaling
+//   CHANNEL=chrome node scripts/detail-test.cjs --page compression --webgpu   shared textures on a compression-capable adapter
+//   node scripts/detail-test.cjs --page fixed --webgpu                  release the tracer after a finite bake
+//   node scripts/detail-test.cjs --page sunref --webgpu [--q up]         compare full and temporal soft shadows with the original
+//   CHANNEL=chrome node scripts/detail-test.cjs --page lighting --webgpu [--q late]  same room, six methods
+//   CHANNEL=chrome node scripts/detail-test.cjs --page strands --webgpu [--shots dir] [--q pairs=36]  full and reduced ribbon indices on a dressed lead and twin
+//   CHANNEL=chrome node scripts/detail-test.cjs --page traffic [--webgpu]  traffic body buffers across disposal and reuse
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 (async () => {
   const argv = process.argv.slice(2), gpu = argv.includes('--webgpu'), arg = k => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : null; };
   const shots = arg('--shots'), bench = argv.includes('--bench'), q = (bench ? 'bench&' : '') + (arg('--q') || ''), page = arg('--page');
-  const vite = await import('vite');
-  const port = +(process.env.PORT || 4187), server = await vite.createServer({ server: { port }, mode: 'bundled', logLevel: 'error' }); await server.listen();
+  const { server, url } = await require('./lib/serve.cjs').dev({ mode: 'bundled', server: { hmr: false } });
   const icd = path.join(path.dirname(chromium.executablePath()), 'vk_swiftshader_icd.json');
   // (--enable-precise-memory-info: performance.memory to the byte, so a page can tell a pause the collector took, the heap
   // smaller after it, from its own work: the wares page)
-  const b = await chromium.launch(gpu
+  // The default remains software for CI. Use CHANNEL=chrome on a machine
+  // with a real adapter for timing and precision checks.
+  const b = await chromium.launch(process.env.CHANNEL
+    ? { channel: process.env.CHANNEL, args: ['--enable-gpu', '--enable-precise-memory-info'] }
+    // On macOS forcing ANGLE Vulkan gives an invalid swap chain even
+    // when Dawn's SwiftShader adapter starts. Use the software compositor.
+    : gpu && process.platform === 'darwin'
+    ? { args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-precise-memory-info'] }
+    : gpu
     ? { args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--use-angle=vulkan', '--enable-features=Vulkan', '--enable-precise-memory-info'], env: { ...process.env, VK_ICD_FILENAMES: icd } }
     : { args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--enable-precise-memory-info'] }), p = await b.newPage();
-  const errs = [], warns = new Set(); p.on('pageerror', e => { if (e.message !== 'bench done') errs.push(e.message); }); p.on('console', m => { if ((m.type() === 'warning' || m.type() === 'error') && !/GPU stall due to ReadPixels/.test(m.text())) warns.add(m.text().slice(0, 400)); });
-  await p.goto(`http://localhost:${port}/scripts/detail-test/${page ? page + '.html' : ''}?${gpu ? 'gpu&' : ''}${q}`);
-  await p.waitForFunction(() => window.result, null, { timeout: 900000 });
-  const res = await p.evaluate(() => window.result);
-  await b.close(); await server.close();
+  const errs = [], warns = new Set();
+  // A failed top-level module import can prevent the test page from
+  // publishing window.result. Report that failure right away.
+  let stop;
+  const failed = new Promise(resolve => { stop = resolve; });
+  p.on('pageerror', e => {
+    if (e.message === 'bench done') return;
+    errs.push(e.message);
+    stop({ error: e.stack || e.message });
+  });
+  p.on('console', m => {
+    if (!['warning', 'error'].includes(m.type()) || /GPU stall due to ReadPixels/.test(m.text())) return;
+    const msg = m.text();
+    warns.add(msg.slice(0, 400));
+    // WebGPU can report a failed pass without throwing in the page.
+    // A failed draw can disappear from both pictures and still look like a match.
+    if ((page === 'origin' && /GL_INVALID_OPERATION|WebGL:\s*INVALID_OPERATION/i.test(msg)) ||
+        (['ssgi', 'spread', 'surfaces', 'lighting', 'fixed', 'packing', 'compression', 'sunref', 'strands', 'traffic', 'paint', 'lamps', 'signs', 'decals', 'merge', 'origin'].includes(page) &&
+        /GPUValidationError|Error while parsing WGSL|Invalid ShaderModule|WebGLProgram: Shader Error|Failed to create.*Pipeline/i.test(msg)))
+      errs.push(msg.slice(0, 800));
+  });
+  let res;
+  try {
+    await p.goto(`${url}scripts/detail-test/${page ? page + '.html' : ''}?${gpu ? 'gpu&' : ''}${q}`);
+    res = await Promise.race([failed, p.waitForFunction(() => window.result, null, { timeout: 900000 })
+      .then(handle => handle.jsonValue())]);
+  } finally { await b.close(); await server.close(); }
   for (const w of warns) console.log('console:', w);
   if (res.error || errs.length) { console.log('FAIL', res.error || errs.join('\n')); process.exit(1); }
   if (shots) { fs.mkdirSync(shots, { recursive: true }); for (const [k, url] of Object.entries(res.out)) fs.writeFileSync(path.join(shots, (gpu ? 'gpu-' : 'gl-') + (page ? page + '-' : '') + k + '.png'), Buffer.from(url.split(',')[1], 'base64')); }

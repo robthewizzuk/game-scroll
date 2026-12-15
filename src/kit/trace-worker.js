@@ -3,6 +3,7 @@
 // ({ id, r }), their buffers handed over without a copy.
 import { buildBlock, blockBuffers, traceReady } from './trace-build.js';
 
+self.onmessageerror = () => self.postMessage({ error: 'worker could not read job' });
 self.onmessage = async e => {
   const { id, data } = e.data;
   try { await traceReady; const r = buildBlock(data); self.postMessage({ id, r }, blockBuffers(r)); }

@@ -17,7 +17,8 @@
 // intensity from the play as it does a music() tune's.
 import { audio, sound } from '../sfx.js';
 import { kitBus } from './sound.js';
-import { register } from './cleanup.js';
+import { onRelease, register } from './cleanup.js';
+import { isolatedClock } from './tick.js';
 import { run, canRun } from './jobs.js';
 import { scorePart, plan, STEMS, ONESHOTS, MOODS, partRate, stemLength } from './score-render.js';
 
@@ -28,26 +29,33 @@ function levels(x, fin) {
   return { drone: 1 - .15 * a - .15 * b - .2 * f, strings: a * (.85 + .15 * b), pulse: a * (.8 + .2 * b) * (1 - .2 * f), ticks: a * (.7 + .3 * b), drums: b, brass: b * (1 - .15 * f), lift: f };
 }
 const made = new Map();   // a score's parts once made, shared by every score with the same options (key -> part -> [L, R])
-const live = new Set(), held = new Set();
+const live = new Set(), held = new Set(), waiting = new Set(), muted = new Set();
+// A muted score still belongs to the live card. A real pause moves it to
+// held so touching the sound switch cannot restart a paused card.
+sound.onMusicChange(enabled => {
+  if (enabled) { for (const s of [...muted]) s.start(); }
+  else for (const s of [...live, ...waiting]) {
+    s.pause();
+    if (held.delete(s)) muted.add(s);
+  }
+});
 const stats = { parts: 0, inWorker: 0, here: 0 };
 /** Kit and tests: how many parts were made, and where. */
 export const scoreStats = () => ({ ...stats, playing: live.size });
 
 // makes the parts (the stems first, the drone before all), a few at once in workers or, without, a few milliseconds at
-// a time here; onPart(name) as each lands
-function make(key, o, onPart) {
+// a time here. Only active scores subscribe while their stems arrive.
+function make(key, o) {
   let have = made.get(key);
   if (!have) {
     // (a score's parts are a few megabytes: only the last two kinds made are kept, for "Play again" and the next card)
     for (const old of [...made.keys()]) if (made.size >= 2 && old !== key) made.delete(old);
-    made.set(key, have = { parts: {}, cbs: [] });
+    made.set(key, have = { parts: {}, cbs: new Set() });
   }
-  have.cbs.push(onPart);
-  for (const n of Object.keys(have.parts)) onPart(n);
   if (have.started) return have;
   have.started = true;
   const order = [...STEMS, ...ONESHOTS], next = () => order.shift();
-  const land = (n, ch) => { have.parts[n] = ch; stats.parts++; for (const cb of have.cbs) cb(n); };
+  const land = (n, ch) => { have.parts[n] = ch; stats.parts++; if (STEMS.includes(n)) for (const cb of have.cbs) cb(n); };
   const here = n => {   // (stepped: never more than a few milliseconds of a frame)
     const g = scorePart(n, o);
     const step = () => { const t0 = Date.now(); let x; do { x = g.next(); } while (!x.done && Date.now() - t0 < 6); if (x.done) { stats.here++; land(n, x.value); go(); } else setTimeout(step, 0); };
@@ -64,10 +72,16 @@ function make(key, o, onPart) {
  */
 export function score({ mood = 'tense', key = 'D', tempo = null, seed = 1, vol = 1 } = {}) {
   const o = { mood: MOODS[mood] ? mood : 'tense', key, tempo, seed }, P = plan(o), k = JSON.stringify(o);
-  let gate = null, t0 = 0, playing = false, want = false, x = 0, fin = false, pausedAt = -1, impactAt = -1;
+  let gate = null, t0 = 0, playing = false, released = false, x = 0, fin = false, pausedAt = -1, impactAt = -1;
   const src = {}, gain = {}, ab = {};
-  const parts = make(k, o, n => { if (want && STEMS.includes(n)) { if (!playing) begin(); else join(n); } });
-  const ctx = () => audio()?.ctx || null;
+  // A render callback outlives the synchronous replay mute. Never enqueue a
+  // recording's stems or attach it to an in-flight render for the live game.
+  const silent = !!isolatedClock(), parts = silent ? { parts: {} } : make(k, o);
+  const ctx = () => silent || released ? null : audio()?.ctx || null;
+  function onPart(n) {
+    if (!playing) begin(); else join(n);
+    if (S.ready) { parts.cbs.delete(onPart); waiting.delete(S); }
+  }
   function buffer(n) {
     if (ab[n]) return ab[n];
     const ch = parts.parts[n], c = ctx(); if (!ch || !c) return null;
@@ -86,14 +100,17 @@ export function score({ mood = 'tense', key = 'D', tempo = null, seed = 1, vol =
     const s = c.createBufferSource(), g = c.createGain(); s.buffer = b; s.loop = true; s.loopEnd = b.duration; g.gain.value = 0;
     s.connect(g); g.connect(g0); s.start(now, off); src[n] = s; gain[n] = g; level(n, .3);
   }
-  const level = (n, fade = 1) => { const g = gain[n], c = ctx(); if (!g || !c) return; const lv = levels(x, fin)[n] ?? 0, dip = impactAt > c.currentTime && impactAt - c.currentTime < .35 ? .45 : 1; g.gain.setTargetAtTime(lv * dip, c.currentTime, Math.max(.01, fade / 3)); };
+  const level = (n, fade = 1) => { const g = gain[n], c = g && ctx(); if (!c) return; const lv = levels(x, fin)[n] ?? 0, dip = impactAt > c.currentTime && impactAt - c.currentTime < .35 ? .45 : 1; g.gain.setTargetAtTime(lv * dip, c.currentTime, Math.max(.01, fade / 3)); };
   function begin() {
-    const c = ctx(); if (!c || !open() || sound.muted || !sound.music) return;
-    t0 = c.currentTime + .05 - (pausedAt > 0 ? pausedAt : 0); pausedAt = -1; playing = true; live.add(S); held.delete(S);
+    if (sound.muted || !sound.music) return;
+    const c = ctx(); if (!c || !open()) return;
+    t0 = c.currentTime + .05 - (pausedAt > 0 ? pausedAt : 0); pausedAt = -1; playing = true; live.add(S); waiting.delete(S);
     for (const n of STEMS) if (parts.parts[n]) join(n);
   }
   function halt(keep) {
-    const c = ctx(); for (const n of STEMS) { try { src[n]?.stop(); } catch { /* stopped */ } delete src[n]; delete gain[n]; }
+    parts.cbs?.delete(onPart); waiting.delete(S);
+    const c = playing || gate ? ctx() : null;
+    for (const n of STEMS) { try { src[n]?.stop(); } catch { /* stopped */ } delete src[n]; delete gain[n]; }
     if (gate) { const g = gate; gate = null; try { g.gain.setTargetAtTime(0, c.currentTime, .05); setTimeout(() => { try { g.disconnect(); } catch { /* gone */ } }, 400); } catch { /* gone */ } }
     if (keep && c) pausedAt = (c.currentTime - t0) % (8 * P.bar); else pausedAt = -1;
     playing = false; live.delete(S);
@@ -109,10 +126,23 @@ export function score({ mood = 'tense', key = 'D', tempo = null, seed = 1, vol =
     get tempo() { return P.bpm; },
     /** The audio clock's time the loops started from (bar lines fall a whole number of bars after it). */
     get startedAt() { return t0; },
-    start() { want = true; if (!playing && parts.parts.drone) begin(); return S; },
-    stop() { want = false; halt(false); held.delete(S); return S; },
-    pause() { if (playing) { halt(true); held.add(S); } return S; },
-    resume() { if (held.has(S)) { held.delete(S); if (want) begin(); } return S; },
+    start() {
+      if (silent || released || isolatedClock() || playing) return S;
+      held.delete(S);
+      if (sound.muted || !sound.music) { muted.add(S); return S; }
+      muted.delete(S);
+      if (!S.ready) { parts.cbs.add(onPart); waiting.add(S); }
+      if (parts.parts.drone) begin();
+      return S;
+    },
+    stop() { if (!isolatedClock()) { halt(false); held.delete(S); muted.delete(S); } return S; },
+    pause() {
+      if (isolatedClock()) return S;
+      if (muted.delete(S)) held.add(S);
+      else if (playing || waiting.has(S)) { halt(true); held.add(S); }
+      return S;
+    },
+    resume() { if (held.has(S)) S.start(); return S; },
     /** How intense the play is, 0..1: the stems come in (strings, pulse and ticks from .3, drums and brass from .7). */
     intensity(v, fade = 1) { x = Math.max(0, Math.min(1, +v || 0)); for (const n of STEMS) level(n, fade); return S; },
     /** The last stand: the high lift on top (while intensity is up). */
@@ -138,11 +168,12 @@ export function score({ mood = 'tense', key = 'D', tempo = null, seed = 1, vol =
     speed() { return S; },
     layer(name, v = 1, fade = .6) { const g = gain[name], c = ctx(); if (g && c) g.gain.setTargetAtTime(Math.max(0, Math.min(1, v)), c.currentTime, Math.max(.01, fade / 3)); return S; },
   };
+  onRelease(() => { S.stop(); released = true; });
   return S;
 }
 register('score', {
-  stop: () => { for (const s of [...live, ...held]) s.stop(); },
-  pause: () => { for (const s of [...live]) s.pause(); },
+  stop: () => { for (const s of [...live, ...waiting, ...held, ...muted]) s.stop(); },
+  pause: () => { for (const s of [...live, ...waiting, ...muted]) s.pause(); },
   resume: () => { for (const s of [...held]) s.resume(); },
 });
-if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => { if (document.hidden) for (const s of [...live]) s.pause(); });
+if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => { if (document.hidden) for (const s of [...live, ...waiting, ...muted]) s.pause(); });

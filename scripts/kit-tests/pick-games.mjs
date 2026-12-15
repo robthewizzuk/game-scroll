@@ -14,6 +14,7 @@ const src = id => readFileSync(new URL(`../../src/games/${id}.js`, import.meta.u
 
 // (read by scripts/lib/game-reach.mjs as text: named here so that kit-test --changed runs this part when they change)
 for (const u of [new URL('../../src/gamescroll.js', import.meta.url), new URL('../../src/gs-3d.js', import.meta.url), new URL('../../src/gs-action.js', import.meta.url),
+  new URL('../../src/gs-light.js', import.meta.url), new URL('../../src/gs-view.js', import.meta.url), new URL('../../src/gs-world.js', import.meta.url),
   new URL('../../src/gs-play.js', import.meta.url), new URL('../../src/gs-smart.js', import.meta.url)]) assert.ok(readFileSync(u, 'utf8').length > 0);
 
 // every part of gs is found, with its module, and every part a game names is one of them (else a change to it would
@@ -23,6 +24,12 @@ for (const u of [new URL('../../src/gamescroll.js', import.meta.url), new URL('.
   for (const p of ['sound', 'gfx', 'physics', 'brains', 'tick', 'prefs', 'hd', 'toon', 'city', 'models', 'props', 'ai', 'combat', 'cards', 'hear', 'sketch', 'icons'])
     assert.ok(parts[p]?.size > 0, `gs.${p} has the files it is made of (${parts[p]?.size})`);
   assert.equal(group.city, '3d'); assert.equal(group.combat, 'action'); assert.equal(group.sound, 'core');
+  assert.ok(parts.toon.has('src/kit/toon3d.js') && parts.bricks.has('src/kit/bricks.js') && parts.tabletop.has('src/kit/tabletop.js'));
+  assert.ok(parts.city.has('src/kit/town3d.js') && parts.characters.has('src/kit/reactions.js') && parts.destruction.has('src/kit/structure.js'), 'the second module of each combined part is included');
+  for (const file of ['src/gs-light.js', 'src/gs-view.js', 'src/gs-world.js', 'src/gs-3d.js']) {
+    const r = reached([file]);
+    assert.ok(!r.all && r.groups.has('3d') && gameUses(src('bumper-bowl'), r) && !gameUses(src('stack'), r), file);
+  }
   assert.ok(parts.city.has('src/kit/city.js') && parts.hd.has('src/kit/hd3d.js') && parts.physics.has('src/kit/physics2d.js'), 'each part reaches its own module');
   assert.ok(!parts.brains.has('src/kit/hd3d-gpu.js'), 'a 2D part does not reach the 3D renderer that src/kit/gpu.js loads only for a 3D view');
   const unknown = new Set();

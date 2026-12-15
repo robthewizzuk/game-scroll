@@ -73,16 +73,31 @@ slows exactly as it did; the round's end, or `gs.tick.unslow()`, puts it back.
 
 8 games use it (`node scripts/examples.mjs gs.tick` lists them). The shortest:
 
-`src/games/rain-herder.js` (Rain Herder, Casual · Weather, 219 lines):
+`src/games/rain-herder.js` (Rain Herder, Casual · Weather, 232 lines):
 
 ```js
 const { Feel } = gs.effects, { Ready } = gs.rounds, { sounds } = gs.sound, { haptic } = gs.device;
-const { clamp, rnd } = gs.util, { mix } = gs.tick;
+const { clamp, rnd, flickTracker } = gs.util, { mix } = gs.tick;
+// …
+      for (const cl of clouds) if (cl.rain) {
+        const r = rad(cl.size), x0 = mix(cl.px, cl.x), y0 = mix(cl.py, cl.y) + r * .4, span = SOIL - y0;
+// …
+      for (const cl of clouds) {
+        const r = rad(cl.size), x = mix(cl.px, cl.x), y = mix(cl.py, cl.y) + Math.sin(cl.bob * 2) * 2, s = 1 + cl.squash * .25 * Math.sin(cl.squash *
 ```
 
-`src/games/echo-loop.js` (Echo Loop, Advance · Time loop, 234 lines):
+`src/games/mud-pie-duel.js` (Mud Pie Duel, Casual · Duel, 282 lines):
 
 ```js
-const { Feel } = gs.effects, { Ready } = gs.rounds, { text, sprite } = gs.pixel, { sounds, sfx } = gs.sound;
-const { haptic } = gs.device, { TileMap } = gs.tiles, { Ghost } = gs.replay, { clamp } = gs.util, { mix } = gs.tick;
+const { Feel } = gs.effects, { Ready } = gs.rounds, { Brain } = gs.brains, { icon } = gs.icons, { font, use } = gs.fonts;
+const { sounds } = gs.sound, { clamp, rnd } = gs.util, { mix } = gs.tick;
+// …
+      // each pie: where it is over the ground (its shadow) and how high above it
+      const at = p => { const u = Math.min(1, mix(p.pt, p.t) / p.T); return [p.x0 + (p.x1 - p.x0) * u, p.y0 + (p.y1 - p.y0) * u, p.hand * (1 - u) + p.
+// …
+      c.globalAlpha = 1;
+      drawBramble(c, mix(prx, rx), RY);
+// …
+      for (const p of pies) { const [x, y, lift] = at(p); pie(c, x, y - lift * sc(y), 11 * sc(y) * (1 + lift / 600)); }
+      drawKid(c, mix(ppx, px), PY);
 ```

@@ -182,22 +182,32 @@ vehicle.kinds = KINDS;
 // A small shared queue lets street traffic and player vehicles overlap.
 // Plans contain no scene objects, materials or GPU resources.
 const plans = new Map();
-vehicle.prepare = recipes => {
+vehicle.prepare = recipes => { planVehicles(recipes); };
+// A city can wait for a whole batch before opening carKit's indivisible
+// slice. Ordinary callers still only start the plans.
+export function planVehicles(recipes, pending) {
   if (!canRun()) return;
-  for (const [kind = 'car', o = {}] of recipes) if (kind !== 'train') makeVehicle(kind, o, true);
-};
+  for (const [kind = 'car', o = {}] of recipes) if (kind !== 'train') {
+    const job = makeVehicle(kind, o, true);
+    if (job) pending?.push(job);
+  }
+}
 const planJob = (kind, opts) => run('vehicle', { kind, opts }).then(r => ({ ...r, geos: geosOf(r.w) }));
 function one(kind, opts, k, age, preparing) {
   const key = JSON.stringify([kind, opts, k, age]);
   let v = made.get(key);
   if (preparing) {
-    if (v || plans.has(key)) return;
+    if (v) return;
+    const have = plans.get(key);
+    // A failed worker marks the plan null. The caller can now build it
+    // locally without asking every subsequent pass to wait again.
+    if (have) return have.plan === undefined ? have.job : undefined;
     // A swiped-away card may never consume its plans. Prefer the new card.
     if (plans.size >= 16) plans.delete(plans.keys().next().value);
     const entry = {};
-    entry.job = planJob(kind, opts).then(plan => entry.plan = plan, () => null);
+    entry.job = planJob(kind, opts).then(plan => entry.plan = plan, () => entry.plan = null);
     plans.set(key, entry);
-    return;
+    return entry.job;
   }
   if (!v) {
     // (its shape is worked out in a background worker while a thing is being made: vehicle-plan.js)

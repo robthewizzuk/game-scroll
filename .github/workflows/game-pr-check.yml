@@ -27,7 +27,7 @@ name: Game PR check
 
 on:
   pull_request:
-    paths: ['src/**', 'scripts/**', 'package.json', 'package-lock.json', '.nvmrc', '.github/**', 'workers/**', 'public/**', 'site/**', 'index.html', 'vite.config.js', '.env*']
+    paths: ['src/**', 'scripts/**', 'plugins/game-services/**', 'package.json', 'package-lock.json', '.nvmrc', '.github/**', 'workers/**', 'public/**', 'site/**', 'index.html', 'vite.config.js', '.env*']
 
 permissions:
   contents: read
@@ -59,7 +59,9 @@ jobs:
       # (the web app as the store apps carry it; the Android builds skip pull requests that change only
       # games, kits or test scripts, so this is what shows such a change still builds for them)
       - name: The store apps' web build
-        run: npm run build
+        run: |
+          GS_RELEASE=1 npm run build
+          node scripts/release-status.mjs dist
 
       - name: Open-source list in Settings is up to date
         run: npm run licences
@@ -130,6 +132,9 @@ jobs:
       sgsr-webgpu: ${{ steps.parts.outputs.sgsr-webgpu }}
       sgsr-webgl: ${{ steps.parts.outputs.sgsr-webgl }}
       app: ${{ steps.parts.outputs.app }}
+      playtools: ${{ steps.parts.outputs.playtools }}
+      lighting: ${{ steps.parts.outputs.lighting }}
+      draw3d: ${{ steps.parts.outputs.draw3d }}
       app-scenes: ${{ steps.parts.outputs.app-scenes }}
       share-link: ${{ steps.parts.outputs.share-link }}
       talk: ${{ steps.parts.outputs.talk }}
@@ -142,6 +147,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
+          cache: npm
 
       - name: Which slower checks have something to check
         id: parts
@@ -165,9 +171,12 @@ jobs:
           # Sweep (fast-forwarded long play at odd sizes): Console games, and Next Gen and Board games the PR changes
           # (Next Gen draws in software here, so sweeping all of them would take too long).
           sweepable() { grep -qE "era: *'console'" "src/games/$1.js" || { grep -qE "era: *'(nextgen|board)'" "src/games/$1.js" && case " $changed " in *" $1 "*) true;; *) false;; esac; }; }
+          # Both sampling and dealing use the catalogue parser from Rolldown.
+          if [ -n "$shared$changed" ]; then npm ci --ignore-scripts --no-audit --no-fund; fi
           if [ -n "$shared" ]; then
             echo "Shared code changed, so the engine-heavy games are played too:"; echo "$shared" | sed 's/^/  /'
-            all=$(echo $(node scripts/pick-games.mjs 3 --why --changed $shared) $changed | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' ')
+            sample=$(node scripts/pick-games.mjs 3 --why --changed $shared)
+            all=$(echo $sample $changed | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' ')
           else
             all=$changed
           fi
@@ -263,6 +272,7 @@ jobs:
         run: |
           files=$(git diff --name-only --diff-filter=AM "origin/$BASE...HEAD" -- 'src/games/*.js' | tr '\n' ' ')
           if [ -z "$files" ]; then echo "No game files changed."; exit 0; fi
+          npm ci --ignore-scripts  # game-lint and the catalogue share Rolldown’s parser
           node scripts/game-lint.mjs $files
 
       # Fails (red) when a changed game is a near-copy of another (new names on the same code); warns when it
@@ -416,6 +426,18 @@ jobs:
       - name: A lost graphics chip comes back
         run: node scripts/gpu-loss.cjs gravity-grip bumper-bowl && node scripts/gpu-loss.cjs gravity-grip --when feed && node scripts/gpu-loss.cjs --when traced
 
+      - name: Console cards release resources on WebGL
+        if: ${{ !cancelled() }}
+        run: node scripts/console-release.cjs
+
+      - name: Console cards release resources when switching between WebGPU and WebGL
+        if: ${{ !cancelled() }}
+        run: node scripts/console-release.cjs --webgpu
+
+      - name: Leaving a city releases HD views and vertex buffers
+        if: ${{ !cancelled() }}
+        run: node scripts/scene-memory.cjs --webgl --short
+
   # These launches have separate browser profiles and can run alongside device recovery.
   gpu-cache:
     needs: plan
@@ -528,9 +550,106 @@ jobs:
       - name: The app around a game (awake, touch, pixels, soundtrack, phone save, tour, loading...)
         run: node scripts/app-test.cjs -scenes -scenes-alone
 
+      - name: Retry local writes and restart with the same profile
+        if: ${{ !cancelled() }}
+        run: node scripts/save-browser.cjs
+
       - name: Sound (ready-made sounds, limiter, instruments, music clock, shaped speech)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node scripts/sound-test.cjs
+
+  # Saving, input and making a repeatable play from the browser.
+  playtools:
+    needs: plan
+    if: needs.plan.outputs.playtools == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/browser
+      - run: npm run build:bundled
+      - name: Synthetic cloud account and local recovery
+        run: node scripts/cloud-saves.cjs
+      - name: Interrupt a turn and replay it after restarting
+        run: node scripts/board-save.cjs --built
+      - name: Cache pressure and restarts
+        run: node scripts/cache-pressure.mjs
+      - name: Repeated card release and interrupted work
+        run: node scripts/card-lifetime.cjs
+      - name: Cancelled actions
+        run: node scripts/action-maps.cjs
+      - name: Remapping while keys and touch are held
+        run: node scripts/action-workflow.mjs --current-only --pairs=1
+      - name: Touch, focus, layout and accessible names
+        run: node scripts/hud.cjs
+      - name: Play the local route and restart offline
+        run: node scripts/daily-ghost.cjs --built
+      - name: Edit a temporary room and play it
+        run: node scripts/room-test.mjs
+      - name: Replay at different display rates
+        run: node scripts/replay.mjs
+      - name: Refresh game versions on hot reload
+        run: node scripts/hot-replay.cjs
+      - name: Record, edit, export and reproduce
+        run: node scripts/inspector.cjs
+      - name: Touch controls, calibration and denied sensors on a signed feed
+        run: node scripts/touch-fallback.cjs
+
+  lighting:
+    needs: plan
+    if: needs.plan.outputs.lighting == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/browser
+      - name: Screen bounce spiral and filter
+        run: node scripts/ssgi-pattern.mjs
+      - name: Screen bounce fallback
+        run: node scripts/detail-test.cjs --page ssgi
+      - name: Screen bounce, movement, cuts and quality ladder
+        run: node scripts/detail-test.cjs --page ssgi --webgpu
+      - name: Slatted room with moving light and geometry
+        run: node scripts/detail-test.cjs --page spread --webgpu
+      - name: Same comparison through the upscaler
+        run: node scripts/detail-test.cjs --page spread --webgpu --q up
+      - name: Surface transfer on WebGL
+        run: node scripts/detail-test.cjs --page surfaces
+      - name: Surface transfer on WebGPU
+        run: node scripts/detail-test.cjs --page surfaces --webgpu
+      - name: Screen light with a tight attachment budget
+        run: node scripts/detail-test.cjs --page packing --webgpu
+      - name: Finite traced lighting, release and relight
+        run: node scripts/detail-test.cjs --page fixed --webgpu
+      - name: Shared street paint
+        run: node scripts/detail-test.cjs --page paint --webgpu
+      - name: Lamp shapes, animated signs and decal fade
+        run: |
+          node scripts/detail-test.cjs --page lamps --webgpu
+          node scripts/detail-test.cjs --page signs --webgpu
+          node scripts/detail-test.cjs --page decals --webgpu
+      - name: Shared lamps and shader replay across launches
+        run: node scripts/light-texts.cjs
+      - name: Check moving soft shadows against the unrolled shader
+        run: node scripts/detail-test.cjs --page sunref --webgpu
+
+  # Full-resolution hair on the software GPU takes several minutes on its own.
+  draw3d:
+    needs: plan
+    if: needs.plan.outputs.draw3d == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/browser
+      - name: Hair detail and motion across the ribbon cutoff
+        run: node scripts/detail-test.cjs --page strands --webgpu
+      - name: Shared traffic meshes across disposal and reuse
+        run: |
+          node scripts/detail-test.cjs --page traffic
+          node scripts/detail-test.cjs --page traffic --webgpu
+      - name: First draw and copy colours in the rain
+        run: node scripts/detail-test.cjs --page merge --webgpu --q rain
 
   # The engine test scenes (src/detail-tour.js) flown by the phone test tour, each detail system off and on:
   # 22 scenes drawn small in software (scripts/app-test.cjs scenes); and on a second machine one alone on a bigger
@@ -582,3 +701,11 @@ jobs:
       - name: The web version
         if: ${{ !cancelled() }}
         run: node scripts/web-test.mjs
+
+      - name: Verify signed delivery and offline restart with a temporary key
+        if: ${{ !cancelled() }}
+        run: node scripts/catalogue-test.mjs
+
+      - name: Combined and split 3D imports across a mixed feed and offline restart
+        if: ${{ !cancelled() }}
+        run: node scripts/three-groups.mjs

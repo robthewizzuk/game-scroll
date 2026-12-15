@@ -22,6 +22,7 @@ import { verifyAttestation, verifyAssertion } from './appattest.js';
 import { verifyIntegrity } from './playintegrity.js';
 import { unb64, b64u } from './util.js';
 import { cleanBatch, saveBatch, totals, prune } from './stats.js';
+import { validBatchId, pruneReceipts } from './receipts.js';
 import { sharePage, shareGame, idFromPath } from './sharepage.js';
 import { cleanPerf, savePerf, perfTotals, perfAll, perfPage, phoneKinds, maintain, stale } from './perf.js';
 import { kept, keep, left, forget, COUNT_INTO_KEPT } from './kept.js';
@@ -163,11 +164,14 @@ async function session(env, ctx, req) {
 async function postStats(env, req) {
   const b = await body(req, MAX_BODY['/stats']);
   if (!b) return json(req, { error: 'bad request' }, 400);
+  if (!validBatchId(b.batch)) return json(req, { error: 'bad batch id' }, 400);
   if (typeof b.device !== 'string' || !DEVICE_RE.test(b.device)) return json(req, { error: 'bad device' }, 400);
   if (await limited(env.LIMIT_STATS, 'st:' + ip(req)) || await limited(env.LIMIT_STATS, 'sd:' + b.device)) return json(req, { error: 'slow down' }, 429);
   const rows = cleanBatch(b.games, await gameIds(env));
   if (!rows) return json(req, { error: 'bad games' }, 400);
-  await saveBatch(env.DB, rows);
+  const result = await saveBatch(env.DB, rows, Date.now(), b);
+  if (result === 'conflict') return json(req, { error: 'batch already used' }, 409);
+  if (result === 'duplicate') return json(req, { ok: true, duplicate: true, saved: 0 });
   return json(req, { ok: true, saved: rows.length });
 }
 
@@ -188,11 +192,14 @@ async function getStats(env, ctx, req) {
 async function postPerf(env, req) {
   const b = await body(req, MAX_BODY['/perf']);
   if (!b) return json(req, { error: 'bad request' }, 400);
+  if (!validBatchId(b.batch)) return json(req, { error: 'bad batch id' }, 400);
   if (typeof b.device !== 'string' || !DEVICE_RE.test(b.device)) return json(req, { error: 'bad device' }, 400);
   if (await limited(env.LIMIT_STATS, 'pf:' + ip(req)) || await limited(env.LIMIT_STATS, 'pd:' + b.device)) return json(req, { error: 'slow down' }, 429);
   const batch = cleanPerf(b, await gameIds(env));
   if (!batch) return json(req, { error: 'bad batch' }, 400);
-  await savePerf(env.DB, batch);
+  const result = await savePerf(env.DB, batch, Date.now(), b);
+  if (result === 'conflict') return json(req, { error: 'batch already used' }, 409);
+  if (result === 'duplicate') return json(req, { ok: true, duplicate: true, games: 0, errors: 0 });
   return json(req, { ok: true, games: batch.games.length, errors: batch.errors.length });
 }
 
@@ -358,7 +365,7 @@ async function heart(env, ctx, req) {
   return json(req, { game, n: res.results[0]?.n ?? 0 });
 }
 
-const daily = env => Promise.all([maintain(env.DB), prune(env.DB), forget(env.DB)]);
+const daily = env => Promise.all([maintain(env.DB), prune(env.DB), pruneReceipts(env.DB), forget(env.DB)]);
 
 export default {
   // Once a day (wrangler.toml [triggers]): drop the days past each window, remake the report's running

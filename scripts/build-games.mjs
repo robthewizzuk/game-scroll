@@ -20,7 +20,10 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { GAME_MODULES, API_FEATURES, LOCATION_LEVELS, gsNeeds, hasAll, sensorsOf } from '../src/game-modules.js';
+import { GAME_MODULES, API_FEATURES, hasAll } from '../src/game-modules.js';
+import { validGameId } from '../src/catalogue.js';
+import { PAL } from '../src/palettes.js';
+import { inspectGame } from './lib/game-source.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = join(ROOT, 'src'), GAMES = join(SRC, 'games');
@@ -32,8 +35,27 @@ function kitKey(abs) {
   return posix(relative(SRC, abs));
 }
 
+// For changes in behaviour with no new method name. Only list a game once the reader
+// implementing that behaviour has shipped and advertises the corresponding API_FEATURES name.
+// Old readers already enforce @api. A new metadata field would be ignored by those readers.
+const EXTRA_REQUIREMENTS = new Map();  // game id -> [capability names]
+export function withRequirements(needs, extra = []) {
+  if (!extra.length) return needs;
+  for (const name of extra) if (!API_FEATURES.includes(name)) throw new Error('unregistered game capability: ' + name);
+  const wanted = new Set([...(needs['@api'] || []), ...extra]);
+  return { ...needs, '@api': API_FEATURES.filter(f => wanted.has(f)) };
+}
+
 async function buildOne(file) {
-  const needs = {};
+  const filename = 'src/games/' + file;
+  const source = readFileSync(join(GAMES, file), 'utf8');
+  const { needs, uses, location, examples } = inspectGame(source, filename);
+  const gs = await loadGs();
+  for (const path of needs['gamescroll.js'] || []) if (!hasAll(gs, [path])) {
+    const name = 'gs.' + path;
+    const hit = examples.find(e => e.part === name || e.part.startsWith(name + '.'));
+    throw new Error(filename + (hit ? ':' + hit.line : '') + ' uses ' + name + ', which gamescroll.js does not have');
+  }
   const bundle = await rolldown({
     input: join(GAMES, file),
     logLevel: 'silent',
@@ -47,33 +69,11 @@ async function buildOne(file) {
       },
     }],
   });
-  const { output } = await bundle.generate({ format: 'cjs', exports: 'named', minify: true });
-  await bundle.close();
-  const chunk = output.find(o => o.type === 'chunk');
-  // Which shared exports the game uses, read from its own import lines, so an older app can tell a
-  // game that needs newer shared code and keep its bundled copy instead.
-  const src = readFileSync(join(GAMES, file), 'utf8');
-  for (const m of src.matchAll(/\bimport\s+([^'"]*?)\s*from\s*['"](\.[^'"]+)['"]/g)) {
-    const key = kitKey(resolve(GAMES, m[2]));
-    if (!key) continue;
-    if (!/^gs$/.test(m[1].trim())) throw new Error(`src/games/${file}: import gs from '../gamescroll.js' (got: import ${m[1].trim()} from '${m[2]}')`);
-  }
-  const used = gsNeeds(src);
-  if (used.length) needs['gamescroll.js'] = used;
-  const gs = await loadGs();
-  const missing = used.filter(n => !hasAll(gs, [n]));
-  if (missing.length) throw new Error(`src/games/${file} uses ${missing.map(n => 'gs.' + n).join(', ')}, which gamescroll.js doesn't have`);
-  // Newer api features (api.save ...): older apps without them skip the game instead of crashing.
-  const feats = API_FEATURES.filter(f => new RegExp(`\\bapi\\s*\\.\\s*${f}\\b`).test(src));
-  if (feats.length) needs['@api'] = feats;
-  // Location must be declared (location: 'coarse' | 'precise'), so the feed can say so before Play.
-  if (feats.some(f => /location/i.test(f)) && !new RegExp(`\\blocation\\s*:\\s*['"](${LOCATION_LEVELS.join('|')})['"]`).test(src))
-    throw new Error(`src/games/${file} uses api.location but doesn't declare it: add location: 'coarse' (or 'precise') to the game definition`);
-  // An AR game must wait while the kit finds or lines up the floor (v.calibrating) and pass touches to
-  // the kit first (v.input): without that the floor panels can't be tapped and the round runs behind them.
-  if (/\bARView\b/.test(src) && !(/\.calibrating\b/.test(src) && /\.input\s*(\?\.)?\s*\(/.test(src)))
-    throw new Error(`src/games/${file} is an AR game that doesn't wait for the floor step: skip update() while v.calibrating, and send down/move/up through v.input(...) first (docs/ar-3d.md, "Writing an AR game")`);
-  return { code: chunk.code, needs, uses: sensorsOf(used) };
+  try {
+    const { output } = await bundle.generate({ format: 'cjs', exports: 'named', minify: true });
+    const chunk = output.find(o => o.type === 'chunk');
+    return { code: chunk.code, needs, uses, location, sourceHash: createHash('sha256').update(source).digest('hex') };
+  } finally { await bundle.close(); }
 }
 
 // Everything in a game definition except functions (make, etc.) is plain data the feed needs
@@ -92,11 +92,11 @@ function shim() {
 }
 // gs itself, to check games only use parts of it that exist. A failure here is loud: every game needs it.
 let gsP = null;
-const loadGs = () => gsP ||= (shim(), import(pathToFileURL(join(SRC, 'gamescroll.js')).href).then(async m => { await m.loadParts(); return m.default; }));
+export const loadGs = () => gsP ||= (shim(), import(pathToFileURL(join(SRC, 'gamescroll.js')).href).then(async m => { await m.loadParts(); return m.default; }));
 async function readMeta(file) {
   shim();
   try { return metaOf((await import(pathToFileURL(join(GAMES, file)).href)).default || {}); }
-  catch { return null; }
+  catch (cause) { throw new Error('src/games/' + file + ': could not read game metadata', { cause }); }
 }
 
 /** Build all games. withMeta reads each game's definition (slower, needs a node-friendly import). */
@@ -105,16 +105,21 @@ export async function buildGames({ withMeta = false } = {}) {
   const games = [];
   for (const file of files) {
     const id = file.replace(/\.js$/, '');
-    const { code, needs, uses } = await buildOne(file);
+    if (!validGameId(id)) throw new Error('src/games/' + file + ': invalid or reserved game id');
+    const { code, needs: inferred, uses, location, sourceHash } = await buildOne(file);
+    const needs = withRequirements(inferred, EXTRA_REQUIREMENTS.get(id));
     const sha256 = createHash('sha256').update(code).digest('hex'), hash = sha256.slice(0, 12);
     // hash (short) names the file; sha256 (full) is what the app checks, via the signed catalogue.
-    const g = { id, hash, sha256, file: `games/${id}.${hash}.js`, bytes: Buffer.byteLength(code), needs, code };
+    const g = { id, hash, sha256, sourceHash, file: `games/${id}.${hash}.js`, bytes: Buffer.byteLength(code), needs, code };
     if (withMeta) {
       const meta = await readMeta(file);
       if (!meta || !meta.id) continue;        // helper files that are not games
       if (meta.id !== id) throw new Error(`src/games/${file} has id '${meta.id}'; the file name must match the id`);
-      if (meta.location !== undefined && !LOCATION_LEVELS.includes(meta.location)) throw new Error(`src/games/${file}: location must be one of ${LOCATION_LEVELS.join(', ')}`);
+      if (meta.location !== location) throw new Error('src/games/' + file + ': location must match the game definition');
+      if (meta.retro && meta.pal && (typeof meta.pal !== 'string' || !Object.hasOwn(PAL, meta.pal)))
+        throw new Error('src/games/' + file + ': unknown palette ' + meta.pal);
       if (uses.length) meta.uses = uses;   // sensors, worked out from the code (not declared by the game)
+      else delete meta.uses;
       g.meta = meta;
     }
     games.push(g);
@@ -133,7 +138,7 @@ export function appUpdate() {
   return min ? { android: { min } } : {};
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const out = resolve(process.argv[2] || join(ROOT, 'dist-games'));
   rmSync(out, { recursive: true, force: true }); mkdirSync(join(out, 'games'), { recursive: true });
   const games = await buildGames({ withMeta: true });

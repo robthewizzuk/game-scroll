@@ -28,7 +28,7 @@
 // The kit gives answers; the game draws the stars and decides what being caught means.
 
 import { Brain, Wave, Predict } from './brains.js';
-import { human } from './models/human.js';
+import { human, middleHuman } from './models/human.js';
 import { Reactions } from './reactions.js';
 import { addMoves, leanBody } from './city-life.js';
 import { phoneClass } from './speed.js';
@@ -64,7 +64,11 @@ export class Wanted {
     this.turns = brains ? new Predict(api, { name: 'police-turns', moves: ['left', 'straight', 'right'] }) : null;
     // officers are full people (a few at most, near the player): sculpted first, as for any human()
     this.cops = null;
-    if (officers) { human.need(COPS); this.cops = COPS.map(o => { const h = human(o); addMoves(h.rig); return h; }); }
+    if (officers) {
+      human.need(COPS);
+      const build = (city.lean ?? city.opts?.lean) ? middleHuman : human;
+      this.cops = COPS.map(o => { const h = build(o); addMoves(h.rig); return h; });
+    }
     city.cars.lightBars();   // (made now, so their shaders are built with the rest)
     this.units = []; this.officers = [];
     this.force = new Force(this, { armed, air, water, brains });   // (armed officers, the helicopter, the boats)

@@ -25,6 +25,20 @@ await (await import('../../src/kit/models/field.js')).thinReady;   // the mesh s
     posedBox(f.mesh.geometry, data, TW, m.base + row, (i, x, y, z) => { f.mesh.getVertexPosition(i, v); worst = Math.max(worst, Math.abs(v.x - x), Math.abs(v.y - y), Math.abs(v.z - z)); });
   }
   assert.ok(worst < 2e-4, `the rows are the figures' own poses (a point is ${worst.toExponential(1)} off at most)`);
+  // A live hand keeps itself clear of clothing across frames. That state must not carry
+  // from one row into the next while sampling a move, or out of idle into a walk.
+  {
+    const f = person({ hair: null });
+    let n = 0;
+    const hands = f.rig.hands = { step() { f.bones.armL.rotateZ(.001 * ++n); } };
+    const posed = new Crowd({ scene, cam }, { of: [f] });
+    assert.equal(f.rig.hands, hands, 'hand control is returned to its owner');
+    assert.equal(n, 1, 'only restoring the live pose may step the hands');
+    const plan = posed.kinds[0].plan, { width, data } = posed.tex.image;
+    const row = i => data.subarray(i * width * 4, (i + 1) * width * 4);
+    for (const m of Object.values(plan)) if (m.loop) assert.deepEqual(row(m.base), row(m.base + m.n));
+    posed.dispose();
+  }
   // Street sampling must keep every joint and each person's own scale, even
   // when two people share moves and the second starts partway down the texture.
   {
@@ -92,6 +106,46 @@ await (await import('../../src/kit/models/field.js')).thinReady;   // the mesh s
   for (let i = 0; i < 200; i++) crowd.add({ x: (i % 20 - 10) * .8, z: -8 - (i / 20 | 0) * .8, move: 'idle' });
   crowd.update(1 / 60); assert.ok(crowd.info.drawn > 150 && K[0].levels.reduce((n, l) => n + l.geo.instanceCount, 0) === crowd.info.drawn && K[0].levels.every(l => l.cap >= l.n), 'the lists grow with the crowd (' + crowd.info.drawn + ' sent)');
   crowd.clear(); crowd.update(0); assert.ok(crowd.list.length === 0 && crowd.info.drawn === 0 && K.every(k => k.levels.every(l => !l.mesh.visible)), 'clear() leaves nothing to draw');
+  // Off-screen members within reach cast shadows and may appear in a mirror. The camera
+  // tested in update() can draw just the visible prefix, even for a mixed group.
+  {
+    crowd.lod = 0;
+    const outside = crowd.add({ x: 10, z: -10, move: 'walk' }), inside = crowd.add({ x: 1, z: -10, move: 'walk' });
+    crowd.add({ x: -10, z: -10 }); crowd.add({ x: -1, z: -10 });
+    crowd.update(0);
+    const level = L0[0], { mesh, geo } = level;
+    const draw = (camera, webgl, material = { userData: { gsCrowd: true } }) => {
+      const renderer = { isWebGLRenderer: webgl };
+      mesh.onBeforeRender(renderer, scene, camera, geo, material);
+      const count = geo.instanceCount;
+      mesh.onAfterRender(renderer, scene, camera, geo, material);
+      assert.equal(geo.instanceCount, 4, 'restore the reach list after every pass');
+      return count;
+    };
+    assert.equal(level.n, 4);
+    assert.deepEqual([level.a[0], level.a[24]], [1, -1], 'stable order for visible instances');
+    assert.deepEqual([level.a[48], level.a[72]].sort((a, b) => a - b), [-10, 10], 'every caster retained');
+    assert.equal(K[0].body.geo.instanceCount, 4, 'all four still cast');
+    assert.equal(draw(cam, true), 2);
+    assert.equal(draw(cam, false), 2);
+    cam.projectionMatrix.elements[8] += .0005;
+    assert.equal(draw(cam, true), 2, 'subpixel jitter stays inside the prepared planes');
+    cam.projectionMatrix.elements[8] += .5;
+    assert.equal(draw(cam, true), 4, 'a large change of lens centre uses the full list');
+    cam.updateProjectionMatrix();
+    assert.equal(draw(cam, true, { userData: {} }), 0, 'an override with no pose still draws nothing');
+    assert.equal(draw(cam.clone(), true), 4, 'another camera has the full list');
+    cam.zoom = .5; cam.updateProjectionMatrix();
+    assert.equal(draw(cam, true), 4, 'a wider view cannot use the old planes');
+    cam.zoom = 1; cam.updateProjectionMatrix();
+    cam.position.x++; cam.updateMatrixWorld();
+    assert.equal(draw(cam, true), 4, 'a moved camera cannot use the old planes');
+    cam.position.x--; cam.updateMatrixWorld();
+    outside.x = 2; inside.x = 10; crowd.update(1 / 60);
+    assert.equal(draw(cam, true), 2);
+    assert.deepEqual([level.a[0], level.a[12]], [2, 10], 'a member entering the picture carries its own last pose');
+    crowd.clear(); crowd.lod = null;
+  }
   assert.throws(() => new Crowd({ scene, cam }, { of: [] }), /at least one figure/); assert.throws(() => new Crowd({ scene, cam }, { of: [new THREE.Group()] }), /a rig and a skinned mesh/); assert.throws(() => new Crowd({ scene, cam }, { of: [man], moves: ['nope'] }), /none of the moves/);
   // "as the last frame drew them" (for the motion SGSR 2 and motion blur read): by the frames a view says it drew, however many updates came between
   { const one = crowd.add({ x: 0, z: -5, move: 'idle' }), a = () => K[0].levels[one.c.lv].a; crowd.update(0); crowd.frame();

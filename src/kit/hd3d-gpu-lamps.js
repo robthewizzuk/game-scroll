@@ -555,4 +555,4 @@ export function lampFrame(ch, w, h, { cut = false, f = null, show = 0 } = {}) {
   const n = ch.lmL?.f ?? 0; U.turn.value.set(n * .6180339887 % 1, n * .7548776662 % 1);
   G.after();
 }
-export function lampDispose(ch) { ch.lmFirst?.renderTarget?.dispose(); ch.lmT?.renderTarget?.dispose(); ch.lmG?.dispose(); ch.lmFirst = ch.lmT = ch.lmG = ch.lmU = ch.lmL = null; }
+export function lampDispose(ch) { ch.lmFirst?.dispose(); ch.lmT?.dispose(); ch.lmG?.dispose(); ch.lmFirst = ch.lmT = ch.lmG = ch.lmU = ch.lmL = null; }

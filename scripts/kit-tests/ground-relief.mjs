@@ -61,6 +61,18 @@ import assert from 'node:assert/strict';
     const r = land.relief;
     assert.ok(r && r.level === 2 && r.rings.length === r.plan.levels && r.group.parent === land.object && r.group.visible, 'high quality: the rings are made and shown');
     assert.ok(r.rings.every(o => o.frustumCulled === false && !o.castShadow && o.userData.detail === false && looksOf(o.material).join() === 'ground,relief'), 'each ring drawn with the land\'s look and its own, never culled, clustered or casting');
+    // Both draws use the same point on the ground. The land comes from the drawing matrices,
+    // whereas the grid supplied to the relief shader is already in world metres.
+    const { ORIGIN_U } = await import('../../src/kit/origin.js');
+    const patched = material => {
+      const shader = { ...THREE.ShaderLib.standard, uniforms: {} };
+      material.onBeforeCompile(shader, {});
+      return shader;
+    };
+    const base = patched(m), ring = patched(r.rings[0].material);
+    assert.equal(base.uniforms.gsOrigin, ORIGIN_U);
+    assert.match(base.vertexShader, /gsSkW\.xz \+ gsOrigin\.xz - gsSink\.xy/);
+    assert.match(ring.vertexShader, /lkGroundDepth\(vec3\(xz\.x, b\.x, xz\.y\), mk,/);
     assert.equal(land.sink.u.gsSink.value.w > DEEPEST, true, 'the land lowered further than the deepest bump');
     const P = r.shared.gsRgP.value; assert.ok(P.y > 4 && P.y < 8.5 && Math.abs(P.x - 3) < .01, 'the middle a little ahead of the camera, where it looks: ' + P.x.toFixed(2) + ', ' + P.y.toFixed(2));
     const c0 = r.rings[0].userData.gsRing, c1 = r.rings[1].userData.gsRing;

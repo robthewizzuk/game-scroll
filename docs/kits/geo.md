@@ -72,30 +72,24 @@ app with a fake GPS position.
 
 1 game uses it (`node scripts/examples.mjs gs.geo` lists them). The shortest:
 
-`src/games/treasure-drop.js` (Treasure Drop, AR · Explore · Local, 187 lines):
+`src/games/treasure-drop.js` (Treasure Drop, AR · Explore · Local, 273 lines):
 
 ```js
 const { ARView, arNote, FLOOR } = gs.ar;
 const { distance, bearing, offset } = gs.geo;
 // …
-}
-const today = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
-// …
-      const h = hash(today() + ':' + Math.round(loc.lat * 100) + ':' + Math.round(loc.lon * 100)), ang = (h % 3600) / 10 * Math.PI / 180, d = 100 + (h
-      const c = offset(loc, Math.sin(ang) * d, Math.cos(ang) * d); save = { ...save, day: today(), lat: c.lat, lon: c.lon, opened: false }; api.save(s
+      const h = hash(day() + ':' + Math.round(loc.lat * 100) + ':' + Math.round(loc.lon * 100)), ang = (h % 3600) / 10 * Math.PI / 180, d = 100 + (h >
+      const c = offset(loc, Math.sin(ang) * d, Math.cos(ang) * d); save = { ...save, day: day(), lat: c.lat, lon: c.lon, opened: false }; api.save(sav
 // …
     if (save.opened) { state = 'done-today'; return; }
     chestAt = { lat: save.lat, lon: save.lon }; dist = distance(me, chestAt); lastDist = dist; startDist = dist; accuracy = loc.accuracy || 15;
 // …
     stopWatch = api.watchLocation(p => {
-      if (!p.real || state !== 'hunt') return; me = p; accuracy = p.accuracy || accuracy; const d = distance(me, chestAt);
-// …
-  }
-  const yesterday = () => { const d = new Date(Date.now() - 864e5); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+      if (round !== generation || !p.real || state !== 'hunt') return; me = p; accuracy = p.accuracy || accuracy; const d = distance(me, chestAt);
 // …
       const cd = compass(); beam.visible = cd != null;
       if (cd != null) { const rel = ((bearing(me, chestAt) - cd + 540) % 360 - 180) * Math.PI / 180, yaw = v.heading() - rel, e = v.eyePos, far = clam
 // …
-    if (state === 'locked' || state === 'drop') v.pointers(c, W, H, [{ p: chestPos, col: '#ffd040' }]);
-    c.save(); c.textBaseline = 'middle'; c.textAlign = 'center';
+      const cd = compass();
+      if (cd != null) { const rel = ((bearing(me, chestAt) - cd + 540) % 360 - 180) * Math.PI / 180; c.save(); c.translate(W / 2, H - 120); c.rotate(r
 ```

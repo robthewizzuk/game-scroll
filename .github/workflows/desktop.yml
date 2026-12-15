@@ -57,7 +57,12 @@ jobs:
         run: npm ci
 
       - name: Build the web app (streams its games, as the phone apps do)
+        env:
+          GS_RELEASE: '1'
         run: npm run build
+
+      - name: Check the desktop app's catalogue reader
+        run: node scripts/release-status.mjs dist ${{ github.ref == 'refs/heads/main' && '--publishing' || '' }}
 
       - uses: actions/upload-artifact@v7
         with:

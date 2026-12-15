@@ -1,6 +1,6 @@
 // Anonymous performance and crash reports from real phones.
 //
-//   POST /perf  body { device, info: { platform, model, os, app, form, robot },
+//   POST /perf  body { device, batch?, info: { platform, model, os, app, form, robot },
 //                      games: { "<id>": { r, f, ms, w, sl, h, x, hk, hw, hh, v } },   per game, since the last batch
 //                      errors: [ { kind, game, msg, place, n, v, at } ] }             at most 10
 //                      (kind: 'crash', 'error' (a script error), or 'gpu': the graphics chip was lost; its place
@@ -22,11 +22,14 @@
 // first and last added to (first_at, last_at), so the report can tell what is still happening from
 // what an older build did.
 
+import { recordReport } from './receipts.js';
+
 export const PERF_DAYS = 14;
 const MAX_GAMES = 40, MAX_ERRORS = 10;
 const CAP = { r: 50, f: 200_000, ms: 3_600_000, w: 3_600_000, sl: 200_000, h: 50_000, x: 60_000 };
 const GAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/, VER_RE = /^[0-9a-f]{6,16}$/;
-const PLATFORMS = new Set(['ios', 'android', 'web', 'mac', 'windows']);   // (mac, windows: the desktop app)
+const DESKTOP = new Set(['mac', 'windows', 'linux']);
+const PLATFORMS = new Set(['ios', 'android', 'web', ...DESKTOP]);
 const FORMS = new Set(['phone', 'wide']);
 const ROBOT = '-robot';
 
@@ -75,7 +78,7 @@ export function cleanPerf(b, known, t = Date.now()) {
   return { info, games, errors };
 }
 
-export async function savePerf(db, { info, games, errors }, t = Date.now()) {
+export async function savePerf(db, { info, games, errors }, t = Date.now(), source) {
   const d = day(t), at = Math.floor(t / 1000), { platform, model, os, app, form } = info;
   const q = [
     ...games.flatMap(([g, r, f, ms, w, sl, h, x, v, hk, hw, hh]) => [db.prepare(
@@ -103,7 +106,7 @@ export async function savePerf(db, { info, games, errors }, t = Date.now()) {
       't0 = CASE WHEN t0 = 0 THEN ?12 ELSE MIN(t0, ?12) END, t1 = MAX(t1, ?12)'
     ).bind(when ? Math.floor(when / 86400) : d, kind, g, msg, place, platform, model, os, app, v, cnt, when || at)]),
   ];
-  if (q.length) await db.batch(q);
+  return recordReport(db, q, 'perf', source, t);
 }
 
 // In the order of each table's key, which is the order they are stored in (so no sort, and each row
@@ -211,7 +214,7 @@ const pk = r => r.platform + '|' + r.model;   // one kind of reporter: a phone m
 function phoneKind({ platform, model, builds = 0, d0 = 0, d1 = 0, crashes = 0 }) {
   if (String(platform).endsWith(ROBOT)) return 'robot';
   if (platform === 'web') return 'browser';
-  if (platform === 'mac' || platform === 'windows') return 'computer';
+  if (DESKTOP.has(platform)) return 'computer';
   if (/^sdk_|emulator|^generic|android sdk built/i.test(model)) return 'emulator';
   return builds >= 12 && builds / (d1 - d0 + 1) >= 6 && crashes >= builds ? 'likely' : '';
 }
@@ -446,7 +449,7 @@ function cells(c) {
     `<td class="n ${enough(c) ? cls : 'mute'}">${r.perMin.toFixed(1)}</td><td class=n>${c.worst} ms</td><td class=n>${pct(c.work, c.ms)}</td>${heat(c)}`;
 }
 const COUNT_HEADS = '<th class=n>Rounds</th><th class=n>Avg fps</th><th class=n>Slow</th><th class=n>Freezes</th><th class=n>Freezes/min</th><th class=n>Longest</th><th class=n>Busy</th><th class=n>Heat</th>';
-const KINDS = { browser: 'web browser', computer: 'computer (the Mac and Windows app)', emulator: 'emulator (a test machine)', robot: 'test robot', likely: 'probably a test robot' };
+const KINDS = { browser: 'web browser', computer: 'computer (the Mac, Windows and Linux app)', emulator: 'emulator (a test machine)', robot: 'test robot', likely: 'probably a test robot' };
 
 // Lost graphics chips by chip and engine, on real phones and computers, with a steering rule where there were enough
 const STEER_MIN = 3;

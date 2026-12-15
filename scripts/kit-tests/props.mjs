@@ -1,6 +1,63 @@
 // Kit test part "props": node scripts/kit-test.mjs props   (every part: npm run kit-test)
 import assert from 'node:assert/strict';
 
+// Each WebGL set and level has its own visibility buffer even when districts share a shape.
+// Exercise both ways the library obtains a renderer (up front and after the first draw).
+{
+  const { BoxGeometry, MeshBasicMaterial, Scene, InstancedMesh } = await import('three');
+  const { Props, perCopy } = await import('../../src/kit/props.js');
+  const buffers = new Set();
+  const gl = {
+    createBuffer() { const b = {}; buffers.add(b); return b; },
+    isBuffer(b) { return buffers.has(b); }, deleteBuffer(b) { assert.ok(buffers.delete(b)); },
+    bindBuffer() {}, bufferData() {}, UNSIGNED_INT: 5125,
+  };
+  const renderer = { getContext: () => gl }, mat = new MeshBasicMaterial();
+  const base = new BoxGeometry(), far = new BoxGeometry(), late = new BoxGeometry();
+  const district = (n, immediate) => {
+    const props = new Props(new Scene(), { renderer: immediate ? renderer : null });
+    const set = props.kind('parked', base, mat, { capacity: n, lod: [[90, far]] });
+    if (!immediate) {
+      assert.equal(set.geometry, base, 'WebGPU needs no extra attribute table');
+      for (const o of set.LODinfo.objects) { o._renderer = renderer; o.initIndexAttribute(); }
+    }
+    set.addLOD(late, mat, 150);
+    assert.equal(set.LODinfo.objects.length, 3, 'the shadow level reuses the visual level');
+    for (const [i, o] of set.LODinfo.objects.entries()) {
+      const shape = [base, far, late][i];
+      assert.equal(o.geometry.attributes.position, shape.attributes.position, 'the points are shared');
+      assert.equal(o.geometry.index, shape.index);
+      o.geometry.addEventListener('dispose', ({ target }) => {
+        assert.deepEqual(Object.keys(target.attributes), ['instanceIndex']);
+        assert.equal(target.index, null);
+      });
+    }
+    return { props, set };
+  };
+  const a = district(73, false), b = district(6, true), c = district(3, false);
+  const moving = perCopy(new InstancedMesh(base, mat, 12), { renderer });
+  const check = (district, n) => {
+    for (const o of district.set.LODinfo.objects) {
+      assert.equal(o.geometry.attributes.instanceIndex, o.instanceIndex);
+      assert.equal(o.instanceIndex.count, n);
+      assert.ok(buffers.has(o.instanceIndex.buffer));
+    }
+  };
+  check(a, 73); check(b, 6); check(c, 3);
+  for (const g of [base, far, late]) assert.equal(g.attributes.instanceIndex, undefined);
+  b.props.clear(); check(a, 73); check(c, 3);
+  // Three allows a disposed mesh to draw again. A level first built with a renderer
+  // already present must use a fresh list when it is reinitialised.
+  for (const o of b.set.LODinfo.objects) o.initIndexAttribute();
+  check(b, 6);
+  for (const g of [base, far, late]) assert.equal(g.attributes.instanceIndex, undefined);
+  b.set.dispose();
+  a.props.clear(); c.props.clear();
+  assert.equal(moving.geometry.attributes.instanceIndex.count, 12);
+  assert.equal(buffers.size, 1);
+  moving.dispose(); assert.equal(buffers.size, 0);
+}
+
 // gs.props: a kind's detail option, moving one copy (the others used to lose their turn and scale), and the
 // count the view's kept shadows go by
 {

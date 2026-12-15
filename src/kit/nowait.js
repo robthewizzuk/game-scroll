@@ -21,7 +21,7 @@
 // Not deferred: the effects' full-screen passes (a QuadMesh: left out, the picture would be wrong, not late), a card's
 // picture (baking: drawn once), anything drawn outside the view's frame (a bake, a cube map, an impostor, a test
 // that renders by hand: drawn once and kept), things marked userData.noHold === 'wait', and NOWAIT.on = false.
-// Nor a view's first frame (hd3d.js), nor a render whose lights, sky or fog changed since that camera's last one
+// During live play this also excludes a view's first frame or a change to the camera's lights, sky or fog
 // (every lit shader is new at once: left out, the whole scene would go for a while, which is worse than a late frame;
 // tiers change between rounds, under the loading screen, for the same reason).
 // The builds share the renderer's one build queue with the kit's other background builds (r.gsCompiling, hd3d.js
@@ -29,10 +29,64 @@
 // loading screen waits on, so a round still starts with everything its first frames draw.
 // Kit use only: games never see this.
 
-/** on: false draws as three does (builds in the frame). ms: main-thread time a turn of the queue takes before the next frame. most: times in a row one thing is put off (for one camera, with no frame drawing it between) before it is drawn as three does. */
-export const NOWAIT = { on: true, ms: 6, most: 12 };
+/** on: false draws as three does (builds in the frame). shareAir: allow the untextured air geometry layout below. ms: main-thread time a turn of the queue takes before the next frame. most: times in a row one thing is put off (for one camera, with no frame drawing it between) before it is drawn as three does. */
+export const NOWAIT = { on: true, ms: 6, most: 12, shareAir: true };
 /** Counts (tests, the frame lab): texts and pipelines put off from a frame, the queued builds done and failed, draws built in the frame for a change of lights, sky or fog (env), and the shader programs the queued builds made (programs: the frame lab leaves them out of its "shaders built" in a frame). */
 export const NOWAIT_STATS = { texts: 0, pipes: 0, built: 0, failed: 0, dropped: 0, frames: 0, env: 0, programs: 0, names: [] };
+
+// One first Play, detached at the gate or when the player leaves. Only
+// queue transitions read a clock. Pipeline promises can overlap every
+// stage, so count them and their peak separately from elapsed time.
+function measureOpening(Q) {
+  const counts = { inherited: Q.pending, jobs: 0, peakQueued: 0, built: 0, dropped: 0, failed: 0,
+    pipelines: 0, framePipelines: 0, peakInFlight: 0, yields: 0, capacityWaits: 0, longestCapacityMs: 0,
+    serialMs: 0, buildMs: 0, yieldMs: 0, capacityMs: 0, tailMs: 0 };
+  let stage = Q.running ? 'serialMs' : null, since = performance.now(), inFlight = 0;
+  const meter = Q.meter = {
+    counts,
+    stage(next, now = performance.now()) {
+      const elapsed = now - since;
+      if (stage) counts[stage] += elapsed;
+      if (stage === 'capacityMs') counts.longestCapacityMs = Math.max(counts.longestCapacityMs, elapsed);
+      if (next === 'capacityMs') counts.capacityWaits++;
+      if (next === 'yieldMs') counts.yields++;
+      stage = next; since = now;
+    },
+    issue(n, frame = false) {
+      counts.pipelines += n;
+      if (frame) counts.framePipelines += n;
+      inFlight += n; counts.peakInFlight = Math.max(inFlight, counts.peakInFlight);
+    },
+    settled() { inFlight--; },
+  };
+  return () => {
+    if (Q.meter !== meter) return;
+    meter.stage(null); Q.meter = null;
+    if (!counts.jobs && !counts.pipelines && !counts.inherited) return;
+    const result = { ...counts };
+    for (const k of Object.keys(result)) if (k.endsWith('Ms')) result[k] = Math.round(result[k]);
+    return result;
+  };
+}
+
+// The air look uses world positions. With vertex colours and no material
+// textures, the shader reads no UVs and wants a float normal either way:
+// slim.js packs it as signed normalized bytes, decoded by the vertex fetch.
+// Keep the actual layout and buffers on each render object and its pipeline.
+function airGeometry(ro) {
+  const { object: o, material: m, geometry: g } = ro, a = g?.attributes;
+  const looks = m.userData?.gsLooks;
+  if (!m.vertexColors || looks?.length !== 1 || looks[0] !== 'air' || m.userData.gsGpu ||
+      m.positionNode || m.normalNode || m.vertexNode || m.fragmentNode || m.setupPosition || o.isInstancedMesh || o.isBatchedMesh ||
+      a?.color?.itemSize !== 3 || a.normal?.itemSize !== 3 || a.position?.itemSize !== 3 ||
+      !(a.position.array instanceof Float32Array) || Object.keys(g.morphAttributes || {}).length ||
+      Object.keys(a).some(k => !/^(position|normal|color|uv)$/.test(k)) ||
+      Object.values(m).some(v => v?.isTexture)) return null;
+  const n = a.normal, colour = a.color.array;
+  if (!(colour instanceof Float32Array || typeof Float16Array === 'function' && colour instanceof Float16Array)) return null;
+  if (!(n.normalized ? n.array instanceof Int8Array : n.array instanceof Float32Array)) return null;
+  return { attributes: { position: a.position, normal: { itemSize: 3 }, color: a.color }, morphAttributes: {} };
+}
 
 // Three's standard material key distinguishes every zero from a non-zero
 // number. Metallic and dielectric surfaces can use the same shader: these
@@ -44,21 +98,21 @@ function shareStandardShaders(nodes) {
   const original = nodes.getForRenderCacheKey, saved = new WeakMap();
   const uniforms = { metalness: 1, roughness: 1, emissiveIntensity: 1, shadowSide: null,
     polygonOffset: false, polygonOffsetFactor: 0, polygonOffsetUnits: 0 };
-  const sharedLook = (m, key) => {
-    const base = Object.getPrototypeOf(m).onBeforeCompile.toString();
-    return key === base || key === base + '|gsair' || key === base + '|gscarglass|gsair';
-  };
   nodes.getForRenderCacheKey = function (ro) {
     if (saved.has(ro)) return saved.get(ro);
     let key = original.call(this, ro);
     const m = ro.material;
     if (typeof key === 'number' && key === ro.initialCacheKey && m?.type === 'MeshStandardMaterial' &&
-        !m.isNodeMaterial && m !== ro.scene.overrideMaterial && !ro.object.isSkinnedMesh &&
-        sharedLook(m, this.getCustomProgramCacheKey(m, ro.scene)) &&
-        ro.getMaterialCacheKey() + ro.initialNodesCacheKey === key) {
-      const view = Object.create(ro);
-      view.material = Object.assign(Object.create(Object.getPrototypeOf(m)), m, uniforms);
-      key = 'standard:' + view.getMaterialCacheKey() + ':' + ro.initialNodesCacheKey;
+        !m.isNodeMaterial && m !== ro.scene.overrideMaterial && !ro.object.isSkinnedMesh) {
+      const look = this.getCustomProgramCacheKey(m, ro.scene), base = Object.getPrototypeOf(m).onBeforeCompile.toString();
+      const air = look === base + '|gsair';
+      if ((air || look === base || look === base + '|gscarglass|gsair') &&
+          ro.getMaterialCacheKey() + ro.initialNodesCacheKey === key) {
+        const view = Object.create(ro), geometry = NOWAIT.shareAir && air && airGeometry(ro);
+        view.material = Object.assign(Object.create(Object.getPrototypeOf(m)), m, uniforms);
+        if (geometry) view.geometry = geometry;
+        key = (geometry ? 'standard:air:' : 'standard:') + view.getMaterialCacheKey() + ':' + ro.initialNodesCacheKey;
+      }
     }
     // Disposal must find the same entry even after the material changes.
     saved.set(ro, key);
@@ -73,12 +127,13 @@ function shareStandardShaders(nodes) {
 export function noWait(r) {
   if (!r || r.gsNoWait || typeof r._renderObjectDirect !== 'function' || !r._nodes || !r._pipelines) return;
   if (r.backend?.isWebGPUBackend) shareStandardShaders(r._nodes);
-  const Q = r.gsNoWait = { on: 0, quiet: 0, list: [], has: new Set(), sink: null, sync: false, env: new WeakMap(), frame: 0, running: false, inflight: 0, done: 0,
+  const Q = r.gsNoWait = { on: 0, quiet: 0, list: [], has: new Set(), sink: null, sync: false, env: new WeakMap(), frame: 0, running: false, inflight: 0, done: 0, meter: null,
     // (quiet: what is put off draws into no shadow map, so the maps needn't be drawn again once it is built: the contact
     // shadows' pass, and the shadow shaders made ahead on a stand-in, hd3d.js shadowAhead. done counts the rest: hd3d.js
     // draws the maps again when it moves, as each one built had been left out of them)
     begin(quiet = false, view = null) { if (!this.on++) this.view = view; if (quiet) this.quiet++; },
     end(quiet = false) { this.on = Math.max(0, this.on - 1); if (!this.on) this.view = null; if (quiet) this.quiet = Math.max(0, this.quiet - 1); },
+    measureOpening() { return measureOpening(this); },
     // A renderer is shared across cards. Remove just this view's queued jobs now so a reused object
     // can be queued immediately. A job already in progress checks its generation after yielding.
     cancel(view) {
@@ -108,6 +163,9 @@ export function noWait(r) {
   const asIs = (self, a) => { const was = Q.sync; Q.sync = true; try { return direct.apply(self, a); } finally { Q.sync = was; } };
   r._renderObjectDirect = function (object, material, scene, camera, lightsNode, group, clippingContext, passId) {
     if (!Q.on || !NOWAIT.on || object.isQuadMesh || this._compilationPromises !== null || object.userData?.noHold === 'wait' || (material.isShaderMaterial && !material.isNodeMaterial)) return asIs(this, arguments);   // (a WebGL ShaderMaterial: three has no shader for it to put off)
+    // A few small, rigid sets know their own copy bounds. A vehicle behind
+    // the player still casts a shadow. Keep this test on the main view only.
+    if (object.gsVisibleFrom && Q.view?.warmVisibleFirst && camera === Q.view.cam && !object.gsVisibleFrom(camera)) return;
     // (the scene's lights, sky or fog changed since this camera's last frame: every lit shader is new at once, and left
     // out it would be the whole scene gone for a while, not one thing late: that frame builds as three does, as before.
     // Per camera and per frame of the view, not per render: three draws the shadow maps inside the scene's render, and
@@ -120,7 +178,13 @@ export function noWait(r) {
     const e = Q.env.get(camera);
     if (!e) Q.env.set(camera, { k: ek, at: -1, seen: new Set([ek]) });
     else if (ek !== null && e.k !== ek) { e.k = ek; if (!e.seen.has(ek)) { if (e.seen.size > 7) e.seen.clear(); e.seen.add(ek); if (!scene.name?.startsWith?.('Shadow Map')) e.at = Q.frame; } }
-    if (e && e.at === Q.frame) { NOWAIT_STATS.env++; return asIs(this, arguments); }
+    // Long Shadow changes lighting while its first picture is still covered.
+    // Compiling every material here blocks touch and scrolling for a whole
+    // scene build. The opening gate already waits for the queued draws.
+    if (e && e.at === Q.frame && !(Q.opening && Q.view?.warmVisibleFirst)) {
+      NOWAIT_STATS.env++;
+      return asIs(this, arguments);
+    }
     const ro = this._objects.get(object, material, scene, camera, lightsNode, this._currentRenderContext, clippingContext, passId);
     if (ro._nodeBuilderState || N.get(ro).nodeBuilderState !== undefined || N.nodeBuilderCache.has(N.getForRenderCacheKey(ro))) {
       // (drawn: its count of times put off starts again, so a thing whose shader changes now and then, a person going in and
@@ -140,8 +204,12 @@ export function noWait(r) {
     bundle();
     Q.has.add(ro); NOWAIT_STATS.texts++; name(ro, 'text');
     const root = top(object), view = Q.view ?? scene?.gsView ?? root.gsView;
-    Q.list.push(watch({ ro, view, epoch: view?._shaderEpoch, quiet: Q.quiet > 0, object, top: root, material, side: material.side, scene, camera, lightsNode, group, clippingContext, passId, renderContext: this._currentRenderContext,
+    Q.list.push(watch({ ro, view, meter: Q.meter, epoch: view?._shaderEpoch, quiet: Q.quiet > 0, object, top: root, material, side: material.side, scene, camera, lightsNode, group, clippingContext, passId, renderContext: this._currentRenderContext,
       state: { useFrameBufferTarget: true, renderTarget: this.getRenderTarget(), mrt: this.getMRT(), renderContext: this._currentRenderContext }, frame: take(this, lightsNode) }));
+    if (Q.meter) {
+      const c = Q.meter.counts;
+      c.jobs++; c.peakQueued = Math.max(c.peakQueued, Q.list.length);
+    }
     drain(r);
   };
 }
@@ -162,10 +230,11 @@ export function noWaitFrame(r) {
   const Q = r?.gsNoWait; if (!Q) return;
   Q.frame++;
   if (Q.sink?.length) {
-    const s = Q.sink; Q.sink = null;
+    const s = Q.sink, meter = Q.meter; Q.sink = null;
+    meter?.issue(s.length, true);
     r.gsBuilding = (r.gsBuilding || 0) + 1; NOWAIT_STATS.frames++; Q.inflight += s.length;
     Promise.all(s.map(p => p.then(one, one))).then(done, done);
-    function one() { Q.inflight--; Q.done++; }
+    function one() { Q.inflight--; Q.done++; meter?.settled(); }
     function done() { r.gsBuilding--; }
   } else Q.sink = null;
 }
@@ -173,6 +242,7 @@ export function noWaitFrame(r) {
 const nextFrame = () => new Promise(res => { if (typeof requestAnimationFrame === 'function' && !(typeof document !== 'undefined' && document.hidden)) requestAnimationFrame(() => setTimeout(res, 0)); else setTimeout(res, 0); });
 
 function drop(Q, it) {
+  if (it.meter) it.meter.counts.dropped++;
   NOWAIT_STATS.dropped++; it.unwatch(); Q.has.delete(it.ro);
   PUT_OFF.get(it.object)?.delete(it.camera);
 }
@@ -183,6 +253,7 @@ function drain(r) {
   const Q = r.gsNoWait;
   if (Q.running) return;
   Q.running = true;
+  Q.meter?.stage('serialMs');
   r.gsBuilding = (r.gsBuilding || 0) + 1;
   // The loading cover can give shader generation a larger share of each
   // frame. Once input is live the regular short budget applies again.
@@ -190,11 +261,14 @@ function drain(r) {
   const pause = () => Q.opening ? new Promise(resolve => setTimeout(resolve, 0)) : nextFrame();
   const run = async () => {
     let t0 = performance.now();
+    Q.meter?.stage('buildMs', t0);
     const pipes = new Set();
     const yieldNow = async () => {
       if (performance.now() - t0 < budget()) return;
       const st = r._precompilationState; finish(r);
+      Q.meter?.stage('yieldMs');
       await pause(); t0 = performance.now();
+      Q.meter?.stage('buildMs', t0);
       if (r._isDeviceLost) throw LOST;
       back(r, st); begin(r, st);
     };
@@ -206,7 +280,11 @@ function drain(r) {
       // (or it, its look, its shape or its render object was thrown away meanwhile: a game's reset() under the loading
       // screen, three making the render object again; built, its bindings wrote to buffers already freed and the chip
       // refused the frame: Long Shadow's round never started)
-      if (!stale(it) && performance.now() - t0 >= budget()) { await pause(); t0 = performance.now(); }
+      if (!stale(it) && performance.now() - t0 >= budget()) {
+        Q.meter?.stage('yieldMs');
+        await pause(); t0 = performance.now();
+        Q.meter?.stage('buildMs', t0);
+      }
       if (r._isDeviceLost || stale(it) || top(it.object) !== it.top || glLook(it.object.material) || glLook(it.material)) { drop(Q, it); continue; }
       const st = it.state;
       st.item = it; st.materialSide = null; back(r, st);
@@ -228,17 +306,26 @@ function drain(r) {
         r._nodes.updateAfter(ro);
         ok = true;
       } catch (e) {
+        if (it.meter) it.meter.counts.failed++;
         if (e !== LOST) { NOWAIT_STATS.failed++; console.warn('3D: a shader put off from a frame failed to build', e); }
       } finally { if (r._precompilationState) finish(r); Q.has.delete(it.ro); it.unwatch(); NOWAIT_STATS.programs += Math.max(0, r.info.memory.programs - p0); }
       if (ok) NOWAIT_STATS.built++;
+      const meter = it.meter;
+      if (meter) { if (ok) meter.counts.built++; meter.issue(promises.length); }
       if (!promises.length && !it.quiet) Q.done++;
-      for (const p of promises) { const end = () => { pipes.delete(q); if (!it.quiet) Q.done++; }, q = p.then(end, end); pipes.add(q); }
+      for (const p of promises) { const end = () => { pipes.delete(q); meter?.settled(); if (!it.quiet) Q.done++; }, q = p.then(end, end); pipes.add(q); }
       // (a few pipelines at once at most, as compileAsync does)
-      while (pipes.size >= (Q.opening ? 40 : 8)) await Promise.race(pipes);
+      while (pipes.size >= (Q.opening ? 40 : 8)) {
+        Q.meter?.stage('capacityMs');
+        await Promise.race(pipes);
+        Q.meter?.stage('buildMs');
+      }
     }
+    Q.meter?.stage(pipes.size ? 'tailMs' : null);
     await Promise.all(pipes);
   };
   const p = (r.gsCompiling || Promise.resolve()).then(run).catch(() => {}).finally(() => {
+    Q.meter?.stage(null);
     Q.running = false; r.gsBuilding--;
     if (Q.list.length) drain(r);
   });

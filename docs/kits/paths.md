@@ -94,7 +94,7 @@ From [Vehicles made in code](../maker-kit.md#vehicles-made-in-code):
 
 1 game uses it (`node scripts/examples.mjs gs.paths` lists them). The shortest:
 
-`src/games/eddy-runner.js` (Eddy Runner, Advance · Action, 762 lines):
+`src/games/eddy-runner.js` (Eddy Runner, Advance · Action, 764 lines):
 
 ```js
 const { Streams } = gs.flow;

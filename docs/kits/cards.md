@@ -35,23 +35,23 @@ your style. No real-money gambling.
 
 3 games use it (`node scripts/examples.mjs gs.cards` lists them). The shortest:
 
-`src/games/higher-lower.js` (Higher or Lower, Casual · Cards, 79 lines):
+`src/games/higher-lower.js` (Higher or Lower, Casual · Cards, 94 lines):
 
 ```js
 const { icon } = gs.icons;
 const { Deck } = gs.cards;
 // …
-  const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
+  });
   const deck = new Deck();   // 52 cards, ace low
 // …
-  let cur, prev, pot, bank, run, t, msg, flip, streak;
-  function draw1() { if (deck.empty) deck.reset(); return deck.top(); }
+  let cur, prev, pot, bank, run, t, msg, flip, streak, dealt;
+  function draw1() { if (deck.empty) { deck.reset(); dealt = []; } const cd = deck.top(); dealt.push(cd.rank); return cd; }
 // …
   return {
-    reset() { deck.reset(); bank = 0; run = 0; t = 0; msg = null; flip = 0; next = false; lastRun = false; feel.clear(); newRun(); },
+    reset() { deck.reset(); dealt = []; bank = 0; run = 0; t = 0; msg = null; flip = 0; next = false; lastRun = false; feel.clear(); newRun(); },
 ```
 
-`src/games/sevens-cards.js` (Sevens, Casual · Cards, 110 lines):
+`src/games/sevens-cards.js` (Sevens, Casual · Cards, 112 lines):
 
 ```js
 const { Feel } = gs.effects;
@@ -60,6 +60,9 @@ const { Deck, SUITS, SUIT_SIGN, sort } = gs.cards;
     round++;
     const deck = new Deck(); deck.shuffle();
     hands = deck.deal(4, 13).map(h => sort(h, { by: 'suit' }));
+// …
+    // whoever holds the 7 of diamonds starts
+    turn = hands.findIndex(h => h.some(c => c.suit === 'd' && c.rank === 7)); wait = .8;
 // …
       const cw = 22, ch = 34;
       SUITS.forEach((s, si) => {

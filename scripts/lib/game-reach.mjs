@@ -8,11 +8,13 @@
 //   - a file outside src/kit and src/kit/models, or gamescroll.js, a chunk file, or a kit a chunk loads every time
 //     (src/kit/gpu.js, ...) whatever the game uses
 //   - a kit file no part reaches by its imports (it may be found another way: better to play them all)
-// Every game of a lazy group loads all of that group's chunk (every 3D kit is evaluated for any 3D game, and models
-// and props are made ready for each), so a 3D game counts as using models and props as well.
+// Test the union of the default and split builds. The combined build makes models and props ready
+// for every 3D game, so a change to those still reaches Light and View games.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inspectGame } from './game-source.mjs';
+import { PARTS_3D, ALSO_3D } from '../../src/gs-3d-parts.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), SRC = join(ROOT, 'src');
 const rel = f => relative(ROOT, f).split('\\').join('/');
@@ -67,33 +69,42 @@ export function partMap() {
     const ids = m[2] ? [...m[2].matchAll(/\b([A-Za-z_]\w*)\b/g)].map(x => x[1]) : [m[1]];
     roots[m[1]] = [...new Set(ids.map(i => imp[i]).filter(Boolean))]; group[m[1]] = 'core';
   }
-  // the parts that load on first use: GROUPS = { name: { parts: [...], load: () => import(...) ... }, ... }
+  // The build flag changes which of these chunks load together. The single public
+  // namespace still comes from the same modules and aliases in either build.
+  const three = Object.fromEntries([...new Set(Object.values(PARTS_3D))].map(g => [g, join(SRC, `gs-${g}.js`)]));
+  const exports3D = Object.fromEntries(Object.entries(three).map(([g, f]) => [g, chunkExports(f)]));
+  const chunks = [...Object.values(three), join(SRC, 'gs-3d.js')];
+  groupBase['3d'] = new Set([...chunks.map(rel), ...reach(join(SRC, 'kit', 'gpu.js'))]);
+  for (const [part, g] of Object.entries(PARTS_3D)) {
+    const ex = exports3D[g];
+    roots[part] = [...(ex[part] || []), ...(ex[ALSO_3D[part]] || [])];
+    group[part] = '3d';
+  }
+  // The other parts that load on first use: GROUPS = { name: { parts: [...], load: () => import(...) ... }, ... }
   const groups = text.slice(text.indexOf('const GROUPS = {'), text.indexOf('\nconst groupOf'));
   for (const g of groups.split(/\n  (?='?[\w-]+'?: \{ parts:)/).slice(1)) {
     const name = g.match(/^'?([\w-]+)'?/)[1], parts = [...g.match(/parts:\s*\[([^\]]*)\]/)[1].matchAll(/'(\w+)'/g)].map(m => m[1]);
     const loads = [...g.matchAll(/import\(['"](\.{1,2}\/[^'"]+)['"]\)/g)].map(m => resolve(SRC, m[1]));
     const chunk = loads.find(f => /\/gs-[\w-]+\.js$/.test(f)), ex = chunk ? chunkExports(chunk) : {};
-    groupBase[name] = new Set(loads.filter(f => f !== chunk && !Object.values(ex).flat().includes(f)).flatMap(f => reach(f, new Set(), name === '3d' ? new Set() : GPU_ONLY)));
+    groupBase[name] = new Set(loads.filter(f => f !== chunk && !Object.values(ex).flat().includes(f)).flatMap(f => reach(f, new Set(), GPU_ONLY)));
     if (chunk) groupBase[name].add(rel(chunk));
     for (const p of parts) {
       group[p] = name;
-      const picked = g.match(new RegExp(`\\b${p}:\\s*pick\\('${p}',\\s*([^)]*)\\)`));   // (gs-3d: toon: pick('toon', m.toon), city: pick('city', m.city, m.town3d) ...)
-      const fromChunk = picked ? [...picked[1].matchAll(/m\.(\w+)/g)].flatMap(x => ex[x[1]] || []) : ex[p] || [];
+      const fromChunk = ex[p] || [];
       roots[p] = fromChunk.length ? fromChunk : loads.filter(f => f !== chunk);   // (gs-action ...: each export is a part; ai, sketch, icons: the module it loads)
     }
   }
   // what gamescroll.js reaches whatever the game uses: itself and what it imports that is no part's
   const partRoots = new Set(Object.values(roots).flat()), loaded = new Set([...groups.matchAll(/import\(['"](\.{1,2}\/[^'"]+)['"]\)/g)].map(m => resolve(SRC, m[1])));
-  const stop = new Set([...partRoots, ...loaded]), base = new Set(reach(GS, stop).filter(f => !stop.has(resolve(ROOT, f))));
+  const stop = new Set([...partRoots, ...loaded, ...chunks, ...GPU_ONLY]), base = new Set(reach(GS, stop).filter(f => !stop.has(resolve(ROOT, f))));
   const parts = Object.fromEntries(Object.entries(roots).map(([p, fs]) => [p, new Set(fs.flatMap(f => reach(f, new Set(), group[p] === '3d' ? new Set() : GPU_ONLY)))]));
   return cache = { parts, group, base, groupBase };
 }
 
 /** The parts a game names: gs.<part>, gs.<part>.<thing>, const { Feel } = gs.<part>, const { art } = gs. */
 export function partsOfGame(src) {
-  const parts = new Set([...src.matchAll(/\bgs\.(\w+)/g)].map(m => m[1]));
-  for (const m of src.matchAll(/\{([^}]*)\}\s*=\s*gs\s*[;,\n)]/g)) for (const k of m[1].split(',')) { const n = k.trim().split(/[:\s]/)[0]; if (n) parts.add(n); }
-  return parts;
+  const { needs } = typeof src === 'string' ? inspectGame(src) : src;
+  return new Set((needs['gamescroll.js'] || []).map(path => path.split('.')[0]));
 }
 
 /**

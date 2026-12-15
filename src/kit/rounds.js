@@ -36,6 +36,7 @@
 // (false after the last, or wraps with { loop: true } and counts levels.lap for harder repeats).
 
 import { text as pixelText } from './pixel.js';
+import { createInstance, dropInstance, duringInstance, recipeValue, rememberOwner } from './recipes.js';
 
 export class Ready {
   /** eat: the starting touch does nothing else (true) or also reaches the game (false). text: the prompt draw() shows. */
@@ -72,11 +73,12 @@ export class Ready {
 
 export class Scenes {
   constructor(scenes, start, { fade = 0 } = {}) {
+    rememberOwner(this);
     this.scenes = scenes; this.fadeTime = fade; this.name = null; this.prev = null; this.time = 0; this.total = 0;
     this.data = null; this.change = null; this.timer = null;
     if (start) this.enter(start, null);
   }
-  get scene() { return this.scenes[this.name]; }
+  get scene() { return this.entry?.scene; }
   is(...names) { return names.includes(this.name) || (this.change && names.includes(this.change.to)); }
   /** Changes to another scene. fade: seconds for the change (0 = instant). */
   go(name, { fade = this.fadeTime, data = null } = {}) {
@@ -90,9 +92,28 @@ export class Scenes {
   /** Changes scene after this many seconds (in the scene; it pauses with the game). */
   after(sec, name, opts) { this.timer = { at: this.time + sec, name, opts }; return this; }
   enter(name, data) {
-    this.scene?.exit?.(this);
+    this.leave();
     this.prev = this.name; this.name = name; this.time = 0; this.data = data;
-    this.scene.enter?.(this, data);
+    const spec = this.scenes[name];
+    // The entry, rather than the scene definition, owns subscriptions. Two games
+    // may use the same table of scene callbacks at the same time.
+    const entry = this.entry = createInstance(this, (value, onRelease) => ({
+      scene: typeof spec === 'function' ? recipeValue(spec(value, onRelease)) : spec,
+    }), data);
+    try { duringInstance(entry, () => this.scene.enter?.(this, data)); }
+    catch (e) { dropInstance(entry); if (this.entry === entry) this.entry = null; throw e; }
+  }
+  leave() {
+    const entry = this.entry;
+    if (!entry) return;
+    try { duringInstance(entry, () => entry.scene.exit?.(this)); }
+    finally { dropInstance(entry); this.entry = null; }
+  }
+  /** Leave the current scene and remove pending timers and transitions. */
+  clear() {
+    this.leave();
+    this.name = this.data = this.change = this.timer = null;
+    this.time = 0;
   }
   get changing() { return !!this.change; }
   get progress() { return this.change ? Math.min(1, this.change.t / this.change.fade) : 0; }
@@ -107,12 +128,20 @@ export class Scenes {
     }
     this.time += dt;
     if (this.timer && this.time >= this.timer.at) { const t = this.timer; this.timer = null; this.go(t.name, t.opts); }
-    this.scene?.update?.(dt, this);
+    const entry = this.entry;
+    if (entry?.scene.update) duringInstance(entry, () => entry.scene.update(dt, this));
     return this;
   }
-  draw(c, ...rest) { this.scene?.draw?.(c, this, ...rest); return this; }
+  draw(c, ...rest) {
+    const entry = this.entry;
+    if (entry?.scene.draw) duringInstance(entry, () => entry.scene.draw(c, this, ...rest));
+    return this;
+  }
   /** Passes input to the current scene's down/move/up/key, if it has them. */
-  input(kind, ...args) { const f = this.scene?.[kind]; if (typeof f === 'function') return f.apply(this.scene, [...args, this]); }
+  input(kind, ...args) {
+    const entry = this.entry, fn = entry?.scene[kind];
+    if (typeof fn === 'function') return duringInstance(entry, () => fn.apply(entry.scene, [...args, this]));
+  }
 }
 
 export class Levels {

@@ -606,7 +606,11 @@ export class World3D {
     this.joints = this.joints.filter(j => j.a !== t && j.b !== t);
     this.world.removeRigidBody(t.body);
     this.bodies = this.bodies.filter(x => x !== t); this.movers = this.movers.filter(x => x !== t);
-    if (t instanceof Rider) { this.riders = this.riders.filter(x => x !== t); try { this.world.removeCharacterController(t.ctl); } catch (_) { /* already gone */ } }
+    if (t instanceof Rider) this.riders = this.riders.filter(x => x !== t);
+    if ((t instanceof Mover || t instanceof Rider) && t.ctl) {
+      try { this.world.removeCharacterController(t.ctl); } catch (_) { /* already gone */ }
+      t.ctl = null;
+    }
   }
   clear() { for (const d of [...this.dolls]) d.remove(); for (const t of [...this.bodies, ...this.movers, ...this.riders]) this.remove(t); }
 

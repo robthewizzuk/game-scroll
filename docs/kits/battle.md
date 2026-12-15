@@ -126,14 +126,11 @@ didn't fit; `take`, `count`, `has`; `move(from, to, n)` merges or swaps, and equ
 
 1 game uses it (`node scripts/examples.mjs gs.battle` lists them). The shortest:
 
-`src/games/critter-quest.js` (Critter Quest, Advance · RPG, 1254 lines):
+`src/games/critter-quest.js` (Critter Quest, Advance · RPG, 1293 lines):
 
 ```js
 const { Typewriter } = gs.story;
 const { Fighter, Battle, Bag, Opponent, gainXp, xpFor, loot } = gs.battle;
-// …
-const hex = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
-const toHex = a => '#' + a.map(v => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('');
 // …
   });
   const opp = new Opponent(api, { skill: .5 });    // Tiny Brains: plays turns ahead and learns how this player fights
@@ -148,6 +145,9 @@ const toHex = a => '#' + a.map(v => clamp(Math.round(v), 0, 255).toString(16).pa
     quests.on('end', id => { addScore(4); banner = { txt: 'QUEST DONE: ' + quests.table[id].name, l: 2.6, quest: true }; sounds.fanfare(); haptic('suc
     quests.on('reward', (id, r) => { if (r.jars) bag.add('jar', r.jars); if (r.berries) bag.add('berry', r.berries); if (r.gold) bag.add('gold', r.gol
 // …
-    vis = new Map(); shownHp = new Map(); press = null; path = null; stick.release();
-    fight = new Battle([[lead()], [foes[0]]], { types: TYPES });
+      party: party.map(f => ({ sp: f.sp, level: f.level, hp: f.hp, maxHp: f.maxHp, atk: f.atk, def: f.def, spd: f.spd, xp: f.xp, learn: (f.learn || []
+      bag: { jar: bag.count('jar'), gold: bag.count('gold'), berry: bag.count('berry') },
+// …
+    if (!party.some(f => f.alive)) for (const f of party) f.hp = f.maxHp;
+    bag = new Bag({ jar: { name: 'JAR' }, gold: { name: 'GOLD JAR' }, berry: { name: 'BERRY', heal: 20 } });
 ```

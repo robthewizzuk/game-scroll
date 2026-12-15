@@ -167,6 +167,58 @@ const early = o => { const g = graph(o); return { ...g, salt: o?.salt, generate:
   assert.equal(TEXT_STATS.unfit, u + 1, 'even a skipped field disappearing rules out replay');
   assert.equal(reads, 0, 'bookkeeping values are never copied into a snapshot');
 }
+// Three's common node prefix can be stored once. Changed or missing fields in it still count.
+{
+  class Op {
+    constructor(assignable, label) {
+      Object.assign(this, { nodeType: null, updateType: 'none', updateBeforeType: 'none', updateAfterType: 'none',
+        name: '', global: false, parents: false, assignable, isNode: true, type: 'OperatorNode', op: label });
+    }
+  }
+  const make = (assignable, label, change) => {
+    const node = new Op(assignable, label);
+    const b = new Builder({ nodes: [node], generate() { change(node); } });
+    return { node, b };
+  };
+  for (const assignable of [true, false]) {
+    const first = make(assignable, '*', n => { n.name = 'tint'; n.assignable = !assignable; n.op = '+'; });
+    first.b.build();
+    const replay = make(assignable, '*', () => assert.fail('expected a replay'));
+    replay.b.build();
+    assert.deepEqual(replay.node, first.node, 'replay restores changes in the prefix and the remaining fields');
+  }
+  const fp = extra => { const { b, node } = make(true, '-', () => {}); Object.assign(node, extra); b._stages(); return _t.print(b)[0]; };
+  for (const extra of [{ assignable: false }, { global: true }, { name: 'lit' }, { nodeType: 'int' }, { parents: true }, { op: '/' }])
+    assert.notEqual(fp({}), fp(extra), 'a different prefix or tail still changes the fingerprint');
+  assert.equal(fp({ isInspectorNode: true }), fp({ isInspectorNode: true, name: 'light 42' }), 'the inspector label is still ignored');
+  const unfit = TEXT_STATS.unfit;
+  make(false, 'missing', n => { delete n.parents; }).b.build();
+  assert.equal(TEXT_STATS.unfit, unfit + 1, 'losing a prefix field rules out replay');
+}
+// Two merged prop pools can use identical WGSL while keeping entirely separate GPU buffers.
+{
+  const pool = (count, { access = 'readOnly', merged = true, storage = true, side = 0, key = 'gsMerged' } = {}) => {
+    const value = { isBufferAttribute: true, isStorageBufferAttribute: storage, itemSize: 4, array: new Float32Array(count * 4) };
+    const n = N('StorageBufferNode', { isInputNode: true, isStorageBufferNode: storage, value, access, bufferCount: count });
+    const b = new Builder({ nodes: [n], generate(builder) { builder.getUniformFromNode(n, 'vec4', 'vertex'); } },
+      { type: 'MeshStandardMaterial', side, shadowSide: count === 8 ? 2 : null, emissiveIntensity: count === 8 ? 0 : 1,
+        positionNode: n, setupPosition() {}, customProgramCacheKey() { return 'base|' + key + count + '|gsair'; } });
+    b.object.userData = { gsMerged: merged };
+    return b;
+  };
+  const a = pool(8).build(), w = writes, b = await pool(16).buildAsync();
+  assert.equal(writes, w, 'the second pool reused the first colour shader text');
+  assert.equal(b.uniforms.made[0].node.value.array.length, 64);
+  assert.notEqual(a.uniforms.made[0].node.value, b.uniforms.made[0].node.value, 'the new pool has its own live bindings');
+  const fp = b => { b._stages(); return _t.print(b)[0]; };
+  assert.notEqual(fp(pool(0)), fp(pool(8)), 'zero changes storage node identity');
+  assert.notEqual(fp(pool(8, { side: 2 })), fp(pool(8)), 'the visible side is still a shader switch');
+  for (const opts of [{ merged: false }, { access: 'readWrite' }, { storage: false }, { key: 'other' }])
+    assert.notEqual(fp(pool(16, opts)), fp(pool(32, opts)), 'other shaders do not inherit pool capacity sharing');
+  TEXTS.poolTexts = false;
+  assert.notEqual(fp(pool(8)), fp(pool(32)), 'pool sharing can be turned off');
+  TEXTS.poolTexts = true;
+}
 // values with no name in a block many shaders share are laid out by their ids: the order of the ids is in the
 // fingerprint (two lights met the other way round: another text), the ids themselves are not
 {
@@ -192,6 +244,102 @@ const early = o => { const g = graph(o); return { ...g, salt: o?.salt, generate:
   assert.notEqual(fpOf([lamp()], [sun]), fpOf([lamp()], [sun, L('SpotLight', { castShadow: true })]), 'a shadowed light more: another');
   assert.notEqual(fpOf([lamp()], [sun]), fpOf([], [sun]), 'no lamps at all: another');
 }
+// Only the values Three fills per frame can change without changing the shader.
+{
+  const { Color, DirectionalLight, Vector2 } = await import('three');
+  const fp = n => {
+    const g = graph({ k: 45 }); g.nodes.unshift(n);
+    const b = new Builder(g); b._stages(); return _t.print(b)[0];
+  };
+  const dir = (r, gain = 1, updateType = 'frame') => {
+    const color = new Color(r, .8, .2);
+    const aNode = N('UniformNode', { isUniformNode: true, isInputNode: true, value: color });
+    const bNode = N('ConstNode', { isConstNode: true, isInputNode: true, value: gain });
+    const colorNode = N('OperatorNode', { op: '*', aNode, bNode });
+    return N('DirectionalLightNode', { isAnalyticLightNode: true, light: new DirectionalLight(), color, colorNode, updateType });
+  };
+  assert.equal(fp(dir(.25)), fp(dir(.75)), 'sun colour is current frame data');
+  assert.notEqual(fp(dir(.25)), fp(dir(.25, 2)), 'constants in the sun graph are still code');
+  const shadow = dir(.25); shadow.light.castShadow = true;
+  assert.notEqual(fp(dir(.25)), fp(shadow), 'shadow switches are still code');
+  assert.notEqual(fp(dir(.25, 1, 'none')), fp(dir(.75, 1, 'none')), 'leave other update modes alone');
+  const grid = (x, o = {}) => N('LightsNode', {
+    isClusteredLightsNode: true, tileSize: 16, _isWebGLBackend: false, _bufferSize: new Vector2(x, 256),
+    _gridDimensions: N('UniformNode', { isUniformNode: true, isInputNode: true, value: new Vector2(x / 16, 16) }),
+    _compute: N('ComputeNode', { isComputeNode: true, count: x }), _lightIndexes: N('StorageBufferNode', { bufferCount: 512 }),
+    ...o
+  });
+  assert.equal(fp(grid(128)), fp(grid(256)), 'a resize within the same grid storage reuses the material text');
+  for (const opts of [{ tileSize: 8 }, { _lightIndexes: N('StorageBufferNode', { bufferCount: 1024 }) }, { _compute: null }])
+    assert.notEqual(fp(grid(128)), fp(grid(128, opts)), 'grid layout and storage are still part of the fingerprint');
+  for (const opts of [{ _isWebGLBackend: true }, { _gridDimensions: null }])
+    assert.notEqual(fp(grid(128, opts)), fp(grid(256, opts)), 'only the known WebGPU grid qualifies');
+  TEXTS.liveLights = false;
+  assert.notEqual(fp(grid(128)), fp(grid(256)));
+  assert.notEqual(fp(dir(.25)), fp(dir(.75)));
+  TEXTS.liveLights = true;
+}
+// A shadow pass can finish while an async material build yields. Its temporary
+// flags must never become assignments in a retained shader (Long Shadow).
+{
+  const { splitShadowNode } = await import('../../src/kit/hd3d-gpu.js');
+  const { DirectionalLight } = await import('three/webgpu');
+  const scene = draw => {
+    const g = graph({ k: 46 }), shadow = splitShadowNode(new DirectionalLight());
+    g.nodes.unshift(shadow);
+    return { ...g, analyze() {
+      if (!draw) return;
+      shadow.gsKeep = shadow.gsPart = true;
+      shadow.gsKeep = shadow.gsPart = false;
+    } };
+  };
+  const { audits, wrong, kept } = TEXT_STATS;
+  await new Builder(scene(true)).buildAsync();
+  assert.equal(TEXT_STATS.kept, kept + 1);
+  TEXTS.verify = true;
+  await new Builder(scene(false)).buildAsync();
+  TEXTS.verify = false;
+  assert.equal(TEXT_STATS.audits, audits + 1);
+  assert.equal(TEXT_STATS.wrong, wrong, 'a frame arriving between stages leaves the same state');
+}
+// Three shares the scene's directional light across materials. Exercise its
+// actual setup call while a previously set-up material waits for generation.
+{
+  const { DirectionalLight, DirectionalLightNode } = await import('three/webgpu');
+  const { splitShadowNode } = await import('../../src/kit/hd3d-gpu.js');
+  const scene = (receive, other, k) => {
+    const g = graph({ k }), light = new DirectionalLight();
+    light.castShadow = true; light.shadow.shadowNode = splitShadowNode(light);
+    const node = new DirectionalLightNode(light);
+    const setup = receiveShadow => node.setup({ renderer: { shadowMap: { enabled: true } },
+      object: { receiveShadow }, context: {}, lightsNode: { setupDirectLight() {} } });
+    setup(true); setup(receive);
+    g.nodes.unshift(node);
+    return { ...g, node, analyze() {
+      if (other === 'new') node.colorNode = N('OperatorNode');
+      else if (other === 'changed') { setup(!receive); node.baseColorNode = N('UniformNode'); }
+      else if (other) setup(!receive);
+    } };
+  };
+  for (const receive of [true, false]) {
+    const k = receive ? 47 : 48, { kept, audits, wrong, hits } = TEXT_STATS;
+    await new Builder(scene(receive, false, k)).buildAsync();
+    assert.equal(TEXT_STATS.kept, kept + 1);
+    TEXTS.verify = true;
+    await new Builder(scene(receive, true, k)).buildAsync();
+    TEXTS.verify = false;
+    assert.equal(TEXT_STATS.audits, audits + 1);
+    assert.equal(TEXT_STATS.wrong, wrong, 'another material selecting its own colour cannot invalidate this shader');
+    const again = scene(receive, false, k), selected = again.node.colorNode;
+    await new Builder(again).buildAsync();
+    assert.equal(TEXT_STATS.hits, hits + 1);
+    assert.equal(again.node.colorNode, selected, 'a replay never switches the light to the other material');
+  }
+  const before = TEXT_STATS.unfit;
+  await new Builder(scene(true, 'new', 49)).buildAsync();
+  await new Builder(scene(false, 'changed', 50)).buildAsync();
+  assert.equal(TEXT_STATS.unfit, before + 2, 'a new selection or graph is still unsafe to replay');
+}
 // a builder of a renderer the store was not given (the Classic Console one shares three's builder): three's own, untouched
 {
   const was = TEXT_STATS.builds, other = new Builder(early()); other.renderer = { getRenderTarget: () => null, getMRT: () => null, backend: {} };
@@ -214,6 +362,14 @@ const early = o => { const g = graph(o); return { ...g, salt: o?.salt, generate:
   assert.equal(writes, w + 1, 'written again'); assert.equal(TEXT_STATS.audits, was.audits + 1); assert.equal(TEXT_STATS.wrong, was.wrong, 'and the same');
   new Builder(early({ salt: '!' })).build();   // (the same parts, another text: something the fingerprint cannot see)
   assert.equal(TEXT_STATS.wrong, was.wrong + 1, 'a text that differs is counted'); assert.match(TEXT_STATS.why.join(), /fragment text differs/); assert.equal(TEXT_STATS.off, '', 'the check only counts');
+  const changed = value => {
+    const g = graph({ k: 53 });
+    new Builder({ ...g, generate: () => { g.map.stamp = value; } }).build();
+  };
+  changed('initial'); changed('different'); changed(N('UniformNode'));
+  assert.equal(TEXT_STATS.wrong, was.wrong + 3);
+  assert.match(TEXT_STATS.why.join(), /nodes differs \(TextureNode.stamp\)/);
+  assert.match(TEXT_STATS.why.join(), /no longer fits a replay \(TextureNode.stamp was given a node\)/);
   TEXTS.verify = false;
 }
 // in the app, one kept text in TEXTS.audit is checked that way, and one difference turns the store off

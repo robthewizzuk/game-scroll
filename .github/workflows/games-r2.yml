@@ -8,13 +8,13 @@
 # Actions) holding a Cloudflare API token with "Workers R2 Storage: Edit" on this account.
 #
 # Game files are named by their content hash, so they never change once uploaded and are cached
-# forever; only manifest.json (the catalogue) is re-uploaded every run, with a short cache time.
+# forever. The catalogues are re-uploaded every run with a short cache time.
 name: Games (Cloudflare R2)
 
 on:
   push:
     branches: [main]
-    paths: ['src/**', 'scripts/build-games.mjs', 'scripts/fetch-ml.mjs', 'scripts/talk-pack.mjs', 'scripts/sign-catalogue.mjs', 'store/app-update.json', '.env', '.github/workflows/games-r2.yml']
+    paths: ['src/**', 'scripts/build-games.mjs', 'scripts/lib/game-source.mjs', 'scripts/lib/release-catalogue.mjs', 'scripts/verify-catalogue.mjs', 'scripts/fetch-ml.mjs', 'scripts/talk-pack.mjs', 'scripts/sign-catalogue.mjs', 'store/app-update.json', '.env', '.env.production', 'package.json', 'package-lock.json', '.nvmrc', '.github/workflows/games-r2.yml']
   workflow_dispatch:
 
 permissions:
@@ -57,16 +57,9 @@ jobs:
       - name: Sign the catalogue
         env:
           CATALOGUE_SIGNING_KEY: ${{ secrets.CATALOGUE_SIGNING_KEY }}
-        run: |
-          pub=$(grep -E '^VITE_CATALOGUE_KEY=' .env | cut -d= -f2- | tr -d '[:space:]' || true)
-          if [ -z "$CATALOGUE_SIGNING_KEY" ]; then
-            if [ -n "$pub" ]; then echo "::error::.env has VITE_CATALOGUE_KEY but the CATALOGUE_SIGNING_KEY secret is missing, so apps would get no new games."; exit 1; fi
-            echo "::warning::No CATALOGUE_SIGNING_KEY secret yet: publishing the unsigned catalogue only (see docs/catalogue-signing.md)."
-            exit 0
-          fi
-          EXPECT_PUBKEY="$pub" node scripts/sign-catalogue.mjs dist-games
+        run: node scripts/sign-catalogue.mjs dist-games --release
 
-      - name: Check the token is set
+      - name: Check R2 publisher authentication is configured
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
@@ -108,14 +101,13 @@ jobs:
           done
           # Catalogue last, so it never points at a file that isn't uploaded yet. catalogue.json is the
           # signed one the app reads; manifest.json stays for older app builds and the API Worker.
+          node ../scripts/verify-catalogue.mjs . "$PUBLIC_URL" --before-publish --summary
           if [ -f catalogue.json ]; then put catalogue.json catalogue.json "application/json" "public, max-age=60"; fi
           put manifest.json manifest.json "application/json" "public, max-age=60"
-          echo "Uploaded $up new game files ($same unchanged) and the catalogue." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "R2 accepted $up new game files ($same unchanged) and the catalogue." | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Check the catalogue is live
-        run: |
-          sleep 5
-          curl -fsS "$PUBLIC_URL/manifest.json" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const m=JSON.parse(s);console.log(m.games.length+' games in the live catalogue')})"
+        run: node scripts/verify-catalogue.mjs dist-games "$PUBLIC_URL" --summary
 
       - name: Show how a game file is cached
         run: |

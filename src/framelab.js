@@ -52,6 +52,7 @@ import { screen } from './kit/screenrate.js';
 import { webgpu, gpuPick, setGpuPick, prepareGPU, gpuName, glStats } from './kit/gpu.js';
 import { BUILD } from './perf.js';
 import { store } from './util.js';
+import { playTraces, playLine } from './first-play.js';
 import { PROF, take, builtSince } from './kit/prof.js';
 import { NOWAIT_STATS } from './kit/nowait.js';
 
@@ -306,9 +307,19 @@ function config(s) {
     backend: hd ? i.backend : d?.era === 'console' ? 'webgl' : '2d', tier: hd ? HD.name : null, res: hd ? HD.res : null,
     rw: hd ? i.rw : s?.canvas?.width, rh: hd ? i.rh : s?.canvas?.height, ow: hd ? i.ow : s?.canvas?.width, oh: hd ? i.oh : s?.canvas?.height,
     upscaler: hd ? i.upscaled || 'off' : null, subgroups: hd && i.backend === 'webgpu' ? i.subgroups || null : null, fx: hd ? fxText() : '', lite: !!s?.lite,
+    lighting: hd && i.backend === 'webgpu' ? bounceLine(i) : '',
     rates: screen.rates.join('/'), asked: screen.want, lifted: screen.lifted,
     view: `${innerWidth}x${innerHeight}@${devicePixelRatio}`, form: Math.min(innerWidth, innerHeight) >= 600 ? 'wide' : 'phone',
   };
+}
+
+function bounceLine(i) {
+  const g = i.ssgi, b = i.bounce, s = i.surfaceLight;
+  if (g) return `SSGI · ${g.w}×${g.h} · ${g.taps} samples per pixel · ${g.samples} samples per draw · ${Math.ceil(g.bytes / 1024)} KiB in small targets · ${g.packed ? 'shared normals' : Math.ceil(g.albedoBytes / 1024) + ' KiB albedo'}`;
+  if (s?.patches) return `Surface light · ${s.patches} patches · ${s.bytes} B in light maps · ${Math.ceil(s.linkBytes / 1024)} KiB in links · ${s.updates} updates · ${s.updateMs.toFixed(2)} ms last update`;
+  if (b?.held) return `Stored light · ${b.probes} probes · ${b.totalRays} rays used · 0 rays per draw`;
+  if (b?.on) return `${b.kind} light · ${b.probes} probes · ${b.rays} rays per draw · ${b.round} draws per round`;
+  return i.cascades ? 'Screen-space radiance cascades' : '';
 }
 
 /* ---------- pictures ---------- */
@@ -471,7 +482,7 @@ const CHECKS = {
   half: { title: 'Half precision check', name: 'Half check', key: 'half', off: 'full', on: 'half', can: halfCan, no: () => PAIRS.half.no, says: () => HD.info.half,
     note: 'in half: GSSR\'s upscale, the sharp picture reads (GSSR), smoke and fire, the grade and sun glare' },
   spread: { title: 'Spread check', name: 'Spread check', key: 'spread', off: 'every sample', on: 'spread', can: spreadCan, no: () => PAIRS.spread.no, says: () => 'spread: ' + (HD.info.spread || 'none'),
-    note: 'spread over frames: ambient occlusion (a part of its directions a frame), volumetric light (a third of its steps) and bounce light (one slice at half size), the frames before filling in' },
+    note: 'Each frame uses a share of the ambient occlusion directions, a third of the volumetric steps and eight screen bounce samples per gather pixel. Earlier frames fill in the rest.' },
   clouds: { title: 'Clouds check', name: 'Clouds check', key: 'clouds', off: 'painted', on: 'marched', can: cloudsCan, no: () => 'Marched clouds need WebGPU, a tier with ambient occlusion (high or ultra) and a game whose sky has clouds, so there is nothing to compare.', says: () => 'sky: ' + (HD.info.sky || 'as before'),
     note: 'marched: the clouds at a quarter of the pixels, filled in from the frames before, and their shadow a few times a second' },
   subgroups: { title: 'Subgroups check', name: 'Subgroups check', key: 'subgroups', off: 'plain', on: 'subgroups', can: subgroupsCan, no: () => 'Subgroups need WebGPU and a graphics chip that has them (Android Chrome 144 or later; not iPhones yet), so there is nothing to compare.', says: () => 'subgroups: ' + (HD.info.subgroups || 'off'),
@@ -621,6 +632,7 @@ export function summary(R = lastRec) {
     c.tier ? `${c.backend} · ${c.tier} · 3D ${c.rw}x${c.rh} → ${c.ow}x${c.oh} (${c.ow ? Math.round(100 * c.rw / c.ow) : '?'}%) · upscaler ${UPN[c.upscaler] || c.upscaler}${c.fx ? ` · effects smaller: ${c.fx}` : ''}${c1.tier !== c.tier || c1.rw !== c.rw || c1.fx !== c.fx ? ` · ended ${c1.tier} 3D ${c1.rw}x${c1.rh}${c1.fx ? ` (smaller: ${c1.fx})` : ''}` : ''}` : `${c.backend} · canvas ${c.rw}x${c.rh}${c.lite ? ' (eased)' : ''}`,
     `screen ${c.hz} Hz${c.rates ? ` (offers ${c.rates}, asked ${c.asked || 'none'})` : ''} · game ${c.fps} fps · phone class ${c.cls} · ${c.gpu || 'gpu ?'}`,
     m ? `avg ${m.fps.toFixed(1)} fps · 1% low ${m.low1.toFixed(0)} · 0.1% low ${m.low01 ? m.low01.toFixed(0) : '–'} · worst ${m.worst.toFixed(0)} ms · pacing ${(m.pacing * 100).toFixed(0)}% on the beat · ${m.stutters} stutters (${(m.stutters / Math.max(1, m.secs)).toFixed(2)}/s) · ${m.skipped} refreshes skipped${fz.length ? ` · ${fz.length} freeze${fz.length > 1 ? 's' : ''} of ${PAUSE_GAP} ms or more (worst ${Math.max(...fz.map(e => e.ms)).toFixed(0)} ms; not in the numbers before)` : ''}` : 'not enough frames in play',
+    ...(c.lighting ? [c.lighting] : []),
     cpuLine(R),
     sysLine(R),
     chipLine(R),
@@ -710,7 +722,8 @@ const phoneLabel = () => model || (navigator.userAgentData?.platform || navigato
 function reportData(R = lastRec) {
   const all = shots.map(s => ({ kind: s.kind, title: s.title, game: s.game, notes: s.notes, images: s.images.filter(i => i.cv).map(i => ({ label: i.label, url: toURL(i.cv) })), heat: s.heat ? { url: toURL(s.heat.cv), boxes: s.heat.boxes } : null }));
   return {
-    made: new Date().toISOString(), build: BUILD, phone: phoneLabel(), platform: Capacitor.getPlatform(), ua: navigator.userAgent, summary: summary(R),
+    starts: playTraces(),
+    made: new Date().toISOString(), build: BUILD, phone: phoneLabel(), platform: Capacitor.getPlatform(), ua: navigator.userAgent, summary: [summary(R), ...playTraces().slice(-5).map(playLine)].filter(Boolean).join('\n'),
     rec: R ? { game: R.game, title: R.title, at: R.at, secs: ((R.t1 || performance.now()) - R.t0) / 1000, cfg: R.cfg, rows: R.rows, sys: R.sys, sysN: R.sysN, chip: R.chip, chipN: R.chipN, draws: R.draws, events: R.events, samples: R.samples.map(s => ({ ...s, t: r2(s.t - R.t0) })), stats: measure(recRows(R), R.cfg[0]?.hz || 60), steps: R.steps || null, off: R.off || null } : null,
     shots: all,
   };
@@ -748,7 +761,7 @@ else{const row=$('<div class="row">'+s.images.map(i=>'<figure><img src="'+i.url+
 <\/script></body></html>`;
 }
 async function shareReport() {
-  const data = reportData(); if (!data.rec && !data.shots.length) return UI.flash('Nothing to report yet: Rec, or take an A/B or a Shimmer check first.');
+  const data = reportData(); if (!data.rec && !data.shots.length && !data.starts.length) return UI.flash('Nothing to report yet: Rec, or take an A/B or a Shimmer check first.');
   UI.busy('Making the report…'); await new Promise(r => setTimeout(r, 20));
   const html = reportHTML(data), name = `framelab-${(data.rec?.game || data.shots[0]?.game || 'app')}-${data.made.slice(0, 19).replace(/[:T]/g, '-')}.html`;
   try {
@@ -874,6 +887,7 @@ function text(now) {
   } else if (s) {
     L.push(`${cfg.backend} canvas ${s.canvas.width}×${s.canvas.height}${s.lite ? ' (eased: phone fell behind)' : ''} · CPU upd ${r2(last.upd)} draw ${r2(last.drw)} ms`);
   }
+  if (s?.attempt) L.push(playLine(s.attempt));
   if (SYS.size) L.push(`CPU by part (ms a frame): ${partsText([...SYS])}`);
   if (smp) L.push(`heat ${['cool', 'warm', 'hot'][smp.heat] || '?'}${smp.headroom != null && smp.headroom >= 0 ? ` hr ${smp.headroom.toFixed(2)}` : ''}${smp.saving ? ' saving' : ''} · CPU speed ${Math.round(smp.cpu * 100)}% · battery ${Math.round(smp.level * 100)}%${smp.charging ? '+' : ''}${smp.heap ? ` · heap ${smp.heap} MB` : ''} · memory ${MEM[smp.mem] || '?'}${smp.free != null ? ` ${gb(smp.free)} free` : ''}`);
   if (smp && (smp.w != null || (smp.headroom != null && smp.headroom >= 0) || hint.on)) {

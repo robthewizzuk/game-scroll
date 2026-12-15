@@ -5,6 +5,7 @@ import { init, exportNavMesh } from 'recast-navigation';
 import { generateSoloNavMesh } from 'recast-navigation/generators';
 
 const ready = init();
+self.onmessageerror = () => self.postMessage({ error: 'worker could not read job' });
 self.onmessage = async e => {
   const { id, data } = e.data;
   try {

@@ -16,6 +16,8 @@
 // to catch up; 0 = locked on), lead (seconds of look-ahead by the target's vx, vy), zoom, bounds
 // [x, y, w, h] (the level: the camera never shows outside it), pixel (round to whole pixels).
 
+export { FrameGuide } from './frame-guide.js';
+
 export class Camera2D {
   constructor(w, h, { deadzone = [0, 0], lag = .12, lead = 0, zoom = 1, bounds = null, pixel = false, x, y } = {}) {
     Object.assign(this, { w, h, deadzone, lag, lead, zoom, bounds, pixel });

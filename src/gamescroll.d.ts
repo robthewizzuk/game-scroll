@@ -21,14 +21,15 @@ export interface GameApi {
   win(): void;
   /** Does the player own this shop item? */
   has(itemId: string): boolean;
-  /** Saves up to 8 KB of JSON for this game; it follows the player to a new phone (cloud save). False if it wasn't saved (too big, or a newer version of the game saved last). */
+  /** Accept up to 8192 UTF-8 bytes of JSON for this game. True means accepted this session. Local durability and cloud sync can still be pending. False for invalid, unreadable or incompatible saves. */
   save(data: unknown): boolean;
   /** A fresh copy of what save() kept, or `fallback` when there's nothing saved. */
   load(fallback?: unknown): Loose;
-  clearSave(): void;
+  /** Versioned clears protect newer data and retain the save schema. Older apps omit the marker. */
+  clearSave: { (): void; readonly versioned?: true };
   /**
-   * A second, larger save that stays on this phone: up to 512 KB of JSON, for big things that wouldn't be missed on a
-   * new phone (a built world, drawings, recorded runs). False if it wasn't saved (too big, or a newer version saved last).
+   * Accept up to 524288 UTF-8 bytes of JSON for this phone. True means accepted this session. The write is asynchronous.
+   * Load the slot in make() or reset() first. An unread or incompatible slot is protected.
    */
   saveLocal(data: unknown): boolean;
   /** The phone-only save, or `fallback`. Call it in make() or reset(): the first read takes a moment, and the app waits for it there ("Loading…"). */
@@ -57,9 +58,16 @@ export interface Game {
   update(dt: number): void;
   /** Draw the whole frame in w × h game units. alpha (fixed-tick games): how far between the last two ticks, 0..1; else 1. */
   draw(c: Ctx, alpha?: number): void;
-  down?(x: number, y: number, id: number): void;
+  /** Returning false tells the host that this press was ignored. */
+  down?(x: number, y: number, id: number): boolean | void;
   move?(x: number, y: number, pressed: boolean, id: number): void;
-  up?(x: number, y: number, id: number): void;
+  up?(x: number, y: number, id: number): boolean | void;
+  /** Drop one interrupted pointer, or all held input if no id is supplied. Never commit a turn here. */
+  cancel?(id?: number): void;
+  /** Optional named input state for the inspector and replay tools. */
+  actions?: ActionMap | null;
+  /** Optional named controls, localised labels and status for the active canvas. */
+  hud?: Hud | null;
   /** Desktop keys and controllers. */
   key?(k: string, isDown: boolean): void;
   /** Effects that keep playing behind the game-over screen. */
@@ -67,6 +75,12 @@ export interface Game {
   /** Fluid games (with maxW / maxH): the new size. */
   resize?(w: number, h: number): void;
   debug?(c: Ctx): void;
+  /** Small, read-only observations for the maker inspector and play checks. Keep player and save data out. */
+  inspect?(): Record<string, unknown>;
+  /** Safe numeric or boolean observations (or small numeric arrays) from inspect() to compare in maker replays. */
+  replayFields?: string[];
+  /** Optional single-room mode after reset(). The previous best is visual only and measured in seconds. */
+  challenge?(route: { room: number; rules: number; ghost?: Ghost | null; best?: number | null }): void;
   pause?(): void;
   resume?(): void;
   /** Hot reload (npm run dev): what to carry over to the new code. Return plain data. */
@@ -103,6 +117,8 @@ export interface GameDef {
   h: number;
   /** Fixed game tick: update(1/tick) runs a whole number of times per frame on every screen rate (true = 60). */
   tick?: number | boolean;
+  /** Opt in to a local daily route. Increment rules if the challenge changes. */
+  dailyRoute?: { rules: number; rooms: number };
   maxW?: number;
   maxH?: number;
   retro?: boolean;
@@ -185,6 +201,13 @@ export interface ComposedTune {
 /** A station for gs.sound Radio. talk: 0..1, how chatty. dj.take: which of the phone's voices of that kind. sign: catch phrases. */
 export interface RadioStation { name: string; freq?: string; mood?: MusicMood; style?: MusicStyle; set?: MusicSet; voices?: Record<string, VoiceName | KitName | 'chip'>; tagline?: string; talk?: number;
   dj?: { name: string; voice?: 'woman' | 'man'; take?: number; pitch?: number; rate?: number; persona?: string; sign?: string[] }; [k: string]: Loose }
+export interface MixPreset {
+  volume?: Record<string, number>;
+  room?: 'none' | 'room' | 'hall' | 'cave' | 'pipe' | { reverb?: number; size?: number; echo?: number; delay?: number };
+  place?: { tail?: number; wet?: number; echo?: number; delay?: number } | null;
+  muffle?: number;
+  voices?: number;
+}
 export interface SoundPart {
   /** One beep: frequency, duration (s), wave, volume, pitch slide (Hz). */
   sfx(f?: number, d?: number, type?: OscillatorType, vol?: number, slide?: number): void;
@@ -344,6 +367,10 @@ export interface SoundPart {
   delay(): number;
   /** Channels ('sfx', 'music', 'voice' or your own), ducking, room echo and muffle. Reset when the round ends. */
   mixer: {
+    /** Override only the named settings. Call the returned function to restore them in any order. */
+    push(preset: MixPreset, fade?: number): (fadeBack?: number) => boolean;
+    /** A detached copy of effective game settings. Master volume and mute stay with the player. */
+    settings(): Required<MixPreset>;
     volume(name: string, v: number, fade?: number): Loose;
     duck(name?: string, to?: number, hold?: number, back?: number): Loose;
     room(r?: 'none' | 'room' | 'hall' | 'cave' | 'pipe' | { reverb?: number; size?: number; echo?: number; delay?: number }): Loose;
@@ -644,8 +671,42 @@ export declare class Feel {
   play(zzfxParams: number[], buzz?: HapticKind): this;
 }
 
-interface Control { wants(x: number, y: number): boolean; release(): void; down(x: number, y: number, id?: number): boolean; move(x: number, y: number, pressed: boolean, id?: number): boolean; up(x: number, y: number, id?: number): boolean; draw(c: Ctx, o?: Loose): void }
+interface Control { wants(x: number, y: number): boolean; release(): void; cancel(id?: number): void; down(x: number, y: number, id?: number): boolean; move(x: number, y: number, pressed: boolean, id?: number): boolean; up(x: number, y: number, id?: number): boolean; draw(c: Ctx, o?: Loose): void }
+type ActionKeys = string | string[];
+export interface ActionBinding {
+  /** Defaults to 'game'. Use '*' for every context. */
+  context?: string | string[];
+  touch?: Control;
+  keys?: ActionKeys | { left?: ActionKeys; right?: ActionKeys; up?: ActionKeys; down?: ActionKeys };
+  pad?: 'leftStick' | 'rightStick' | 'lt' | 'rt' | 'a' | 'b' | 'x' | 'y' | 'l' | 'r' | 'start' | 'select' | 'up' | 'down' | 'left' | 'right' | 'ls' | 'rs';
+  /** A named entry supplied in the third argument of update(). */
+  motion?: string;
+}
+export interface ActionState { held: boolean; pressed: boolean; released: boolean; cancelled: boolean; seconds: number; x: number; y: number }
+export interface ActionMap {
+  readonly context: string;
+  setContext(name: string): void;
+  bind(name: string, binding: ActionBinding): this;
+  down(x: number, y: number, id?: number): boolean;
+  move(x: number, y: number, pressed: boolean, id?: number): boolean;
+  up(x: number, y: number, id?: number): boolean;
+  key(key: string, down: boolean): boolean;
+  /** Capture a custom hit area or drag. */
+  claim(name: string, id?: number): boolean;
+  setAxis(id: number, x: number, y: number): boolean;
+  cancel(id?: number): void;
+  reset(): void;
+  update(dt: number, pad?: PadState | null, motion?: Record<string, boolean | number | XY> | null): void;
+  read(name: string): Readonly<ActionState>;
+  held(name: string): boolean;
+  pressed(name: string): boolean;
+  released(name: string): boolean;
+  cancelled(name: string): boolean;
+  snapshot(): { context: string; actions: Record<string, ActionState> };
+}
 export interface ControlsPart {
+  /** Bind inputs to named actions. Use onReset to drop custom drafts on reset, context change or binding replacement. */
+  ActionMap: new (bindings?: Record<string, ActionBinding>, options?: { context?: string; onReset?: () => void }) => ActionMap;
   /** Virtual thumbstick: x, y (-1..1), mag, angle, active; r its reach (change it as the screen changes); cx, cy where its ring is (where the finger landed, for a floating one) and kx, ky its knob, for a game that draws its own. */
   Stick: new (o?: { x?: number; y?: number; r?: number; floating?: boolean; zone?: number[]; dead?: number; axis?: 'both' | 'x' | 'y'; color?: string }) => Control & { x: number; y: number; r: number; readonly cx: number; readonly cy: number; readonly kx: number; readonly ky: number; readonly mag: number; readonly angle: number; readonly active: boolean; place(x: number, y: number, zone?: number[]): void };
   /** Round button: isDown, pressed() once per press, released(), heldFor. */
@@ -655,11 +716,13 @@ export interface ControlsPart {
   /** Pinch, twist and two-finger pan (one-finger touches go to `one`). Reads: active, scale, angle, x, y. */
   TwoFingers: new (o?: { zone?: number[]; one?: Loose; minScale?: number; minTurn?: number; pinch?: (scale: number, x: number, y: number) => void; twist?: (angle: number, x: number, y: number) => void; pan?: (dx: number, dy: number) => void; start?: (x: number, y: number) => void; end?: (scale: number, angle: number) => void }) => Control & { readonly active: boolean; readonly scale: number; readonly angle: number; readonly x: number; readonly y: number; update(): void };
   /** Keyboard state: keys.held('ArrowLeft'), keys.axis(). Pass key(k, isDown) to keys.key. */
-  Keys: new () => { key(k: string, isDown: boolean): void; held(k: string): boolean; axis(): XY; clear(): void };
+  Keys: new () => { key(k: string, isDown: boolean): void; held(k: string): boolean; axis(): XY; clear(): void; cancel(id?: number): void };
   /** Hands each finger to the first control that wants it. */
-  route(...controls: Loose[]): { down: Game['down']; move: Game['move']; up: Game['up'] };
+  route(...controls: Loose[]): { down: Game['down']; move: Game['move']; up: Game['up']; cancel(id?: number): void; release(): void };
   /** Left stick plus a right stick (right: 'stick') or named buttons (right: ['A', 'B']). */
-  twoThumb(W: number, H: number, o?: { right?: 'stick' | string[]; r?: number }): Loose;
+  twoThumb(W: number, H: number, o?: { right?: 'stick' | string[]; r?: number; handed?: boolean }): Loose;
+  /** Whether the player prefers action buttons on the left. */
+  leftHanded(): boolean;
   /** Whether on-screen sticks and buttons are drawn now: always on a phone; on a games handheld (a ROG Ally: real controls, played through key()) only for a few seconds after a touch. Stick and Button draw() follow it; a game drawing its own controls can too. */
   onScreen(): boolean;
 }
@@ -1032,12 +1095,22 @@ export interface RealPart {
 }
 
 export interface Thing { dead?: boolean; tags?: Set<string>; x?: number; y?: number; r?: number; w?: number; h?: number; update?(dt: number, things: Loose): void; [k: string]: Loose }
+/** Return a fresh value per call. The second argument registers cleanup for this instance. */
+export type Recipe<Data, Value extends object> = (data: Data, onRelease: (cleanup: () => void) => () => void) => Value;
+/** Local events. Subscriptions made in a recipe or scene entry follow that instance. */
+export declare class Signals {
+  on(name: string, fn: (...args: Loose[]) => void): () => void;
+  emit(name: string, ...args: Loose[]): void;
+  clear(name?: string): void;
+}
 /** A place that moves with its parent: x, y, angle, scale are relative; wx, wy, wangle, wscale are in game units after update(). */
 export declare class Node {
   constructor(o?: { x?: number; y?: number; angle?: number; scale?: number; r?: number; w?: number; h?: number; [k: string]: Loose });
   x: number; y: number; angle: number; scale: number; visible: boolean; r?: number; w?: number; h?: number;
   readonly wx: number; readonly wy: number; readonly wangle: number; readonly wscale: number;
   parent: Node | null; children: Node[];
+  /** A factory may return node options or a new Node. Removing the child ends its subscriptions. */
+  spawn<Data, T extends object>(make: Recipe<Data, T>, data?: Data): Node & T;
   add<T extends Node>(child: T): T; remove<T extends Node>(child: T): T; attach(parent: Node | null): this; update(): this;
   toWorld(x: number, y: number): XY; toLocal(x: number, y: number): XY; hit(x: number, y: number): boolean; pick(x: number, y: number): Node | null;
   each(fn: (n: Node) => void): this; draw(c: Ctx, fn: (c: Ctx, n: Node) => void): this;
@@ -1045,8 +1118,14 @@ export declare class Node {
 }
 export interface ThingsPart {
   Node: typeof Node;
+  Signals: typeof Signals;
+  /** A recipe for a thing whose life counts down and ends on update(). */
+  timed(seconds?: number): <T extends object>(data: T) => T & { life: number; update(dt: number, things: Loose): void };
   Things: new (o?: { plane?: 'xy' | 'xz'; cell?: number }) => {
+    /** All objects, including killed objects until sweep() or update(). */
+    readonly list: readonly Thing[];
     add<T extends object>(obj: T, ...tags: string[]): T & Thing;
+    spawn<Data, T extends object>(make: Recipe<Data, T>, data?: Data, ...tags: string[]): T & Thing;
     reuse<T extends object>(tag: string, make?: () => T, init?: (obj: T) => void): T & Thing;
     kill<T>(obj: T): T;
     tag<T>(obj: T, tag: string): T; untag<T>(obj: T, tag: string): T; is(obj: Loose, tag: string): boolean;
@@ -1064,7 +1143,7 @@ export interface ThingsPart {
 
 export interface Scene { enter?(scenes: Loose, data?: Loose): void; update?(dt: number, scenes: Loose): void; draw?(c: Ctx, scenes: Loose): void; [input: string]: Loose }
 export interface RoundsPart {
-  Scenes: new (scenes: Record<string, Scene>, start: string, o?: { fade?: number }) => { name: string; readonly scene: Scene; is(...names: string[]): boolean; go(name: string, o?: { fade?: number; data?: Loose }): Loose; after(sec: number, name: string, o?: Loose): Loose; readonly changing: boolean; readonly progress: number; readonly cover: number; update(dt: number): Loose; draw(c: Ctx, ...rest: Loose[]): Loose; input(kind: string, ...args: Loose[]): Loose };
+  Scenes: new (scenes: Record<string, Scene | Recipe<Loose, Scene>>, start: string, o?: { fade?: number }) => { name: string; readonly scene: Scene; is(...names: string[]): boolean; go(name: string, o?: { fade?: number; data?: Loose }): Loose; after(sec: number, name: string, o?: Loose): Loose; clear(): void; readonly changing: boolean; readonly progress: number; readonly cover: number; update(dt: number): Loose; draw(c: Ctx, ...rest: Loose[]): Loose; input(kind: string, ...args: Loose[]): Loose };
   /** Waits for the first touch or key before the round starts: `if (!ready.update(dt)) return;` in update, `if (ready.go()) return;` in down. */
   Ready: new (o?: { eat?: boolean; text?: string }) => { waiting: boolean; readonly playing: boolean; t: number; since: number; eat: boolean; text: string; reset(): Loose; update(dt: number): boolean; go(): boolean; draw(c: Ctx, W: number, H: number, o?: { text?: string; x?: number; y?: number; color?: string; size?: number; font?: string; pixel?: boolean; shadow?: string | null }): Loose };
   Levels: new <T>(list: T[], o?: { loop?: boolean; start?: number }) => { readonly now: T; readonly number: number; readonly last: boolean; index: number; next(): Loose; restart(): Loose };
@@ -1136,6 +1215,8 @@ export interface RoomLook {
   grade?: { saturation?: number; contrast?: number; shadows?: string; highlights?: string } | null;
 }
 export interface TableOptions {
+  /** Optionally scale and translate table labels. Table.hud appends its built-in chips to this HUD. */
+  hud?: Hud | null;
   /** How wide the playing area is, in board units (10). */
   span?: number;
   /** Its real width in metres (.5): the room's proportions, and tabletop size in AR. */
@@ -1236,6 +1317,8 @@ export interface TableT {
   down(x: number, y: number, id?: number): boolean;
   /** The game is dragging something itself with this touch: the kit won't turn the view with it. */
   claim(id?: number): TableT;
+  /** Drop an interrupted gesture without a tap or chip action. */
+  cancel(id?: number): void;
   move(x: number, y: number, pressed?: boolean, id?: number): boolean;
   /** A tap ({ x, y }, with chip for one of your own chips), or null for a drag, a pinch or one of the kit's chips. */
   up(x: number, y: number, id?: number): TableTap | null;
@@ -1470,6 +1553,8 @@ export interface GasT {
 }
 /** What a part's make(r) is handed (gs.regions). */
 export interface RegionBuilder {
+  /** Aborted when this piece or build attempt is released. Check before publishing delayed work. */
+  readonly signal: AbortSignal;
   /** The part's name (a named part). */
   readonly name?: string;
   /** A square's number, its corner in metres, its size, how many squares out it is, its detail level, and a seed for the same look every time. */
@@ -1525,7 +1610,7 @@ export interface RegionsPart {
    * picked), squares round the player, land in tiles. world: a gs.physics3d.World3D the parts make bodies in.
    * budget: ms of a frame to build in. keep: named parts no longer wanted to keep for later while memory is fine.
    */
-  Regions: new (view: Loose, o?: { /** A World3D: solid ground and bodies freed with their parts. Left out: the one the game made before this; false: none. */ world?: Loose | false; budget?: number; keep?: number; link?: boolean }) => RegionsT;
+  Regions: new (view: Loose, o?: { /** A World3D: solid ground and bodies freed with their parts. Left out: the one the game made before this; false: none. */ world?: Loose | false; budget?: number; keep?: number; link?: boolean; /** Let play-time surface workers finish before the next generator step. Defaults to false. */ workers?: boolean }) => RegionsT;
 }
 export interface GasPart {
   /** Smoke and fire in a box of your world: make it once with the scene, and clear() it each round. */
@@ -1585,7 +1670,26 @@ export declare class Camera2D {
   sees(x: number, y: number, w?: number, h?: number, margin?: number): boolean;
   offset(f?: number): [number, number];
 }
-export interface Camera2dPart { Camera2D: typeof Camera2D }
+export type FrameSubject = XY | (XY & { r: number }) | HudBox;
+export interface FrameGuideOptions {
+  margin?: number; score?: (HudBox & { bottom?: number }) | null; thumbs?: FrameSubject[];
+}
+export declare class FrameGuide {
+  constructor(w: number, h: number, options?: FrameGuideOptions);
+  /** Largest clear rectangle below the score and outside thumb controls, in screen units. */
+  readonly safe: HudBox;
+  layout(w: number, h: number, options?: FrameGuideOptions): this;
+  contains(subject: FrameSubject): boolean;
+  /** Camera2D centre and zoom for world subjects. Null if there is no free space or no subject. */
+  frame(subjects: FrameSubject[], options?: { minZoom?: number; maxZoom?: number }): (XY & { zoom: number; fits: boolean }) | null;
+  /** A debug overlay for the safe box, controls and projected subjects. */
+  draw(c: Ctx, subjects?: FrameSubject[]): void;
+}
+export interface Camera2dPart {
+  Camera2D: typeof Camera2D;
+  /** A reusable composition guide for any game-space camera. */
+  FrameGuide: typeof FrameGuide;
+}
 
 export interface Box { x: number; y: number; w: number; h: number; onGround?: boolean; [k: string]: Loose }
 export interface TileHit { left: boolean; right: boolean; up: boolean; down: boolean; slope: number }
@@ -1629,9 +1733,35 @@ export interface MoversPart {
   };
 }
 
-export interface AnimState { frames?: number | number[]; fps?: number; loop?: boolean; lock?: boolean; then?: string; events?: Record<number, string> }
+export interface CueMarker {
+  /** Seconds from the start. Add until for a range, including captions. */
+  id: string; at: number; until?: number; caption?: string;
+  /** Suppress this visual effect with Reduce motion. */
+  motion?: boolean;
+  /** Also handle a jump past the marker, with phase 'skip'. */
+  skip?: boolean;
+}
+export type CueHandler = (marker: Readonly<CueMarker>, phase: 'start' | 'end' | 'cancel' | 'skip', track: Cues) => void;
+export declare class Cues {
+  constructor(markers?: CueMarker[], options?: { length?: number; loop?: boolean });
+  readonly time: number; readonly cycle: number; readonly length: number; readonly loop: boolean;
+  readonly done: boolean; readonly paused: boolean; readonly caption: string;
+  on(id: string, fn: CueHandler): this; off(id: string, fn: CueHandler): this;
+  reset(options?: { length?: number; loop?: boolean; from?: number }): this;
+  /** Advance standalone tracks only. A clip or cutscene advances its own track. */
+  update(dt: number): this;
+  pause(): this; resume(): this; stop(): this; skip(): this;
+  /** Reposition without replaying sounds. Active ranges receive cancel. */
+  seek(seconds: number): this;
+  active(id: string): boolean;
+  free(): void;
+}
+export interface AnimState { frames?: number | number[]; fps?: number; loop?: boolean; lock?: boolean; then?: string; events?: Record<number, string>; cues?: Cues }
 export interface AnimPart {
+  /** Timed markers and ranges for sprites, bone clips, pose clips and cutscenes. */
+  Cues: typeof Cues;
   Animator: new (states: Record<string, AnimState>, start?: string) => {
+    readonly cues?: Cues;
     readonly state: string; readonly frame: number; readonly progress: number; done: boolean; prev?: string;
     on(event: string, fn: (event: string, a: Loose) => void): Loose;
     play(name: string, restart?: boolean): Loose;
@@ -1679,10 +1809,12 @@ export declare class Ghost {
   pack(maxBytes?: number, precision?: number): string;
   static unpack(s: string): Ghost;
 }
+/** Updates without empty input lists. A rate of zero uses one recorded duration per update. */
+export interface ReplayTimeline { seed: number; ticks: number; inputs: [number, string, ...Loose[]][]; rate: number; dts?: number[] }
 export interface ReplayPart {
   Ghost: typeof Ghost;
-  Recorder: new (o?: { seed?: number; max?: number }) => { seed: number; rng: Rng; readonly time: number; readonly data: { seed: number; frames: Loose[] }; event(kind: string, ...args: Loose[]): Loose; frame(dt: number): Loose };
-  Replayer: new (data: { seed: number; frames: Loose[] }) => { rng: Rng; readonly done: boolean; step(game: Partial<Game>): number };
+  Recorder: new (o?: { seed?: number; max?: number }) => { seed: number; rng: Rng; readonly time: number; readonly data: { seed: number; frames: Loose[] }; compact(): ReplayTimeline; event(kind: string, ...args: Loose[]): Loose; frame(dt: number): Loose };
+  Replayer: new (data: { seed: number; frames: Loose[] } | ReplayTimeline) => { rng: Rng; readonly done: boolean; step(game: Partial<Game>): number };
 }
 
 export interface Light { x: number; y: number; r: number; color?: string; power?: number; cone?: number; dir?: number; flicker?: number; shadows?: boolean; size?: number }
@@ -1719,7 +1851,8 @@ export declare class Rig {
   get(name: string): Bone | undefined;
   pose(angles: Record<string, number>, o?: { rest?: boolean }): this; snapshot(): Record<string, number>;
   blend(a: Record<string, number>, b: Record<string, number>, t: number): this;
-  clip(name: string, c: { len: number; loop?: boolean; keys: Record<string, [number, number][]>; ease?: (t: number) => number; events?: [number, string][] }): this;
+  readonly cues?: Cues | null;
+  clip(name: string, c: { len: number; loop?: boolean; keys: Record<string, [number, number][]>; ease?: (t: number) => number; events?: [number, string][]; cues?: Cues }): this;
   play(name: string, o?: { fade?: number; speed?: number; from?: number }): this; stop(): this; on(ev: string, fn: (rig: Rig, clip?: string) => void): this;
   update(dt: number): this; solve(dt?: number): this; world(name: string): Bone['w'] | null; kick(name: string, amount?: number): this;
   reach(upper: string, lower: string, tx: number, ty: number, o?: { bend?: 1 | -1; weight?: number }): boolean;
@@ -1747,9 +1880,47 @@ export interface ToonPart {
   /** A jointed cel-shaded person h units tall (best 24 or more) with the gs.poses joints: figure().rig.play('walk'), rig.update(dt, { speed }) each frame. */
   figure(o?: { h?: number; body?: string; skin?: string; legs?: string; shoes?: string; hair?: string | null; eyes?: string | null }): Loose & { rig: RigT };
 }
+/** Live indirect light. Only WebGPU high and ultra run these passes.
+ * radius is in scene units. A traced grid can request a fallback wherever
+ * tracing is off. A baked HDView.bounce(box) also works on WebGL. */
+export type HdBounce = 'screen' | 'cascades' | 'voxel' | 'traced' | ({
+  strength?: number;
+} & (
+  { kind?: 'screen'; radius?: number } |
+  { kind: 'cascades'; spacing?: number; reach?: number } |
+  { kind: 'voxel'; box?: Loose; res?: number } |
+  { kind: 'traced'; box?: Loose; res?: [number, number, number]; spacing?: number; rays?: number; batch?: number; rounds?: number; cache?: boolean; fallback?: 'screen' | 'cascades' | 'voxel' }
+));
+/** Diffuse light exchanged by a small set of static surfaces. Uses their own UVs on either renderer. */
+export interface SurfaceLight {
+  /** A PlaneGeometry or the inward-facing side of a BoxGeometry. Each receiver needs a dedicated material. */
+  add(mesh: Loose, options?: { face?: '+x' | '-x' | '+y' | '-y' | '+z' | '-z'; albedo?: Loose }): this;
+  /** A Box3 or static object's world bounds. Call invalidate() after moving a blocker. */
+  block(box: Loose): this;
+  /** Use a shallow glowing fluid's existing position snapshot above this XZ floor. */
+  fromFluid(floor: Loose, fluid: FluidT, options?: { colour?: Loose; intensity?: number; height?: number; reach?: number; depth?: number }): this;
+  invalidate(): this;
+  strength: number;
+  readonly info: { patches: number; links: number; bytes: number; linkBytes: number; builds: number; updates: number; uploads: number; buildMs: number; updateMs: number };
+  remove(): void;
+}
 /** An HDView's extras for the ray-traced look: v.reflect(...meshes) (reflections on shiny things; on the best phones they are ray traced on WebGPU, so a floor shows what is above the screen or behind the camera, and Ray Regeneration makes the rays into a full-size picture from the frames before, with nothing to set: smooth mirror edges and a real blur on rough surfaces; mesh.userData.moves = true for a thing that will move, mesh.userData.noTrace = true keeps one out of reflections), v.mirror(...meshes, { y }) (flat ground whose puddles mirror what stands round them, upside down, bent by ripples and blurred where the water is rough: on phones without ray traced reflections, medium tier up, while something is wet; gs.outdoors.Ground does it for its ground; __hd.mirror = false turns it off, __hd.info.mirror says what it drew), v.contact({ y, size }) (soft contact shadows) (mesh.userData.noAO = true keeps a mesh out of ambient occlusion), v.faceLight(person | null, { strength, colour, side, up }) (a soft fill light on a person's face from beside the camera for close-ups: call it once in make(); another person moves it, null dims it; returns the light). */
+export interface HdView {
+  liveBounce: HdBounce | null;
+  surfaceBounce(options?: { sun?: Loose; spacing?: number; strength?: number; bounces?: 0 | 1 | 2 | 3; ambient?: number }): SurfaceLight;
+  [key: string]: Loose;
+}
 /** HDView extras: v.lampLights(range) once, then v.placeLamps(spots, x, y, z, t) each frame (the nearest of many lamps get real lights, the rest only glow; spots: [{ x, y, z, col, i, flick, reach, dir: [x, y, z] (a spot light shining that way), angle (its half width, radians), soft (0..1, its edge), shadow: true (it casts shadows: the nearest few by quality, from one shared atlas on WebGPU, redrawn only when something they see moves), shape: 'headlamp' | 'window' | 'blinds' | 'cage' | 'leaves' | 'grille' | 'stained' | 'bars' (a light shape drawn in code that it shines through), near (metres from the lamp its shadow starts), tube: [x, y, z] (a neon tube's far end), rect: { w, h, normal } (a lit sign's face), picture (a sign's canvas or CanvasTexture that it lights with: a TV, a video wall, a stained window), live: true (a canvas redrawn every frame; a texture is read again when its version moves on) }]; v.lampShadows: { slots, drawn, waiting } last frame; v.lampsFar: how far out, in metres, to list spots while every lamp lights the scene (a PC or handheld's traced view, __hd.manyLamps), else 0: gs.city lists its lamps and signs that far by itself), v.flash(x, y, z, { col, i, reach, life, decay, keep, flicker }) or v.flash(point, o) (a short-lived light among the lamps, first in line: a muzzle flash, an explosion, sparks; keep: true stays until f.stop(), flicker 0..1 wavers; returns { at(x, y, z), stop(), on }; gs.fx3d fire/boom/sparks, GPUParticles bursts with flash and gs.gas bursts make theirs by themselves), v.keyLight(who, { key, rim, reach, height, col, rimCol, amount }) (light on people, as a film lights its actors at night: a soft warm key from the camera's side and above and a cool rim from behind, following each of who (a person, a thing or a list) so they read against a dark street; two keep flashes each, first among the lamps; amount 0..1 fades them; returns { who, amount, stop() }; a gs.cutscene Cutscene with light: v lights its actors while it plays), v.wantFlashes() (in make(): WebGL's light for flashes made from the start), v.lightAt(x, y, z) ([r, g, b]: the lamps' and flashes' light at a point, for things you light yourself; soft particles take it by themselves; __hd.effectLights = false turns flashes, lamp-lit particles and gs.gas's sun shadow off), v.decal(mesh, point, normal, { size, colour, paint, life }) (gs.hd.mark(kind, o) gives ready-made ones: v.decal(mesh, p, n, gs.hd.mark('rust'))), v.clearDecals(), v.caustics(thing, { tint, shade, strength, focus, every }) (the light a glass, a bottle, a vase or a jug of water throws on what it stands on: a tinted shadow, darker at its rim, and the light its round body gathers into a bright patch along it; both backends, follows v.sun and the thing, fades where the sun doesn't reach; the thing's own shadow goes off; returns { dispose() }), v.look('rainy dusk' | 'golden hour' | 'overcast' | 'night rain' | 'city night' | 'fog', o) (a whole mood in one line: sky colour and fill light, the sun's colour, strength and height, air with wet and the world's variation, grade and film look table, glare, shafts, beams, bloom, exposure and the eye, lens flare and dirt, a film finish, and a gs.sky.Weather already made for the view set raining or dry; o changes any of it, { sun: false } keeps your sun), v.bakeLight(at, { radius, strength }) (light probes, blended by v.probeAt or the camera), v.bakeLight({ box, spacing, most, maps, mapSize, rays, reach, bounce, wait }) (baked light for a whole level: the phone works out the still scenery's light itself the first time it is played, in background workers while the loading screen builds the shaders, keeps it on the phone tile by tile and reads it back after: light probes over box (the sky's and the sun's light bounced off what is round each spot, added to the view's hemisphere light; people and vehicles moving through take it up) and light maps in the aoMap of maps (big still meshes with UVs, like Land's ground: how much sky each texel sees); on WebGPU only where the chip lets a material read more than 16 pictures; the sun, shadows, lamps and moving things stay live; a sun that moves is traced again, things that move are left out and the tiles round them baked again; call once in make() after the level's view is made; returns { progress, rebake(), remove() }; __hd.baked = false hides it), v.clearProbes(), v.bounce(box, { spacing, bounces, size }) (bounce light from a probe grid; returns { bake(), remove() }), v.clearBounce(), v.room(box, { size, strength, meshes }) (box-projected room reflections; returns { bake(), remove() }), v.detail(meshes, { px } | false) (cluster detail, a Nanite-style level of detail: big meshes of 8,000 triangles or more (still or moving, sets of copies, several materials, cut-outs, skinned and morphing) are drawn in clusters by themselves, each part only as finely as shows; this asks for it on smaller meshes from 2,000 triangles, sets how many pixels the simpler parts may be out by, or with false draws them whole; also mesh.userData.detail = true | px | false), occlusion culling by itself (what is fully hidden behind other things is left out of the frame, found from the last frame's own depth with nothing to list; mesh.userData.noOcclude = true always draws a mesh, v.autoOcclude = false stops it for the view; v.occluders(boxes | null, { max, w }) adds big solid boxes of your own { x0, x1, y0, y1, z0, z1 }, Box3s or box meshes; v.occlusion.stats), v.shafts = 0..2 (sun shafts), v.upscaler = 'sgsr1' (one-frame upscaling instead of Snapdragon GSR 2), v.focus = { at, range, depth, blur } | null (depth of field, high and ultra), v.lens = Lens | null (a camera like a real lens: depth of field from the f-stop, focal length and focus, round or bladed bokeh discs on WebGPU, focus pulls and autofocus, exposure in stops from f-stop, shutter and ISO or iso 'auto'; v.lens.at is where it is focused now; high and ultra for the blur), v.beams = { light, density, far, glow, strength, steps } | null (volumetric light: sun or spot beams through shadows, high and ultra), v.motionBlur = { amount, max, sharp, objects } | null (motion blur, high and ultra: the camera's move, and on WebGPU each thing's own; objects: false for the camera only), v.cut() (the camera jumped somewhere new: the upscaler, motion blur and the effects spread over frames start fresh), v.aimNow(fn) (does nothing now: it pointed the frames that frame generation made, which the engine no longer has; kept so a game that calls it still runs), v.precompile() (a promise: compiles the shaders of things added since, like a new floor, in the background; fade back in when it resolves), v.shadersLeft (how many things' shaders are still being built in the background: hidden things and what is behind the camera are built over a view's first frames), things needing a new shader mid-round wait hidden a frame or two while it builds in the background (mesh.userData.noHold = true draws at once), sun().fit(view, { far, near }) (near: a sharp shadow cascade over the first metres), sun().softShadows(deg = 2) (soft shadows that stay sharp where things touch: PCSS on WebGPU; deg is the sun's width in the sky), v.contactShadows = true | false | { length, thickness, out } (WebGPU: short rays towards the sun through the depth picture, so cups, fingers and noses throw shadows the sun's map is too coarse for; on by itself at ultra), v.farShadows = true | false | { size, px, tiles, reach } (WebGPU: shadows past the sun map's box, from a map of heights round the camera; crowds' far members throw capsule shadows instead of being drawn into the sun's map by themselves: __hd.capsules = false keeps them in it, __hd.sunMask = false turns all three off), v.distanceField = true | false | { reach, shadows: false, shade: false | { strength }, bounce: false | { strength, spacing, res, rays, batch } } (WebGPU, high and ultra, on a PC, a Mac or a handheld; __hd.distanceField = true anywhere, false never: a signed distance field of the level worked out on the chip from the boxes its makers give (a gs.city City or CityMetro gives its buildings and far skyline by itself and turns it on), in three levels round the camera (2 m cells over 256 m, 8 m over 1 km, 32 m over 4 km), each moved a slab at a time; from it soft sun shadows past the sun map's box out to reach metres (700) in place of v.farShadows, the shade of a deep street in the ambient occlusion, and bounce light from rays through it into a grid of probes following the camera where v.liveBounce is not set (only where the chip reads more than 16 pictures a shader; __hd.fieldBounce = true anywhere); small things (people, cars, props) are not in it; __hd.fieldShadows, __hd.fieldShade, __hd.fieldBounce = false turn each off; __hd.info.field: boxes, cells worked out, pending, ready), v.fieldShapes(maker, on = true) (adds a maker of the field's shapes: { fieldBoxes(): { boxes: Float32Array of 9 numbers a box (x0, y0, z0, x1, y1, z1, linear r, g, b), count }, fieldRev (changes when the boxes do), fieldGround?(x, z): height | null, fieldGroundColour?: Color }; on false takes it away), v.tone = 'aces' | 'neutral' | 'agx' (three.js's tone mappers: ACES the default film look, Neutral true colours, AgX soft bright hues), v.flare = true | { strength, threshold, spacing, fade, tint, dirt } (lens flare ghosts and lens dirt), v.star = true | strength | { strength, blades, turn, length, tint } (lens starbursts: the iris's diffraction spikes round lamps and headlights, worked out from its blade count (6, or v.lens's): an even count that many spikes, an odd one twice as many, the tips running red; only round points far brighter than what is round them (lamps, headlights, glints), not a lit sign's face; length a part of the picture's height (.14), turn degrees; needs bloom; 'city night' has one), v.film = true | 'film' | 'anamorphic' | 'old' | { halation, grain, grainSize, grainColour, fringe, streaks, streakLength, flicker, halationTint, streakTint } (a film camera's finish: halation round bright things, grain that follows the brightness in clumps with a touch of colour, lens fringing, anamorphic streaks, flicker; halation and streaks need bloom; off by default), v.oit = true (WebGPU: order-independent transparency, see-through things blend right in any order), v.liveBounce = 'screen' | 'voxel' | 'traced' | 'cascades' | { kind, strength, res, box, spacing, reach, rays, batch, fallback } | null (WebGPU, high and ultra: bounce light worked out every frame, following a moving sun or lamps; 'cascades' screen-space radiance cascades, soft with no noise and the same small cost every frame, phones included, bouncing on from frame to frame (spacing: pixels between its nearest probes, 8; reach: how far its rays go, 1; HD.cascadeSpacing pins the spacing), 'screen' is three's SSGI, 'voxel' three's VXGI, which also counts walls off screen, 'traced' a grid of probes relit by rays through the ray traced reflections' copy of the level, where those run (fallback: 'cascades' | 'screen' | 'voxel' draws that one where they don't, as on phones): over box, or following the camera; on a PC, a Mac or a handheld, past the grid, bounce light for the whole world from the light cache, a table of how much light reaches each patch of surface that traced reflections read too: __hd.lightCache = false turns it off, __hd.info.lightCache), v.farWorld = true | { from, every, res, slack } | null (WebGPU: what is still and at least from metres off (150) drawn into four pictures round the camera, one redrawn every `every` frames, and shown from them while the camera keeps within slack metres and doesn't zoom in; near and moving things stay live; mesh.userData.noFar = true keeps one live, userData.hollow = r: nothing within r metres of its middle; HD.info.far), v.levelChanged() (the level's big still pieces changed: voxel bounce light rebuilds its picture of them), v.fog3d = { density, height, falloff, far, colour, glow, ambient, strength, noise, wind, lamps } | null (WebGPU, high and ultra: froxel fog lit by the sun through its shadows and by nearby lamps; WebGL keeps the view's plain fog), v.lut = 'film' | 'bleach' | 'noir' | 'sepia' | 'warm' | 'cold' | 'faded' | 'vivid' | 'night' | ((r, g, b) => [r, g, b]) | cubeFileText | null and v.lutAmount 0..1 (a colour look on the finished picture), v.autoExposure = true | { amount, min, max, speed, darken, key } (the eye adapts to dark and bright places, from how the scene looked when turned on; v.eye = null re-measures), v.drops (rain on the lens: drops that land on the camera's glass while it rains and it looks out under the open sky, each bending what is behind it, and the big ones running down; a gs.sky.Weather lands them by itself, its lens: false keeps the lens dry; v.drops.add(x, y, r) a splash of your own, x and y 0..1 across and up the screen, r a part of the screen's height; v.drops.clear() wipes the lens; v.drops.count), v.shed(name, { steps, kind: 'cpu' | 'chip' | 'both', set(step), cost() }) (the budget governor: a part of your world the quality steps may thin before the picture, one step on a slow spell, before an effect is drawn smaller, the resolution drops, the tier waits or the frame rate drops to 30, and back on a long easy one; kind says whose time it is, the main thread's or the graphics chip's, and only a part of the kind holding the frames up is thinned; cost() is its ms a frame now, the costliest first, 0 when it has nothing to give; set(0) is all of it, set(steps) the thinnest; returns { at, remove() }; gs.city City and gs.sky Weather name theirs by themselves; __hd.sheds lists them and where each is), v.shadowsDirty() (redraw every shadow map next frame; still and moving shadows are kept apart by themselves: __hd.shadowCache = false turns it off), the screen reacting to play: v.hit(damage) (a hit taken: the edges pulse red, the colours split and drain for a moment, more for a bigger hit: 10 a light one, 40 a heavy one), v.health = 0..1 (below a half the colour drains and the edges close in with a heartbeat that quickens as it falls; 1 by default), v.aiming = 0..1 (the edges round the middle go soft; a gs.camera GunRig sets it as it aims), far from the world's centre the view draws about a centre that moves along with its camera by itself, so places 20 km out don't shake (a floating origin: v.origin is where it is; __hd.origin is how far, 1024 m, the camera goes before it moves, 0 never; a gs.physics3d World3D follows it: world.at, world.centre(x, z) for a world with no view). */
-export interface HdPart { ContactShadows: new (o?: { y?: number; size?: number; blur?: number; darkness?: number; opacity?: number; height?: number }) => Loose; HDView: new (...a: Loose[]) => Loose; HD: Loose; TIERS: Loose; hasHD(): boolean; /** How finely a Land's real bumps near the camera are drawn now: 0 none (low quality, or HD.groundRelief false) to 3; a number in HD.groundRelief picks one. */ groundLevel(): number; /** The budget governor (as v.shed): a part of the world the quality steps may thin before the picture. Returns { at, remove() }. */ shed(name: string, o?: { steps?: number; kind?: 'cpu' | 'chip' | 'both'; set?: (step: number) => void; cost?: () => number }): { readonly at: number; readonly name: string; remove(): void }; /** Which part the governor thins next (tests): by 'cpu' | 'chip' | null (the chip doesn't say). */ pickShed(list: { name: string; steps: number; kind: string; at: number; cost?: () => number }[], by: 'cpu' | 'chip' | null): Loose; pbr: Loose; rbox: Loose; surface: Loose; speckle: Loose; /** thinFilm(material, film): the pbr film option on a material of your own (a MeshPhysicalMaterial): a number 0..1 (an even coat) or { amount, pattern, ior, thin, thick, rep, channel }. */ thinFilm(m: Loose, film: number | { amount?: number; pattern?: 'even' | 'oil' | 'bubble' | 'shell'; ior?: number; thin?: number; thick?: number; rep?: number; channel?: number }): Loose; /** The film patterns thinFilm and pbr's film know, with their ior and thickness range in nanometres. */ readonly FILM_KINDS: Readonly<Record<'even' | 'oil' | 'bubble' | 'shell', { ior: number; thin: number; thick: number }>>; /** scratchGlints(material, grating): the pbr grating option on a material of your own (as pbr's grating). */ scratchGlints(m: Loose, g: true | 'brushed' | 'radial' | 'scratched' | { pattern?: 'brushed' | 'radial' | 'scratched'; by?: 'uv' | 'position'; spacing?: number; strength?: number; spread?: number; orders?: number; scale?: number; phones?: boolean }): Loose; /** pbr(col, { rough, metal, glow, clear, sheen, tex, depth (parallax occlusion on WebGPU, in texture widths, e.g. .05), sss: true | { colour, power, scale, distortion, ambient, attenuation, thin (light only where the mesh's gsThin attribute says it is thin and open behind), back }, aniso (brushed metal streaks 0..1), anisoDir (radians), film (a thin film's rainbow, three's iridescence: 0..1 even, or { amount, pattern: 'even' (a coated lens or glass) | 'oil' (oil on water: patches and swirls) | 'bubble' (a soap bubble, for a sphere's uv: thin at the top) | 'shell' (a beetle's shell), ior, thin, thick (nanometres), rep, channel }), grating ('brushed' | 'radial' | 'scratched' | { pattern, spacing (nm between grooves), strength, spread, orders, scale, phones }: scratch glints, the rainbow fans a lamp throws off brushed steel, a CD's grooves or the fine scratches on car paint, worked out per light on WebGPU; WebGL keeps the plain shine), glass: true | { thickness, ior, tint, distance } | { thin: true, tint } (thin glass: a wine glass, a pane, a bulb, a bottle; drawn over what is behind it, so other glass and the wine in it show; clear: a mirror edge on; a tint colours what is behind it), smudge (0..1 or { amount, repeat, seed }: fingerprints, smears, hairline scratches and dust in the shine; materials without a roughness picture), wet (rain-soaked 0..1, porosity) }) (sss: subsurface scattering, light glowing through skin, wax, leaves). */ /** detail(big, fine, { times, strength }): mix a fine surface() normal (repeated `times` over) into a big one, so close-ups keep grain. Give it sets without repeat. */ detail(big: Loose, fine: Loose, o?: { times?: number; strength?: number }): Loose; /** panel(colour, intensity, w, h, { glow }): an area light, a glowing w x h rectangle shining out of its front (-z; aim with lookAt). */ panel(col?: string | number, i?: number, w?: number, h?: number, o?: { glow?: boolean }): Loose; /** neon(points, { colour, thick, glow, i, reach, lights }): a glowing neon tube along [[x, y, z], ...] (a Group); g.spots(list?) gives its longest runs as lamp spots for v.placeLamps (tube lights: a long tube makes a long highlight on a wet road). */ neon(points: (number[] | Loose)[], o?: { colour?: string; thick?: number; glow?: number; i?: number; reach?: number; lights?: number }): Loose; /** sign(w, h, paint(ctx, pw, ph), { colour, glow, i, reach, px, picture }): a lit sign w x h metres facing +z (turn the group to aim it) whose face you paint on a canvas; g.spots(list?) gives one lamp spot that lights from its face, in front only. picture: true lights with its own picture (a TV, a video wall, a stained window: each part of the light takes the colour of the face where it comes from, on WebGPU; the face's average colour on WebGL); g.paint(fn) paints the face again (each frame for a screen that plays). */ sign(w: number, h: number, paint?: (c: CanvasRenderingContext2D, w: number, h: number) => void, o?: { colour?: string; glow?: number; i?: number; reach?: number; px?: number; picture?: boolean }): Loose; /** lut(look, { size }): a colour look table for v.lut, from a name, (r, g, b) => [r, g, b] (screen colours 0..1) or .cube file text. */ lut(look: string | ((r: number, g: number, b: number) => number[]), o?: { size?: number }): Loose; /** mark(kind, o): a ready-made decal picture for v.decal, painted in code and worn by a distress pass: v.decal(mesh, hit.point, hit.normal, gs.hd.mark('hazard', { sign: 'bolt' })). kinds: 'hazard' (a warning triangle; sign '!' | 'bolt' | 'flame' | 'drop'; word: true or your words on a plate), 'stencil' (text sprayed through a stencil, with drips), 'number', 'stripes' (caution), 'arrow' (on a floor), 'logo' (a made-up company's badge), 'grime' (a dark streak down a wall), 'rust' (running down from the top), 'leak', 'oil', 'scorch', 'crack', 'bullet', 'graffiti' (a tag in made-up letters). size (metres, or [w, h]), wear 0..1, grime 0..1, colour, dark, text, seed, angle (upright kinds come with 0). Returns { paint, key, size, angle, rough } for v.decal. */ mark(kind: 'hazard' | 'stencil' | 'number' | 'stripes' | 'arrow' | 'logo' | 'grime' | 'rust' | 'leak' | 'oil' | 'scorch' | 'crack' | 'bullet' | 'graffiti', o?: { size?: number | number[]; text?: string | number; colour?: string; dark?: string; sign?: '!' | 'bolt' | 'flame' | 'drop'; word?: boolean | string; wear?: number; grime?: number; seed?: number; angle?: number; depth?: number; rough?: number; life?: number; max?: number; opacity?: number }): { paint: (c: CanvasRenderingContext2D, s: number) => void; key: string; size: number[]; angle?: number; rough: number; [k: string]: Loose }; /** The kinds gs.hd.mark makes. */ readonly marks: readonly string[]; /** distress(c, s, { amount, grime, seed, scale }): wears a picture you painted (s x s on c) the way marks are: worn through in patches, broken edges, grime low down. */ distress(c: CanvasRenderingContext2D, s: number, o?: { amount?: number; grime?: number; seed?: number; scale?: number }): void; /** pulse(material, { at, radius, strength, color, width, fill }): a glowing ring sweeping out from a point (sonar, shockwave). */ pulse(m: Loose, o?: { at?: { value: Loose }; radius?: { value: number }; strength?: { value: number }; color?: number[] | Loose; width?: number; fill?: number }): Loose; Particles: Loose; /** An upright mirror (a dressing mirror, a shop window): traced where the view ray traces its reflections, else a planar mirror (the scene drawn again from the mirrored camera: one mirror, not several). Call v.reflect(glass) too, and update(v) after each v.draw. hide: not drawn into it (its back); fresh: makes the glass's material again once drawn (after v.room()); around(drawing): called with true just before the planar mirror's picture is drawn and false after (light the scene's pass has from its screen-space bounce and occlusion, stood in for in the mirror alone). The planar picture is drawn before the scene's pass (v.beforeScene). */ Mirror: new (glass: Loose, o?: { hide?: Loose[]; fresh?: () => Loose; res?: number; tint?: number; lift?: number[]; around?: (drawing: boolean) => void }) => { glass: Loose; readonly state: 'init' | 'wait' | 'traced' | 'loading' | 'planar'; reflector: Loose; update(v: Loose): void };
+export interface HdPart { ContactShadows: new (o?: { y?: number; size?: number; blur?: number; darkness?: number; opacity?: number; height?: number }) => Loose; HDView: new (...a: Loose[]) => HdView; HD: {
+  readonly screenBounce: boolean;
+  readonly info: {
+    /** Current gather grid and sample budget. bytes counts the small targets. albedoBytes is separate. */
+    readonly ssgi?: { w: number; h: number; taps: number; samples: number; bytes: number; packed: boolean; albedoBytes: number } | null;
+    readonly surfaceLight?: SurfaceLight['info'] | null;
+    readonly [key: string]: Loose;
+  };
+  readonly [name: string]: Loose;
+}; TIERS: Loose; hasHD(): boolean; /** How finely a Land's real bumps near the camera are drawn now: 0 none (low quality, or HD.groundRelief false) to 3; a number in HD.groundRelief picks one. */ groundLevel(): number; /** The budget governor (as v.shed): a part of the world the quality steps may thin before the picture. Returns { at, remove() }. */ shed(name: string, o?: { steps?: number; kind?: 'cpu' | 'chip' | 'both'; set?: (step: number) => void; cost?: () => number }): { readonly at: number; readonly name: string; remove(): void }; /** Which part the governor thins next (tests): by 'cpu' | 'chip' | null (the chip doesn't say). */ pickShed(list: { name: string; steps: number; kind: string; at: number; cost?: () => number }[], by: 'cpu' | 'chip' | null): Loose; pbr: Loose; rbox: Loose; surface: Loose; speckle: Loose; /** thinFilm(material, film): the pbr film option on a material of your own (a MeshPhysicalMaterial): a number 0..1 (an even coat) or { amount, pattern, ior, thin, thick, rep, channel }. */ thinFilm(m: Loose, film: number | { amount?: number; pattern?: 'even' | 'oil' | 'bubble' | 'shell'; ior?: number; thin?: number; thick?: number; rep?: number; channel?: number }): Loose; /** The film patterns thinFilm and pbr's film know, with their ior and thickness range in nanometres. */ readonly FILM_KINDS: Readonly<Record<'even' | 'oil' | 'bubble' | 'shell', { ior: number; thin: number; thick: number }>>; /** scratchGlints(material, grating): the pbr grating option on a material of your own (as pbr's grating). */ scratchGlints(m: Loose, g: true | 'brushed' | 'radial' | 'scratched' | { pattern?: 'brushed' | 'radial' | 'scratched'; by?: 'uv' | 'position'; spacing?: number; strength?: number; spread?: number; orders?: number; scale?: number; phones?: boolean }): Loose; /** pbr(col, { rough, metal, glow, clear, sheen, tex, depth (parallax occlusion on WebGPU, in texture widths, e.g. .05), sss: true | { colour, power, scale, distortion, ambient, attenuation, thin (light only where the mesh's gsThin attribute says it is thin and open behind), back }, aniso (brushed metal streaks 0..1), anisoDir (radians), film (a thin film's rainbow, three's iridescence: 0..1 even, or { amount, pattern: 'even' (a coated lens or glass) | 'oil' (oil on water: patches and swirls) | 'bubble' (a soap bubble, for a sphere's uv: thin at the top) | 'shell' (a beetle's shell), ior, thin, thick (nanometres), rep, channel }), grating ('brushed' | 'radial' | 'scratched' | { pattern, spacing (nm between grooves), strength, spread, orders, scale, phones }: scratch glints, the rainbow fans a lamp throws off brushed steel, a CD's grooves or the fine scratches on car paint, worked out per light on WebGPU; WebGL keeps the plain shine), glass: true | { thickness, ior, tint, distance } | { thin: true, tint } (thin glass: a wine glass, a pane, a bulb, a bottle; drawn over what is behind it, so other glass and the wine in it show; clear: a mirror edge on; a tint colours what is behind it), smudge (0..1 or { amount, repeat, seed }: fingerprints, smears, hairline scratches and dust in the shine; materials without a roughness picture), wet (rain-soaked 0..1, porosity) }) (sss: subsurface scattering, light glowing through skin, wax, leaves). */ /** detail(big, fine, { times, strength }): mix a fine surface() normal (repeated `times` over) into a big one, so close-ups keep grain. Give it sets without repeat. */ detail(big: Loose, fine: Loose, o?: { times?: number; strength?: number }): Loose; /** panel(colour, intensity, w, h, { glow }): an area light, a glowing w x h rectangle shining out of its front (-z; aim with lookAt). */ panel(col?: string | number, i?: number, w?: number, h?: number, o?: { glow?: boolean }): Loose; /** neon(points, { colour, thick, glow, i, reach, lights }): a glowing neon tube along [[x, y, z], ...] (a Group); g.spots(list?) gives its longest runs as lamp spots for v.placeLamps (tube lights: a long tube makes a long highlight on a wet road). */ neon(points: (number[] | Loose)[], o?: { colour?: string; thick?: number; glow?: number; i?: number; reach?: number; lights?: number }): Loose; /** sign(w, h, paint(ctx, pw, ph), { colour, glow, i, reach, px, picture }): a lit sign w x h metres facing +z (turn the group to aim it) whose face you paint on a canvas; g.spots(list?) gives one lamp spot that lights from its face, in front only. picture: true lights with its own picture (a TV, a video wall, a stained window: each part of the light takes the colour of the face where it comes from, on WebGPU; the face's average colour on WebGL); g.paint(fn) paints the face again (each frame for a screen that plays). */ sign(w: number, h: number, paint?: (c: CanvasRenderingContext2D, w: number, h: number) => void, o?: { colour?: string; glow?: number; i?: number; reach?: number; px?: number; picture?: boolean }): Loose; /** lut(look, { size }): a colour look table for v.lut, from a name, (r, g, b) => [r, g, b] (screen colours 0..1) or .cube file text. */ lut(look: string | ((r: number, g: number, b: number) => number[]), o?: { size?: number }): Loose; /** mark(kind, o): a ready-made decal picture for v.decal, painted in code and worn by a distress pass: v.decal(mesh, hit.point, hit.normal, gs.hd.mark('hazard', { sign: 'bolt' })). kinds: 'hazard' (a warning triangle; sign '!' | 'bolt' | 'flame' | 'drop'; word: true or your words on a plate), 'stencil' (text sprayed through a stencil, with drips), 'number', 'stripes' (caution), 'arrow' (on a floor), 'logo' (a made-up company's badge), 'grime' (a dark streak down a wall), 'rust' (running down from the top), 'leak', 'oil', 'scorch', 'crack', 'bullet', 'graffiti' (a tag in made-up letters). size (metres, or [w, h]), wear 0..1, grime 0..1, colour, dark, text, seed, angle (upright kinds come with 0). Returns { paint, key, size, angle, rough } for v.decal. */ mark(kind: 'hazard' | 'stencil' | 'number' | 'stripes' | 'arrow' | 'logo' | 'grime' | 'rust' | 'leak' | 'oil' | 'scorch' | 'crack' | 'bullet' | 'graffiti', o?: { size?: number | number[]; text?: string | number; colour?: string; dark?: string; sign?: '!' | 'bolt' | 'flame' | 'drop'; word?: boolean | string; wear?: number; grime?: number; seed?: number; angle?: number; depth?: number; rough?: number; life?: number; max?: number; opacity?: number }): { paint: (c: CanvasRenderingContext2D, s: number) => void; key: string; size: number[]; angle?: number; rough: number; [k: string]: Loose }; /** The kinds gs.hd.mark makes. */ readonly marks: readonly string[]; /** distress(c, s, { amount, grime, seed, scale }): wears a picture you painted (s x s on c) the way marks are: worn through in patches, broken edges, grime low down. */ distress(c: CanvasRenderingContext2D, s: number, o?: { amount?: number; grime?: number; seed?: number; scale?: number }): void; /** pulse(material, { at, radius, strength, color, width, fill }): a glowing ring sweeping out from a point (sonar, shockwave). */ pulse(m: Loose, o?: { at?: { value: Loose }; radius?: { value: number }; strength?: { value: number }; color?: number[] | Loose; width?: number; fill?: number }): Loose; Particles: Loose; /** An upright mirror (a dressing mirror, a shop window): traced where the view ray traces its reflections, else a planar mirror (the scene drawn again from the mirrored camera: one mirror, not several). Call v.reflect(glass) too, and update(v) after each v.draw. hide: not drawn into it (its back); fresh: makes the glass's material again once drawn (after v.room()); around(drawing): called with true just before the planar mirror's picture is drawn and false after (light the scene's pass has from its screen-space bounce and occlusion, stood in for in the mirror alone). The planar picture is drawn before the scene's pass (v.beforeScene). */ Mirror: new (glass: Loose, o?: { hide?: Loose[]; fresh?: () => Loose; res?: number; tint?: number; lift?: number[]; around?: (drawing: boolean) => void }) => { glass: Loose; readonly state: 'init' | 'wait' | 'traced' | 'loading' | 'planar'; reflector: Loose; update(v: Loose): void };
   /** Tens of thousands of particles moved on the graphics chip with WebGPU (capped on the CPU with WebGL). new GPUParticles(view, opts); p.emit(count, burst); p.update(dt). Looks only: positions can't be read back. */
   GPUParticles: new (view: Loose, o?: { max?: number; additive?: boolean; gravity?: number; drag?: number; bounce?: number; floor?: number | null; turbulence?: { strength?: number; scale?: number; speed?: number } | null; wind?: Loose }) => {
     max: number; n: number;
@@ -2311,7 +2482,33 @@ export declare class Swarm {
   /** About how many this phone moves smoothly (8192 with the GPU, 2000 without). */
   static max(): number;
 }
-export interface AiPart { Crowd: new (...a: Loose[]) => Loose; NavGrid: new (...a: Loose[]) => Loose; Brain: new (...a: Loose[]) => Loose; YUKA: Loose; Swarm: typeof Swarm; Tree: typeof Tree; Choose: typeof Choose }
+export type ActorRoute = readonly ({ x: number; y: number } | { x: number; z: number } | readonly [number, number])[];
+export type ActorReport = void | null | string | ActorRoute | { decision?: string; route?: ActorRoute | null; blocked?: string; fallback?: string };
+export interface ActorJobs<A> {
+  /** Nearby actors get first choice of queries and a visual update every tick. Defaults to everyone. */
+  near?(actor: A): boolean;
+  wantsPerception?(actor: A): boolean;
+  perceive?(actor: A, dt: number): ActorReport;
+  wantsPath?(actor: A): boolean;
+  path?(actor: A, dt: number): ActorReport;
+  /** Visual work only. Elapsed includes skipped ticks. */
+  show?(actor: A, elapsed: number): ActorReport;
+}
+export declare class ActorBudget {
+  /** Maximum queries per tick (2 paths, 8 perception) and distant displays (16 every 4 ticks per actor). */
+  constructor(o?: { name?: string; paths?: number; perception?: number; distant?: number; every?: number });
+  /** One update per simulation tick. Each actor needs its own integer or short string id. */
+  update<A extends { id: number | string }>(dt: number, actors: Iterable<A>, jobs: ActorJobs<A>): this;
+  /** Change only how often distant actors are drawn. */
+  detail(distant: number, every?: number): this;
+  /** Forget all outstanding requests and start at tick zero. */
+  clear(): this;
+}
+export interface AiPart {
+  ActorBudget: typeof ActorBudget;
+  Crowd: new (o?: { link?: boolean; budget?: ActorBudget; near?: (agent: Loose) => boolean; wantsPerception?: (agent: Loose) => boolean; perceive?: (agent: Loose, dt: number) => ActorReport }) => Loose;
+  NavGrid: new (...a: Loose[]) => Loose; Brain: new (...a: Loose[]) => Loose; YUKA: Loose; Swarm: typeof Swarm; Tree: typeof Tree; Choose: typeof Choose
+}
 
 /** A behaviour tree (mistreevous MDSL text); agent gives each action and condition by name. Actions return Tree.ok, Tree.fail or nothing (still going). */
 export declare class Tree {
@@ -3242,7 +3439,7 @@ export interface TownPart {
   /** A way through a town along its roads, from one spot to another. */
   route(plan: TownPlan, from: { x: number; z: number }, to: { x: number; z: number }): { x: number; z: number }[];
   /** Townsfolk who live their day by the clock: sleep, work, eat, drink at the inn, chat on the square; they hide when monsters are about. */
-  Folk: new (plan: TownPlan, o?: { count?: number; clock?: WorldClock; seed?: number; speed?: number; crowd?: Loose; moves?: { walk?: string; idle?: string; sit?: string; work?: string }; night?: TownNight; routines?: Record<string, TownSlot[]>; ground?: (x: number, z: number) => number; link?: boolean }) => TownFolk;
+  Folk: new (plan: TownPlan, o?: { count?: number; clock?: WorldClock; seed?: number; speed?: number; crowd?: Loose; moves?: { walk?: string; idle?: string; sit?: string; work?: string }; night?: TownNight; routines?: Record<string, TownSlot[]>; ground?: (x: number, z: number) => number; link?: boolean; budget?: ActorBudget; near?: (person: TownPerson) => boolean }) => TownFolk;
   /** A shop with opening hours, stock that restocks each morning, buying and selling; faction: whose shop, priced by a gs.rpg Reputation's standing with it (found by itself); price: your own, which wins. */
   Shop: new (o?: { name?: string; stock?: Record<string, { price: number; count?: number; restock?: number }>; hours?: [number, number]; clock?: WorldClock; keeper?: TownPerson | null; money?: number; buys?: boolean | string[] | ((id: string) => number | null); sells?: number; price?: (base: number, o: { id: string; selling: boolean }) => number; faction?: string | null; reputation?: Loose | false; link?: boolean }) => TownShop;
   /** Monsters that come in from the wild at night, keep off torches, hunt the hero when near and go at dawn. */
@@ -4096,7 +4293,8 @@ export interface CutscenePart {
    * shots: false) from one side of the two. pause: seconds before a line. Any step option goes on a line (voice, mood, who...).
    */
   talk(lines: (CutsceneStep & { actor: Loose; say: string; pause?: number })[], o?: { at?: number; gap?: number; shots?: boolean; side?: number }): CutsceneStep[];
-  Cutscene: new (steps: CutsceneStep[], o?: { bars?: number; skippable?: boolean; /** A Next Gen view: the actors lit by its key lights (v.keyLight) while the cutscene plays, faded in and out. */ light?: Loose }) => On<Loose> & {
+  Cutscene: new (steps: CutsceneStep[], o?: { bars?: number; skippable?: boolean; cues?: Cues; /** A Next Gen view: the actors lit by its key lights (v.keyLight) while the cutscene plays, faded in and out. */ light?: Loose }) => On<Loose> & {
+    readonly cues: Cues | null; readonly paused: boolean; pause(): Loose; resume(): Loose;
     playing: boolean; done: boolean; bars: number; line: { text: string; who: string | null } | null; shot: { x: number; y: number; z: number; look: P3; /** true on the frame of a cut (a step's shot): view.cut() then */ cut?: boolean } | null; readonly progress: number; /** the lens the last lens step set (for v.lens) */ lens: Lens | null;
     /** What an actor is doing, for its rig: person.rig.update(dt, cut.motion(person)). */ motion(person: Loose): { speed?: number };
     update(dt: number): Loose; skip(): Loose; reset(): Loose; drawBars(c: CanvasRenderingContext2D, w: number, h: number, colour?: string): void; drawLine(c: CanvasRenderingContext2D, w: number, h: number, o?: Loose): void;
@@ -4505,7 +4703,8 @@ export interface RigT {
   /** How a pose moves on: rate: cycles a metre (walks and runs; 0 for the rest), per: cycles a second (0: it stands still), once: it plays through and holds. null: no such pose. */
   pace(name: string): { rate: number; per: number; once: boolean } | null;
   /** Your own pose: fn(phase 0..1) => { j: { joint: [x, y, z] }, drop, shift: [x, y, z] metres }. rate: cycles a metre moved; or { time: seconds a cycle, once: play through and hold the end }. keys() makes fn from key poses. ground: true says the feet stand on the ground in it, so a gs.models.human keeps them where they are put down (see steps); a walk of your own also gives stance, the share of a stride a foot is down (.6). */
-  add(name: string, fn: Loose, rate?: number | { time?: number; once?: boolean; rate?: number; ground?: boolean; stance?: number }): RigT;
+  add(name: string, fn: Loose, rate?: number | { time?: number; once?: boolean; rate?: number; ground?: boolean; stance?: number; cues?: Cues }): RigT;
+  readonly cues?: Cues | null;
   /** 1D blend space: { pose: value }, mixed at v with every cycle in step. */
   blend(space: Record<string, number>, v: number): RigT;
   /** 2D blend space: { pose: [x, y] }, mixed at (x, y). */
@@ -5697,7 +5896,7 @@ export interface ModelsPart {
    * Options: look, seed, age, weight, muscle, sex, heritage, gnm, build, girth, scale, skin, hair, hairStyle ('short' | 'long' | 'bun' | 'ponytail' | 'curly' | 'afro' | 'bald'), hairTexture (a real face's hair: 'straight' | 'wavy' | 'curly' | 'coily' or 0..1; by heritage if not given), hairStrands (false: no single strands on a real face's hair, WebGPU), iris, lips, moustache, stubble, beard, strands, face ({ jaw, chin, brow, nose, lips, cheeks, eyes }), hands ('open' | 'grip'), outfit ({ top, legs, feet, hat, belt, webbing, gloves, pack, extras, jacket }; top.kind 'tee' | 'hoodie' hang loose, legs.kind 'jeans', feet.kind 'trainers', jacket: { kind: 'denim' | 'leather' | 'bomber' | 'blazer', colour } open over the top; human.street(seed) dresses a person so; camo: [colour, colour] on top, legs or hat brushes blotches over its colour), gear, slots, now (sculpt on the spot: tools). The plain options (body, legs, shoes: colours) still dress a simple person.
    */
   human: {
-    (o?: { bakedNear?: boolean; look?: 'clean' | 'real'; seed?: number | string; age?: number; weight?: number; muscle?: number; sex?: 'm' | 'f'; heritage?: 'african' | 'east-asian' | 'european' | 'middle-eastern' | Partial<Record<'african' | 'east-asian' | 'european' | 'middle-eastern', number>> | false; gnm?: boolean; build?: Record<string, number>; girth?: number; scale?: number; shadows?: boolean; skin?: string; hair?: string | null; hairStyle?: 'short' | 'long' | 'bun' | 'ponytail' | 'curly' | 'afro' | 'bald'; hairTexture?: 'straight' | 'wavy' | 'curly' | 'coily' | number; hairStrands?: boolean; eyes?: string; iris?: string; lips?: string; moustache?: boolean; stubble?: number; beard?: number | boolean; strands?: boolean | Pick<FurOptions, 'length' | 'layers' | 'lean' | 'tile' | 'rough' | 'root' | 'tip' | 'seed' | 'auto'>; cards?: boolean; jaw?: number; nose?: number; face?: Record<string, number>; hands?: 'open' | 'grip'; body?: string; legs?: string; shoes?: string; sleeves?: 'long' | 'short'; outfit?: Record<string, Loose>; gear?: Loose[]; slots?: Record<string, Loose>; now?: boolean }): Loose;
+    (o?: { bakedNear?: boolean; look?: 'clean' | 'real'; seed?: number | string; age?: number; weight?: number; muscle?: number; sex?: 'm' | 'f'; heritage?: 'african' | 'east-asian' | 'european' | 'middle-eastern' | Partial<Record<'african' | 'east-asian' | 'european' | 'middle-eastern', number>> | false; gnm?: boolean; build?: Record<string, number>; girth?: number; scale?: number; shadows?: boolean; skin?: string; hair?: string | null; hairStyle?: 'short' | 'long' | 'bun' | 'ponytail' | 'curly' | 'afro' | 'bald'; hairTexture?: 'straight' | 'wavy' | 'curly' | 'coily' | number; hairStrands?: boolean; streamStrands?: boolean; eyes?: string; iris?: string; lips?: string; moustache?: boolean; stubble?: number; beard?: number | boolean; strands?: boolean | Pick<FurOptions, 'length' | 'layers' | 'lean' | 'tile' | 'rough' | 'root' | 'tip' | 'seed' | 'auto'>; cards?: boolean; jaw?: number; nose?: number; face?: Record<string, number>; hands?: 'open' | 'grip'; body?: string; legs?: string; shoes?: string; sleeves?: 'long' | 'short'; outfit?: Record<string, Loose>; gear?: Loose[]; slots?: Record<string, Loose>; now?: boolean }): Loose;
     /** Several people at once, in the same order: everything that still needs sculpting is started together, so the app waits once. */
     all(list: Loose[]): Loose[];
     /** Starts sculpting whatever these people still need and makes the app wait if anything does; nothing otherwise. First thing in make(), before anything costly. */
@@ -5820,7 +6019,7 @@ export interface CityPart {
     /** The water side ('south' | 'north' | 'east' | 'west' | false) and its shore ('quay' | 'beach' | 'marina'): the style's by default. */ water?: 'south' | 'north' | 'east' | 'west' | false; shore?: 'quay' | 'beach' | 'marina';
     /** The water drawn as a gs.outdoors Sea (swell, surf up the beach, wet sand), or its options ({ waves, wind... }); default false: flat water. Either way city.water answers swimmers and boats. */ sea?: boolean | Loose;
     traffic?: number; people?: number; night?: number; /** A gs.sky.Sky: the city lights up as it darkens. Left out (and no night given): the Sky the game made. */ sky?: Loose; link?: boolean; lamps?: boolean; sound?: boolean; at?: { x: number; z: number } | null; detail?: number;
-    /** Rooms behind every window (default true). */ rooms?: boolean; /** Every building's own front door in its street wall, shut, that city.door() swings and gs.city Interiors opens onto a room (default true). */ doors?: boolean; /** Real cars (default: on a Next Gen view). */ fleet?: boolean; /** Sculpted people as one crowd (default: on a Next Gen view). */ crowd?: boolean; /** People seen close cost less (default false): the full people nearest the camera, officers on foot and drivers pulled from cars stay at the middle level of detail, without planted steps, breathing and idle shifts, and calm ones are posed every other frame. For a game short of frame time. */ lean?: boolean; /** Street and park trees on a Next Gen view (default 'plain'): 'plain' turns each grown tree into its plain low shape past 70 m (and an ash into a thinner one past 20 m); 'grown' keeps the grown tree at every distance, simpler copies of it far off (fewer triangles, fewer but bigger leaves), so no tree changes into another as you near it. Costs more triangles far away. */ trees?: 'plain' | 'grown'; /** The budget governor may thin this city on a Next Gen view (default true): when the frames fall behind, before any of the picture gives, fewer of its people and cars (the far ones, out of sight), street lamps lit nearer round the player, and the far cars' copies without shadows; all of it back as the frames have room again. Not a big city's districts. */ shed?: boolean;
+    /** Rooms behind every window (default true). */ rooms?: boolean; /** Every building's own front door in its street wall, shut, that city.door() swings and gs.city Interiors opens onto a room (default true). */ doors?: boolean; /** Real cars (default: on a Next Gen view). */ fleet?: boolean; /** Sculpted people as one crowd (default: on a Next Gen view). */ crowd?: boolean; /** People seen close cost less (default false): the full people nearest the camera, officers on foot and drivers pulled from cars stay at the middle level of detail, without planted steps, breathing and idle shifts, and calm ones are posed every other frame. For a game short of frame time. */ lean?: boolean; /** 1 caps the street crowd at its middle mesh. Combine with lean to skip preparing the unused close mesh. */ crowdLod?: 0 | 1; /** Street and park trees on a Next Gen view (default 'plain'): 'plain' turns each grown tree into its plain low shape past 70 m (and an ash into a thinner one past 20 m); 'grown' keeps the grown tree at every distance, simpler copies of it far off (fewer triangles, fewer but bigger leaves), so no tree changes into another as you near it. Costs more triangles far away. */ trees?: 'plain' | 'grown'; /** The budget governor may thin this city on a Next Gen view (default true): when the frames fall behind, before any of the picture gives, fewer of its people and cars (the far ones, out of sight), street lamps lit nearer round the player, and the far cars' copies without shadows; all of it back as the frames have room again. Not a big city's districts. */ shed?: boolean;
     /** A wet night on a Next Gen view (default on): water running in the gutters once the street is wet through, steam out of the drains at night (more when wet; the budget governor may turn it off); false: neither; { gutters, steam } for one. */ wet?: boolean | { gutters?: boolean; steam?: boolean };
     /** Neon tubes and lit shop signs light what is round them at night (default: on WebGPU, where the lights are clustered; true: on WebGL too, where they take the few lights from the street lamps; false: they only glow). */ signs?: boolean;
     /** The weather the city is out in (default: the gs.sky Weather the game made): its gutters and steam read it, and its full people are watched for rain. */ weather?: Loose;
@@ -5829,6 +6028,7 @@ export interface CityPart {
     /** What hangs over a busy street, by the city's style (default true; needs dress): blade signs down the walls over the shopfronts, box signs on the floors above, boards over the shops and billboards on the flat roofs on iron legs (made-up words and brands, lit at night, the neon and billboards lighting the street as lamp spots), bundles of cables strung wall to wall, and strings of bulbs and paper lanterns across the narrow streets, glowing at night. A hillside packs every shopfront and narrow street; a downtown has fewer; a suburb none; fewer on a slower phone. false keeps the street as it was. */ street?: boolean;
     /** Its light in the night sky over it: the gs.sky Sky it follows glows over the streets (the horizon, haze and clouds) and the fill light takes that colour, so the street between lamps is dark blue, not black. Default on a Next Gen view; false: none; or { colour, amount, fill, ground } (Sky cityGlow). */ glow?: boolean | { colour?: string; amount?: number; fill?: number; ground?: string };
     /** How many of the nearest people are full people (gs.models humans with Reactions; default by the machine: 3 on a fast phone, 20 on a PC or the Ally; the budget governor's 'full people' thins them). */ full?: number;
+    /** Allow distant off-camera walkers to skip at most one pose. Default false. Movement and reactions keep their usual schedule. */ farPoses?: boolean;
     /** Street dressing and depth on the fronts (ledges, balconies, shop signs with made-up names, kerbs, drains, name signs, bins, wires, roof huts...; default true). */ dress?: boolean;
     /** Parked cars along the kerbs wide enough for them, solid to collide() (default: on a Next Gen view). */ parked?: boolean;
     /** The ground painted round the camera with no repeats (patches, cracks and tar lines in the asphalt, slabs in a bond, stains, oil under parked cars, skid marks), read in place of the tiled ground pictures (default: on a Next Gen view). */ paint?: boolean;
@@ -5836,7 +6036,7 @@ export interface CityPart {
     /** The city to the horizon: stand-ins past the streets in its colours (true: out to 6 km, or metres), lit windows and far street lights at night, land with hills to 10 km, and its skyline: a business district off the water where the blocks climb round landmark towers (stepped, spired, crowned with light, twins; six for a downtown, none for a suburb), lit boards on the taller roofs facing the city and red lights on the tallest tops, the masts' blinking; raises the camera's far to 10.8 km; needs thin air to be seen (default false). */ far?: boolean | number;
     /** Its buildings and far skyline given to the view's distance field (v.distanceField: far soft shadows, deep streets' shade and bounce light on a PC or the Ally, WebGPU; default true; it turns the field on unless the game set v.distanceField). */ shapes?: boolean;
     /** Metres from the player within which the blocks are built (600); past it they are let go and stand as lit boxes, so a big city's memory stays bounded (less while the phone is short of memory; Infinity keeps all). */ keep?: number;
-    /** Where the city's middle is, [x, z] (a moved city is the same city, moved: districts side by side). */ centre?: [number, number] | null; [style: string]: Loose }) => CityWorld) & { readonly folk: Loose[]; prepareOpening(looks: Loose[], styles: CityStyleName[]): void };
+    /** Where the city's middle is, [x, z] (a moved city is the same city, moved: districts side by side). */ centre?: [number, number] | null; [style: string]: Loose }) => CityWorld) & { readonly folk: Loose[]; prepareOpening(looks: Loose[], styles: CityStyleName[], crowd?: { lean?: boolean; crowdLod?: 0 | 1 }): void };
   /**
    * One big city of districts side by side (a downtown, an old town, suburbs, a harbour on the south edge with the sea past it),
    * joined by roads across open land. Only the districts near the player are made (each a City), a few milliseconds a frame as
@@ -5850,7 +6050,7 @@ export interface CityPart {
     /** How hilly the land between and round the districts is, 0..1 (.5; districts stay level). */ hills?: number; /** A river down the gap between the first two districts, bridged (true). */ river?: boolean;
     /** A highway round the whole city on piers, with a slip road to each district it can reach (true). */ highway?: boolean;
     /** Grid spacing in metres for the land mesh between districts (6). */ landCell?: number;
-    side?: 'right' | 'left'; at?: { x: number; z: number } | null; keep?: number; far?: boolean | number; night?: number; sky?: Loose; lamps?: boolean; sound?: boolean; traffic?: number; people?: number; paint?: boolean; crowd?: boolean; link?: boolean; [option: string]: Loose }) => CityMetro;
+    side?: 'right' | 'left'; at?: { x: number; z: number } | null; keep?: number; far?: boolean | number; night?: number; sky?: Loose; lamps?: boolean; sound?: boolean; traffic?: number; people?: number; paint?: boolean; crowd?: boolean; lean?: boolean; crowdLod?: 0 | 1; link?: boolean; [option: string]: Loose }) => CityMetro;
   /** A driving route across a plan's roads (from layout()), with no 3D: as City.route(). */
   routeOn(plan: CityPlan, a: { x: number; z?: number; y?: number }, b: { x: number; z?: number; y?: number }): { points: [number, number][]; path: Loose; length: number; nodes: CityPlan['nodes'] };
   /** The nearest point in a lane of a plan's roads: as City.road(). */
@@ -6287,7 +6487,45 @@ export interface UINode {
   id?: string; kids: UINode[]; parent: UINode | null; box: { x: number; y: number; w: number; h: number }; clip: { x: number; y: number; w: number; h: number }; shown: boolean;
   pressed: boolean; focused: boolean; press: number; depth: number; sx: number; sy: number; contentW: number; contentH: number; data?: Loose; [k: string]: Loose;
 }
+export interface HudBox { x: number; y: number; w: number; h: number }
+export interface HudRegion extends HudBox {
+  /** Stable across frames. The array order determines keyboard and screen reader order. */
+  id: string; role?: 'button' | 'switch' | 'checkbox'; name: string; value?: string | number;
+  disabled?: boolean; pressed?: boolean;
+  /** Use the same action as a touch. False means the action was ignored. */
+  action(): boolean | void;
+}
+export interface HudOptions {
+  /** Use the phone's language when omitted. The fallback defaults to English. */
+  name?: string; locale?: string; fallback?: string; dir?: 'ltr' | 'rtl'; scale?: number;
+  /** Language to message table. A message is text or named plural forms selected by fields.count. */
+  messages?: Record<string, Record<string, string | { other: string; [key: string]: string }>>;
+}
+export interface Hud {
+  readonly locale: string; readonly dir: 'ltr' | 'rtl'; readonly scale: number;
+  /** The player's sound caption setting. Call caption in draw with a message key or cue track. */
+  readonly captions: boolean;
+  caption(c: Ctx, source: string | Cues | null | undefined, box: HudBox): boolean;
+  /** Format a local message, substituting {key} fields and formatting numbers. */
+  text(key: string, fields?: Record<string, string | number>): string;
+  number(value: number): string;
+  /** Apply Settings' game text size to a font size, optionally capped at the available height. */
+  size(base: number, cap?: number): number;
+  /** Space below the app score badge, in game units. Call again after resizing. */
+  safeBox(w: number, h: number, padding?: number): HudBox;
+  /** Keep line breaks, joined emoji and logical text order. Uses the current font. */
+  wrap(c: Ctx, text: string, width: number): string[];
+  /** Draw localised text with the current fill colour. Scales and aligns to a game-space box. */
+  label(c: Ctx, text: string, box: HudBox, options?: { size?: number; weight?: string | number; font?: string; align?: 'start' | 'center' | 'end'; dir?: 'ltr' | 'rtl'; lines?: number }): void;
+  /** Replace controls in reading order, with a single polite status announcement when it changes. */
+  set(regions?: HudRegion[], status?: string): this;
+  add(region: HudRegion): this;
+  activate(id: string): boolean;
+  hit(x: number, y: number): boolean;
+}
 export interface UIPart {
+  /** Accessible controls and localised canvas labels. Works independently of Yoga. Return as game.hud. */
+  Hud: new (api: GameApi, options?: HudOptions) => Hud;
   /** Flexbox layout (Yoga) and input with no look: your game draws every box. Loads on first use: make it in make() or reset(). */
   UI: new (w: number, h: number, tree?: Loose) => On<UINode> & {
     root: UINode | null; w: number; h: number; readonly focusable: UINode[]; readonly focused: UINode | null;

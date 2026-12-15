@@ -285,6 +285,14 @@ function occludeWork(view, cam, o, A) {
   }
   if (!A.awake && !listed) { if (A.recs.size) drop(view, A); DETAIL.occ = null; return null; }
   oc = view.occlusion ||= new Occlusion();
+  // Geometry and camera matrices use the current drawing origin. A rebase
+  // can leave the camera matrix identical in a completely different street.
+  // Discard both cached bounds and readbacks still on their way from the GPU.
+  if (oc.originX !== ORIGIN.x || oc.originZ !== ORIGIN.z) {
+    oc.originX = ORIGIN.x; oc.originZ = ORIGIN.z;
+    oc.forget(); A.gen++;
+    if (A.recs.size) drop(view, A);
+  }
   // what the camera draws: what has moved, who sways, what could be hidden
   const f = ++A.f, recs = A.recs, list = A.list; list.length = 0; let soft = false, copies = 0; A.softN = 0; A.softAll = false;
   if (o.world !== false) view.scene.updateMatrixWorld();
@@ -426,6 +434,17 @@ export class DepthMeter extends Pass {
       s.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); s.busy = true; s.job = job;
     } catch (e) { s.busy = false; }
     finally { gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); }
+  }
+  // Returning to 2D may leave a final readback queued indefinitely. The
+  // fence is ours to delete. The reusable pixel buffer stays on the meter.
+  forget(state) {
+    if (!state) return;
+    if (this.job?.A === state) this.job = null;
+    for (const slot of this.slots) if (slot.job?.A === state) {
+      if (slot.sync && !this.gl.isContextLost()) this.gl.deleteSync(slot.sync);
+      slot.sync = slot.job = null;
+      slot.busy = slot.ready = false;
+    }
   }
   /** Collects the pictures the chip has finished (oldest first). Call once a frame, before occludeFrame(). */
   poll() {

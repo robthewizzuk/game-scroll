@@ -15,6 +15,8 @@
 // than the one it already has, and checks every game file's full SHA-256 against it. So someone who
 // got write access to the games host still couldn't get their own code to run in the app.
 
+import { sha256, openCatalogue, validCatalogue } from './catalogue.js';
+import { versionGame } from './game-version.js';
 import { API_FEATURES, LOCATION_LEVELS, hasAll } from './game-modules.js';
 import gs, { loadParts, offers } from './gamescroll.js';
 
@@ -25,7 +27,7 @@ const PUBKEY = String(import.meta.env.VITE_CATALOGUE_KEY || '').trim();
 export const SIGNED = !!PUBKEY;
 // A signed build saves its verified catalogue under its own name, so an unsigned copy saved by an
 // older build is never used.
-const MANIFEST_KEY = SIGNED ? 'gs_catalogue' : 'gs_manifest', INDEX_KEY = 'gs_cache_index';
+const MANIFEST_KEY = SIGNED ? 'gs_catalogue_v2' : 'gs_manifest', INDEX_KEY = 'gs_cache_index';
 
 // The app's shared code, handed to downloaded games: only gs (src/gamescroll.js), which leaves out
 // everything app-only (the wallet, saved progress, settings).
@@ -37,56 +39,117 @@ const KIT = { 'gamescroll.js': Object.freeze(Object.defineProperties({ __esModul
 KIT['@api'] = Object.fromEntries(API_FEATURES.map(k => [k, true]));
 
 /* ---------- tiny IndexedDB store: file path -> code ---------- */
-let dbp = null;
+// An open or a transaction can stall without ever reporting an error (e.g.
+// while another WebView holds the database). Bound the wait for cached bytes.
+// A phone offline gets more time because there is no network fallback.
+let dbp = null, retryDB = 0;
+const cacheWait = () => offline() ? 5000 : 1200;
+const cacheError = () => new Error('game cache unavailable');
 function db() {
-  if (!dbp) dbp = new Promise((ok, no) => {
+  if (dbp) return dbp;
+  if (Date.now() < retryDB) return Promise.reject(cacheError());
+  const pending = new Promise((ok, no) => {
     if (!globalThis.indexedDB) return no(new Error('no indexedDB'));
     const r = indexedDB.open('gs_games', 1);
     r.onupgradeneeded = () => r.result.createObjectStore('files');
-    r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+    let abandoned = false;
+    const fail = () => { clearTimeout(timer); abandoned = true; no(cacheError()); };
+    const timer = setTimeout(fail, cacheWait());
+    r.onerror = r.onblocked = fail;
+    r.onsuccess = () => {
+      clearTimeout(timer);
+      const d = r.result;
+      if (abandoned) return d.close();
+      d.onversionchange = d.onclose = () => { if (dbp === pending) dbp = null; d.close(); };
+      ok(d);
+    };
   });
-  return dbp;
+  dbp = pending;
+  pending.catch(() => {
+    if (dbp === pending) { dbp = null; retryDB = Date.now() + 5000; }
+  });
+  return pending;
 }
 async function idb(mode, fn) {
-  const d = await db();
-  return new Promise((ok, no) => { const t = d.transaction('files', mode), q = fn(t.objectStore('files')); t.oncomplete = () => ok(q && q.result); t.onerror = () => no(t.error); });
+  const connection = db(), d = await connection;
+  return new Promise((ok, no) => {
+    const t = d.transaction('files', mode), q = fn(t.objectStore('files'));
+    const timer = setTimeout(() => {
+      try { t.abort(); } catch (_) {}
+      if (dbp === connection) { dbp = null; retryDB = Date.now() + 5000; d.close(); }
+      no(cacheError());
+    }, mode === 'readonly' ? cacheWait() : 5000);
+    t.oncomplete = () => { clearTimeout(timer); ok(q && q.result); };
+    t.onabort = t.onerror = () => { clearTimeout(timer); no(t.error); };
+  });
 }
 
 /* ---------- cache index: file -> [last used, bytes], kept in localStorage so it's readable at once ---------- */
-let index = {};
-try { index = JSON.parse(localStorage.getItem(INDEX_KEY) || '{}') || {}; } catch (_) {}
+let index = Object.create(null);
+const offline = () => globalThis.navigator?.onLine === false;
+let offlineFiles, savedFiles = new Set();
+try {
+  for (const [file, row] of Object.entries(JSON.parse(localStorage.getItem(INDEX_KEY) || '{}'))) {
+    if (/^games\/[a-z0-9-]+\.[0-9a-f]{12}\.js$/.test(file) && Array.isArray(row) &&
+        Number.isFinite(row[0]) && Number.isSafeInteger(row[1]) && row[1] >= 0) index[file] = row;
+  }
+} catch (_) {}
 const saveIndex = () => { try { localStorage.setItem(INDEX_KEY, JSON.stringify(index)); } catch (_) {} };
 
-const cacheGet = f => idb('readonly', s => s.get(f)).catch(() => undefined);
+async function cacheGet(f) {
+  try {
+    const code = await idb('readonly', s => s.get(f));
+    if (code === undefined) {
+      offlineFiles?.delete(f);
+      if (index[f]) { delete index[f]; saveIndex(); }
+    }
+    return code;
+  } catch (_) { return undefined; }   // a failed read doesn't prove a file is missing
+}
 async function cacheDrop(files) {
   if (!files.length) return;
-  for (const f of files) delete index[f];
+  for (const f of files) { delete index[f]; offlineFiles?.delete(f); }
   saveIndex();
   try { await idb('readwrite', s => files.forEach(f => s.delete(f))); } catch (_) {}
 }
-async function cachePut(f, code) {
+async function cachePut(g, code) {
+  const f = g.file;
+  const currentIndex = index;
+  try { await idb('readwrite', s => s.put(code, f)); } catch (_) { return; }
+  if (index !== currentIndex) return;   // Settings cleared it during this write
+  if (entries.get(g.id)?.file !== f && !savedFiles.has(f)) return cacheDrop([f]);
+  offlineFiles?.add(f);
   index[f] = [Date.now(), code.length]; saveIndex();
-  try { await idb('readwrite', s => s.put(code, f)); } catch (_) { delete index[f]; saveIndex(); return; }
   const files = Object.keys(index);
-  if (files.length > CACHE_MAX)   // over the limit: drop the games played longest ago
-    await cacheDrop(files.sort((a, b) => index[a][0] - index[b][0]).slice(0, files.length - CACHE_MAX));
+  if (files.length > CACHE_MAX)   // keep the durable listing's files ahead of temporary downloads
+    await cacheDrop(files.sort((a, b) => Number(savedFiles.has(a)) - Number(savedFiles.has(b)) ||
+      index[a][0] - index[b][0]).slice(0, files.length - CACHE_MAX));
 }
 
 /* ---------- state ---------- */
 const entries = new Map();   // id -> manifest entry
-const loaded = new Map();    // id -> { hash, def }
-const inflight = new Map();  // id -> Promise
+const loaded = new Map();    // id -> latest { key, hash, def, timing }
+// A visible card can outlive a catalogue update. Keep its maker with its
+// own save schema, metadata and replay identity until that card goes away.
+const copies = new WeakMap(); // exact downloaded definition -> rerun the same verified file
+const downloads = new Map(); // content key -> one fetch, owners and optional evaluation
+const keyOf = g => g.file + ':' + (g.sha256 || g.hash) + ':' + (g.sourceHash || '');
+const current = g => entries.has(g.id) && keyOf(entries.get(g.id)) === keyOf(g);
 const failed = new Map();    // id -> time of the last failed download (skipped for a while, e.g. offline)
+const missed = new Map();    // failed speculative bytes only. Never blocks a foreground load.
+const REQUEST_MS = 20000;
+const cooling = (map, id) => map.has(id) && Date.now() - map.get(id) < 20000;
 let addGame = null, onChange = null;
 let appInfo = null;   // the catalogue's word on the app itself: { android: { min } } (store/app-update.json)
 const known = new Map();   // id -> the app's entry for it (metadata, likes)
 
 // Can this app run the game? It must only use shared exports this build actually has.
+const paletteOK = meta => !meta?.retro || !meta.pal || Object.hasOwn(gs.palettes.PAL, meta.pal);
 function compatible(g) {
-  for (const [mod, names] of Object.entries(g.needs || {})) { const m = KIT[mod]; if (!m || !(mod === 'gamescroll.js' ? offers(names) : hasAll(m, names))) return false; }
+  for (const [mod, names] of Object.entries(g.needs || {})) { const m = KIT[mod]; if (!Object.hasOwn(KIT, mod) || !(mod === 'gamescroll.js' ? offers(names) : hasAll(m, names))) return false; }
   // A location level this app doesn't know (a future one) would get no location at all: skip the game.
   if (g.meta && g.meta.location !== undefined && !LOCATION_LEVELS.includes(g.meta.location)) return false;
-  return true;
+  return paletteOK(g.meta);
 }
 
 // Metadata of a game the app already lists can change too (a new category, title, hint...).
@@ -103,39 +166,39 @@ function refreshMeta(e, meta) {
 let steerList = null, steerAtStart = null;
 function apply(m) {
   const added = [], changed = [];
-  if (!m || m.v !== 1 || !Array.isArray(m.games)) return { added, changed };
+  const available = new Map(m.games.filter(compatible).map(g => [g.id, g]));
   if (Array.isArray(m.steer)) steerList = m.steer;
   appInfo = m.app && typeof m.app === 'object' ? m.app : null;
-  for (const g of m.games) {
-    if (!g || !g.id || !g.file || !g.hash || !g.meta || g.meta.id !== g.id || !compatible(g)) continue;
+  for (const id of entries.keys()) if (!available.has(id)) {
+    entries.delete(id); loaded.delete(id); changed.push(known.get(id));
+  }
+  for (const g of available.values()) {
+    const previous = entries.get(g.id);
     entries.set(g.id, g);
     const e = known.get(g.id);
     if (!e) { const n = addGame({ ...g.meta }); known.set(g.id, n); added.push(n); }
-    else if (refreshMeta(e, g.meta)) changed.push(e);
+    else if (refreshMeta(e, g.meta) || !previous || keyOf(previous) !== keyOf(g)) {
+      loaded.delete(g.id); changed.push(e);
+    }
   }
+  for (const job of downloads.values()) if (!current(job.game)) cancel(job);
   return { added, changed };
 }
 
-async function sha256(code) {
-  if (!globalThis.crypto || !crypto.subtle) return null;
-  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
-  return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+let savedBuilt = 0;   // build time of the catalogue in use; an older one (a replayed old catalogue) is refused
+function savedCopy() {
+  // null means no listing yet. A failed read may be hiding a newer copy.
+  try { return localStorage.getItem(MANIFEST_KEY); } catch (_) { return undefined; }
 }
-
-/* ---------- signed catalogue ---------- */
-const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-let pubkey = null;
-/** The manifest text inside a signed catalogue.json, or null if the signature doesn't check out. */
-async function openCatalogue(env) {
-  if (!env || env.v !== 2 || typeof env.data !== 'string' || typeof env.sig !== 'string') return null;
-  if (!globalThis.crypto || !crypto.subtle) return null;   // can't check it, so don't trust it
+async function readListing(raw) {
+  if (!raw) return null;
   try {
-    pubkey ??= await crypto.subtle.importKey('spki', unb64(PUBKEY), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
-    const ok = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pubkey, unb64(env.sig), new TextEncoder().encode(env.data));
-    return ok ? env.data : null;
+    const text = SIGNED ? await openCatalogue(JSON.parse(raw), PUBKEY) : raw;
+    if (!text) return null;
+    const m = JSON.parse(text);
+    return validCatalogue(m, SIGNED) ? m : null;
   } catch (_) { return null; }
 }
-let savedBuilt = 0;   // build time of the catalogue in use; an older one (a replayed old catalogue) is refused
 
 // Names a game file never needs (games get all of this through gs and api, and scripts/game-lint.mjs
 // flags them in review). The game's code runs with each of these set to undefined, so a plain
@@ -164,19 +227,166 @@ function evaluate(id, code) {
   return { def: again(), again };
 }
 
-async function fetchCode(g) {
+async function verified(g, code) {
+  if (typeof code !== 'string') return false;
+  const digest = await sha256(code);
+  if (!digest) return !SIGNED;   // old unsigned readers on non-secure dev origins
+  return g.sha256 ? digest === g.sha256 : digest.slice(0, 12) === g.hash;
+}
+
+function cancel(job) {
+  downloads.delete(job.key);
+  job.abort.abort();
+}
+function trimDownloads() {
+  for (const job of downloads.values()) if (!job.wanted && !job.owners.size) cancel(job);
+}
+
+function requestLimit(job, stop) {
+  // A shared link stops blocking the feed after 10 seconds. Let it continue
+  // in the background while another game starts, including slow 3D setups.
+  let timer = setTimeout(() => {
+    if (job.shared) timer = setTimeout(stop, 120000 - REQUEST_MS);
+    else stop();
+  }, REQUEST_MS);
+  return () => clearTimeout(timer);
+}
+
+// A browser can leave an import pending after the game file has arrived.
+// Bound this wait per game. Other games still share the original kit import.
+function waitForKits(job, need) {
+  const { signal } = job.abort;
+  let clear, cancel;
+  return new Promise((resolve, reject) => {
+    cancel = () => reject(new Error('game request ended'));
+    if (signal.aborted) return cancel();
+    signal.addEventListener('abort', cancel, { once: true });
+    clear = requestLimit(job, () => reject(new Error('game kits timed out')));
+    loadParts(need).then(resolve, reject);
+  }).finally(() => { clear?.(); signal.removeEventListener('abort', cancel); });
+}
+
+async function fetchCode(job, priority) {
+  const { game: g, timing, abort } = job;
+  const check = () => {
+    if (abort.signal.aborted || !current(g)) throw new Error('game request ended');
+  };
   let code = await cacheGet(g.file);
-  // A copy saved by an older, unsigned build was only checked with the short hash: check it again.
-  if (SIGNED && typeof code === 'string' && await sha256(code) !== g.sha256) { cacheDrop([g.file]); code = undefined; }
-  if (typeof code === 'string') { if (index[g.file]) { index[g.file][0] = Date.now(); saveIndex(); } return code; }
-  const r = await fetch(`${BASE}/${g.file}`);
-  if (!r.ok) throw new Error(`${r.status} for ${g.file}`);
-  code = await r.text();
-  const h = await sha256(code);
-  // Signed: the full hash must match, and a phone that can't hash can't play streamed games.
-  if (SIGNED ? h !== g.sha256 : h && h.slice(0, 12) !== g.hash) throw new Error('hash mismatch for ' + g.file);
-  cachePut(g.file, code);
+  check();
+  if (code !== undefined) {
+    const good = await verified(g, code);
+    check();
+    if (good) {
+      timing.cache = true;
+      index[g.file] = [Date.now(), code.length]; saveIndex();
+      return code;
+    }
+    await cacheDrop([g.file]);
+    check();
+  }
+  if (offline()) throw new Error('game unavailable offline');
+  const clear = requestLimit(job, () => { job.transportFailed = true; abort.abort(); });
+  try {
+    const r = await fetch(`${BASE}/${g.file}`, { priority, signal: abort.signal });
+    if (!r.ok) throw new Error(`${r.status} for ${g.file}`);
+    code = await r.text();
+  } catch (e) {
+    job.transportFailed = true;
+    throw e;
+  } finally { clear(); }
+  if (!await verified(g, code)) throw new Error('hash mismatch for ' + g.file);
+  check();   // a filter or a fresh listing may have withdrawn it during the hash
+  cachePut(g, code);
   return code;
+}
+
+// A lookahead wants only verified bytes. The first real user also asks for kits
+// and evaluation. Promotion shares the in-flight work. A failed lookahead
+// leaves no rejected promise behind, so a later Play can try the file itself.
+function download(game, priority) {
+  const key = keyOf(game);
+  if (downloads.has(key)) return downloads.get(key);
+  const timing = { requested: performance.now() };
+  const job = { key, game, timing, owners: new Set(), wanted: false, abort: new AbortController() };
+  downloads.set(key, job);
+  job.bytes = fetchCode(job, priority).then(code => { timing.code = performance.now(); return code; });
+  job.bytes.catch(() => {
+    job.rejected = true;
+    if (!job.task && downloads.get(key) === job) {
+      missed.set(game.id, Date.now());
+      downloads.delete(key);
+    }
+  });
+  return job;
+}
+
+function saveListing(raw, prior) {
+  if (prior === undefined) return false;
+  if (prior === raw) return true;
+  try {
+    localStorage.setItem(MANIFEST_KEY, raw);
+    return savedCopy() === raw;
+  } catch (_) { return false; }
+}
+
+function install(m, raw, prior) {
+  const { added, changed } = apply(m);
+  failed.clear(); missed.clear();
+  savedBuilt = m.built || 0;
+  // Don't prune the previous offline files on an unconfirmed write. A
+  // listing adopted directly from another tab is already stored.
+  if (!raw || saveListing(raw, prior)) {
+    savedFiles = new Set(m.games.map(g => g.file));
+    if (raw) cacheDrop(Object.keys(index).filter(f => !savedFiles.has(f)));
+  }
+  if ((added.length || changed.length) && onChange) onChange(added, changed);
+}
+
+// A second tab can finish a newer download while this one is waiting for the
+// network. Serialize promotion where possible and authenticate any different
+// stored envelope before trusting its timestamp. No lock across network I/O.
+async function promote(m, raw, signal) {
+  let entered = false;
+  const commit = async () => {
+    entered = true;
+    for (let attempt = 0; attempt < 4 && !signal.aborted; attempt++) {
+      const prior = savedCopy();
+      if (prior && prior !== raw) {
+        const newer = await readListing(prior);
+        if (signal.aborted) return false;
+        if (savedCopy() !== prior) continue; // a reader without the lock wrote during verification
+        if (newer && newer.built > m.built && newer.built > savedBuilt) install(newer);
+      }
+      if (m.built < savedBuilt) { console.warn('[games] catalogue is older than the saved one'); return false; }
+      install(m, raw, prior);
+      return true;
+    }
+    return false;
+  };
+  try {
+    if (globalThis.navigator?.locks?.request)
+      return await navigator.locks.request(MANIFEST_KEY, { signal }, commit);
+  } catch (e) {
+    // A browser may expose the API but disallow it in this storage context.
+    if (entered || signal.aborted) throw e;
+  }
+  return commit();
+}
+
+let refreshing;
+async function refreshCatalogue() {
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), REQUEST_MS);
+  try {
+    const r = await fetch(`${BASE}/${SIGNED ? 'catalogue.json' : 'manifest.json'}`, { cache: 'no-cache', signal: controller.signal });
+    if (!r.ok) return false;
+    const raw = await r.text();
+    const m = await readListing(raw);
+    if (!m || controller.signal.aborted) return false;
+    if (SIGNED) return await promote(m, raw, controller.signal);
+    install(m, raw, savedCopy());
+    return true;
+  } catch (_) { return false; }
+  finally { clearTimeout(timer); }
 }
 
 export const remote = {
@@ -186,71 +396,144 @@ export const remote = {
 
   /** add(meta): put a game into the app's list and return it.
    *  changed(added, updated): the fresh catalogue brought new games, or new metadata for listed ones. */
-  init(add, changed) {
+  async init(add, changed) {
     addGame = add; onChange = changed;
-    // The saved copy was checked when it was saved (for a signed catalogue, the verified text).
-    try { const m = JSON.parse(localStorage.getItem(MANIFEST_KEY) || 'null'); savedBuilt = +m?.built || 0; apply(m); } catch (_) {}
+    // Recheck the signature on each offline boot, including after key rotation.
+    // An older reader kept only the manifest text. It cannot authenticate that copy.
+    const m = await readListing(savedCopy());
+    if (m) { apply(m); savedBuilt = m.built || 0; savedFiles = new Set(m.games.map(g => g.file)); }
     steerAtStart = steerList;
+    if (offline() && entries.size) await this.findCached();
+  },
+
+  /** Only scan for disconnected or stalled starts. An old or lost localStorage
+   * index must not hide a good IDB file, or put a missing one ahead of it. */
+  async findCached() {
+    if (offlineFiles) return;
+    const currentIndex = index;
+    try {
+      const files = await idb('readonly', s => s.getAllKeys());
+      if (currentIndex === index) offlineFiles = new Set(files);
+    } catch (_) {}
+  },
+
+  // The refreshed listing may arrive before an old request reports a lost
+  // connection. Let a foreground file retry once, only on transport failure.
+  reconnected() {
+    for (const job of downloads.values()) if (job.owners.size && !job.retried) job.recheck = true;
   },
 
   /** Fetch the latest catalogue. Resolves true if it got one. Runs at start-up and on return to the app. */
-  async refresh() {
-    failed.clear();   // give games that failed to download (e.g. while offline) another go
-    try {
-      const r = await fetch(`${BASE}/${SIGNED ? 'catalogue.json' : 'manifest.json'}`, { cache: 'no-cache' });
-      if (!r.ok) return false;
-      let text = await r.text();
-      if (SIGNED && !(text = await openCatalogue(JSON.parse(text)))) { console.warn('[games] catalogue signature check failed'); return false; }
-      const m = JSON.parse(text);
-      if (m.v !== 1 || !Array.isArray(m.games)) return false;
-      if (SIGNED && !(+m.built >= savedBuilt)) { console.warn('[games] catalogue is older than the saved one'); return false; }
-      savedBuilt = +m.built || 0;
-      try { localStorage.setItem(MANIFEST_KEY, text); } catch (_) {}
-      for (const id of [...entries.keys()]) if (!m.games.some(g => g.id === id)) entries.delete(id);   // taken down
-      const { added, changed } = apply(m), live = new Set(m.games.map(g => g.file));
-      cacheDrop(Object.keys(index).filter(f => !live.has(f)));   // old versions of updated games
-      if ((added.length || changed.length) && onChange) onChange(added, changed);
-      return true;
-    } catch (_) { return false; }   // offline: keep using the saved catalogue
+  refresh() {
+    if (offline()) return Promise.resolve(false);
+    return refreshing ||= refreshCatalogue().finally(() => { refreshing = null; });
   },
+
+  /** Includes transiently unavailable games. A game removed or incompatible is no longer listed. */
+  listed(id) { return entries.has(id); },
 
   /** The playable definition of a feed entry, or null while it downloads (the download starts). */
-  def(d) {
+  def(d, owner) {
     const g = entries.get(d.id), l = loaded.get(d.id);
     if (!g) return null;
-    if (l && l.hash === g.hash) return l.def;
-    this.load(d.id); return null;
+    if (l && l.key === keyOf(g)) return l.def;
+    this.load(d.id, owner); return null;
   },
 
-  /** A fresh copy of a loaded game (its file run again, so nothing it kept at the top level carries over), or null. */
-  fresh(id) { const g = entries.get(id), l = loaded.get(id); return g && l && l.hash === g.hash ? l.again() : null; },
+  /** A fresh copy of this card's verified game, even if a newer version has since downloaded. */
+  fresh(def) { return copies.get(def)?.() || null; },
 
   /** Can this game be shown soon? (In the catalogue and not just failed to download.) */
-  has(id) { const t = failed.get(id); return entries.has(id) && !(t && Date.now() - t < 20000); },
-
-  /** Download (or read from the cache) one game. Resolves to its definition, or null. */
-  load(id) {
+  has(id) {
+    return entries.has(id) && !cooling(failed, id) && (!offline() || this.cached(id));
+  },
+  /** A candidate for quick startup. fetchCode still checks the actual bytes. */
+  cached(id) {
     const g = entries.get(id);
-    if (!g) return Promise.resolve(null);
-    const l = loaded.get(id);
-    if (l && l.hash === g.hash) return Promise.resolve(l.def);
-    if (inflight.has(id)) return inflight.get(id);
-    const need = g.needs?.['gamescroll.js'] || [];
-    const p = Promise.all([fetchCode(g), loadParts(need)]).then(([code]) => {
-      // the parts that just loaded are checked in full now (an older app may lack something newer)
-      if (!hasAll(gs, need)) throw new Error('needs a newer app');
-      const file = evaluate(id, code), def = { ...known.get(id), ...file.def };
-      loaded.set(id, { hash: g.hash, def, again: file.again }); failed.delete(id); return def;
-    }).catch(e => { console.warn('[games]', id, e.message); failed.set(id, Date.now()); return null; })
-      .finally(() => inflight.delete(id));
-    inflight.set(id, p); return p;
+    return !!g && (loaded.has(id) || (offlineFiles ? offlineFiles.has(g.file) : !!index[g.file]));
   },
 
-  /** Get the next few games in the feed ready so they open instantly. */
-  prefetch(list) { for (const d of list) if (this.has(d.id)) this.load(d.id); },
+  /** Download (or read from the cache) one game. Resolves to its definition, or null.
+   * Calls without an owner are explicit one-shot requests. A feed releases its own
+   * interest on a filter change, leaving other callers on the same job alone. */
+  load(id, owner, { shared = false } = {}) {
+    const g = entries.get(id);
+    if (!g) return Promise.resolve(null);
+    const key = keyOf(g), l = loaded.get(id);
+    if (l && l.key === key) return Promise.resolve(l.def);
+    if (offline() && !this.has(id)) return Promise.resolve(null);
+    const job = download(g, 'high');
+    if (shared) job.shared = true;
+    job.owners.add(owner);
+    if (job.task) return job.task;
+    const need = g.needs?.['gamescroll.js'] || [], { bytes, timing } = job;
+    timing.promoted = performance.now();
+    const parts = waitForKits(job, need).then(() => { timing.kits = performance.now(); });
+    const wanted = () => downloads.get(key) === job && job.owners.size && current(g);
+    job.task = Promise.all([bytes, parts]).then(([code]) => {
+      if (!wanted()) return null;
+      if (!hasAll(gs, need)) throw new Error('needs a newer app');
+      const file = evaluate(id, code), def = { ...known.get(id), ...file.def };
+      if (!paletteOK(def)) throw new Error('needs a newer palette');
+      versionGame(def, g.sourceHash, g.sha256 || g.hash);
+      copies.set(def, file.again);
+      timing.evaluated = performance.now();
+      loaded.set(id, { key, hash: g.hash, def, timing });
+      failed.delete(id); missed.delete(id);
+      return def;
+    }).catch(e => {
+      if (wanted()) {
+        if (job.recheck && job.transportFailed && !offline()) {
+          cancel(job);
+          const next = download(g, 'high');
+          next.retried = true;
+          next.owners = job.owners;
+          next.wanted = job.wanted;
+          return this.load(id, next.owners.values().next().value, { shared: job.shared });
+        }
+        if (!job.rejected && timing.code == null) job.abort.abort(); // kit failed before the file arrived
+        console.warn('[games]', id, e.message); failed.set(id, Date.now());
+      }
+      return null;
+    }).finally(() => {
+      if (downloads.get(key) !== job) return;
+      if (job.owners.size || job.rejected || !job.wanted) downloads.delete(key);
+      else job.task = null;   // only a lookahead remains
+    });
+    return job.task;
+  },
+
+  release(owner) {
+    if (owner == null) return;
+    for (const job of downloads.values()) job.owners.delete(owner);
+    trimDownloads();
+  },
+
+  /** 'list' is the entire remaining lookahead window, including an in-flight
+   * first card when there are no slides yet. Never start kits for this window. */
+  prefetch(list) {
+    for (const job of downloads.values()) job.wanted = false;
+    let extra = globalThis.navigator?.connection?.saveData ? 1 : Infinity;
+    for (const { id } of list) {
+      if (!this.has(id) || cooling(missed, id)) continue;
+      const g = entries.get(id), key = keyOf(g);
+      if (loaded.get(id)?.key === key) continue;
+      if (!downloads.get(key)?.owners.size) {
+        if (!extra) continue;
+        extra--;
+      }
+      download(g, 'low').wanted = true;
+    }
+    trimDownloads();
+  },
 
   /** The version of the game's file that is loaded and running (its short hash), or '' if it isn't. */
   version(id) { return loaded.get(id)?.hash || ''; },
+  /** Only the first card for this copy waited for the file. */
+  takeTiming(id) {
+    const entry = loaded.get(id);
+    if (entry) { const timing = entry.timing; entry.timing = null; return timing; }
+  },
 
   /** Mark a game as just played, so the cache keeps it. */
   touch(id) { const g = entries.get(id); if (g && index[g.file]) { index[g.file][0] = Date.now(); saveIndex(); } },
@@ -258,7 +541,9 @@ export const remote = {
   /** For the settings screen. */
   cacheInfo() { const v = Object.values(index); return { games: v.length, bytes: v.reduce((a, x) => a + x[1], 0), max: CACHE_MAX }; },
   async clearCache() {
-    index = {}; saveIndex();
+    this.prefetch([]);
+    offlineFiles?.clear();
+    index = Object.create(null); saveIndex();
     try { await idb('readwrite', s => s.clear()); } catch (_) {}
   },
 

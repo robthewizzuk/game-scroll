@@ -28,7 +28,7 @@ gap, pin by pin) and `Code` (repeat the sequence).
 
 1 game uses it (`node scripts/examples.mjs gs.gadgets` lists them). The shortest:
 
-`src/games/long-shadow.js` (Long Shadow, village, 4148 lines):
+`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
 
 ```js
 const { Prompts } = gs.prompts;

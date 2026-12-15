@@ -3,7 +3,6 @@
 // Saved on this device.
 import { sound, setSound, sfx } from './sfx.js';
 import { hapticSettings, setHaptics, haptic, canBuzz } from './kit/device.js';
-import { stopMusic } from './kit/sound.js';
 import { prefSettings, setPrefs } from './kit/prefs.js';
 
 const STRENGTH = [['light', 'Light'], ['normal', 'Normal'], ['strong', 'Strong']];
@@ -38,19 +37,26 @@ export function feelHTML() {
 /** Wire up the controls feelHTML() made inside `root`. render() redraws them; changed() updates the top-bar icon. */
 export function bindFeel(root, { render, changed }) {
   const q = s => root.querySelector(s);
+  const redraw = selector => {
+    const focused = document.activeElement === q(selector);
+    render();
+    if (focused) q(selector)?.focus({ preventScroll: true });
+  };
   q('.feel-sound').addEventListener('change', e => {
     setSound({ muted: !e.target.checked });
-    if (sound.muted) stopMusic(); else sfx(660, .08, 'triangle', .06, 220);
-    changed(); render();
+    // The master gain silences the mix. Keep the playhead running in sync
+    // with the game, or unmuting mid-round loses the tune until a restart.
+    if (!sound.muted) sfx(660, .08, 'triangle', .06, 220);
+    changed(); redraw('.feel-sound');
   });
   const vol = q('.feel-vol'), out = vol.nextElementSibling;
   vol.addEventListener('input', () => { setSound({ volume: vol.value / 100 }); out.textContent = vol.value + '%'; changed(); });
   vol.addEventListener('change', () => sfx(660, .08, 'triangle', .06, 220));    // a sample beep at the new volume
   q('.feel-music').addEventListener('change', e => { setSound({ music: e.target.checked }); });
-  q('.feel-hap').addEventListener('change', e => { setHaptics({ on: e.target.checked }); haptic('medium'); render(); });
+  q('.feel-hap').addEventListener('change', e => { setHaptics({ on: e.target.checked }); haptic('medium'); redraw('.feel-hap'); });
   q('.feel-motion').addEventListener('change', e => setPrefs({ reduceMotion: e.target.checked }));
   root.querySelectorAll('.feel-str button').forEach(b => b.addEventListener('click', () => {
-    setHaptics({ strength: b.dataset.str }); haptic('medium'); render();
+    setHaptics({ strength: b.dataset.str }); haptic('medium'); redraw('.feel-str [data-str='+b.dataset.str+']');
   }));
 }
 

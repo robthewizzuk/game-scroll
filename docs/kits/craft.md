@@ -62,21 +62,25 @@ From [Vehicles made in code](../maker-kit.md#vehicles-made-in-code):
 
 1 game uses it (`node scripts/examples.mjs gs.craft` lists them). The shortest:
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
 
 ```js
-const { Car } = gs.vehicles;
+const { Regions } = gs.regions;
 const { Boat, Hover } = gs.craft;
 // …
-      if (boatCtrl?.rider) boatCtrl.rider.remove();
-      boatCtrl = new Boat(metro.water, { at: SLIP_POS, heading: SLIP_POS.heading, world, vehicle: boatMesh, power: 12, top: 21 });
+  const placeBoat = () => {
+    boatCtrl?.rider?.remove();
+    boatCtrl = new Boat(metro.water, { at: SLIP_POS, heading: SLIP_POS.heading, world, vehicle: boatMesh, power: 12, top: 21 });
 // …
-      const heliGroundY = metro.ground(HELI_POS.x, HELI_POS.z);
+
+      if (heliCtrl?.rider) heliCtrl.rider.remove();
+// …
+      heliGroundY = metro.ground(HELI_POS.x, HELI_POS.z);
       heliCtrl = new Hover({
 // …
         const heliDown = !modalOpen && (pad.buttons.AIM.isDown || keys.held('Shift') || keys.held('z') || keys.held('Z'));
         heliCtrl.update(sdt, {
 // …
-        boatInput.steer = Math.abs(sx) > 0.05 ? Math.sign(sx) * Math.pow(Math.abs(sx), 1.25) : 0;
+        }
         boatCtrl.update(sdt, boatInput);
 ```

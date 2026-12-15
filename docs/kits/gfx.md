@@ -83,9 +83,20 @@ From [Icons](../maker-kit.md#icons):
 
 ## In real games
 
-11 games use it (`node scripts/examples.mjs gs.gfx` lists them). The shortest:
+13 games use it (`node scripts/examples.mjs gs.gfx` lists them). The shortest:
 
-`src/games/build-rush.js` (Build Rush, Bricks · Speed, 101 lines):
+`src/games/odd-one-out.js` (Odd One Out, Casual · Eyes, 89 lines):
+
+```js
+const { Feel } = gs.effects; const { Ready } = gs.rounds;
+const { sticker } = gs.gfx;
+// …
+    // prerender the two critters once per round: draw() then costs one drawImage each, not ~8 paths
+    picBase = sticker(56, 56, g => critter(g, 28, 30, 1, base));
+    picOdd = sticker(56, 56, g => critter(g, 28, 30, 1, odd));
+```
+
+`src/games/build-rush.js` (Build Rush, Bricks · Speed, 107 lines):
 
 ```js
 const { rnd } = gs.util;
@@ -99,17 +110,5 @@ const { backdrop } = gs.gfx;
 // …
       // tray
       const sl = slots(), trayTop = sl.reduce((m, s) => Math.min(m, s.y), H) - 6; backdrop(c, 0, trayTop, W, H - trayTop, '#6a7182', '#3c414e'); c.fil
-// …
-      const sx = shake > 0 ? Math.sin(shake * 80) * 2 : 0;
-      for (const s of sl) { backdrop(c, s.x + 2 + sx, s.y + 2, s.w2 - 4, s.h2 - 4, '#2e333e', '#474d5c'); const bw = s.w * C; brick(c, s.x + (s.w2 - b
-```
-
-`src/games/pile-builder.js` (Pile Builder, Bricks · Puzzle, 122 lines):
-
-```js
-const { clamp, rnd } = gs.util;
-const { backdrop, glow } = gs.gfx;
-// …
-      for (const o of obs) {
-        if (o.k === 'gap') { seg(x0, o.x - 12, lift); x0 = o.x + 12; backdrop(c, o.x - 12, g() - lift + 4, 24, H, '#183048', '#04080c'); if (o.built) 
+      for (const s of sl) { backdrop(c, s.x + 2, s.y + 2, s.w2 - 4, s.h2 - 4, '#2e333e', '#474d5c'); const bw = s.w * C; brick(c, s.x + (s.w2 - bw) /
 ```

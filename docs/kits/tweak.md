@@ -45,18 +45,18 @@ range). [Feel words](feel-words.md) says which knob each word moves, and the usu
 
 ## In real games
 
-22 games use it (`node scripts/examples.mjs gs.tweak` lists them). The shortest:
+257 games use it (`node scripts/examples.mjs gs.tweak` lists them). The shortest:
 
-`src/games/fast-maths.js` (Fast Maths, Pocket · Brain, 135 lines):
+`src/games/colour-flood.js` (Colour Flood, Pocket · Puzzle, 53 lines):
 
 ```js
-  const ready = new Ready({ text: 'TAP TO START' });                   // the first card stays face down until the first tap
-  const K = gs.tweak('Feel', {
+  const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
+  const KN = gs.tweak('Feel', {
 ```
 
-`src/games/slide-ten.js` (Slide Ten, Pocket · Merge, 140 lines):
+`src/games/untangle.js` (Untangle, Casual · Puzzle, 61 lines):
 
 ```js
 function make(api) {
-  const K = gs.tweak('Feel', {
+  const K = gs.tweak('Feel', { seconds: [60, 30, 120, 'starting time'] });
 ```

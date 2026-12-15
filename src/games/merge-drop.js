@@ -4,6 +4,8 @@ const { haptic } = gs.device;
 const { clamp } = gs.util;
 const { Feel } = gs.effects;
 const { Physics } = gs.physics;
+const { Things, timed = null } = gs.things;
+const ring = timed?.(.4);
 
 // Drop fruit into the jar. Two of the same that touch merge into the next size up. Don't let the pile cross the line.
 // The pile is gs.physics (Rapier): circle bodies, solver sleeping, merges on same-tier contact.
@@ -47,7 +49,9 @@ function make(api) {
       const lv = a.lv + 1, mx = (a.thing.x + b.thing.x) / 2, my = (a.thing.y + b.thing.y) / 2, vx = (a.thing.vx + b.thing.vx) / 2, vy = (a.thing.vy + b.thing.vy) / 2;
       phys.remove(a.thing); phys.remove(b.thing);
       add(mx, my, lv, vx, vy); score += (lv + 1) * (lv + 2) / 2; api.score(score);
-      pops.push({ x: mx, y: my, r: SIZES[lv], life: .4, c: COLS[lv] });
+      const pop = { x: mx, y: my, r: SIZES[lv], c: COLS[lv] };
+      if (ring) pops.spawn(ring, pop);
+      else pops.add({ ...pop, life: .4, update(dt, list) { if ((this.life -= dt) <= 0) list.kill(this); } });
       feel.juice.burst(mx, my, { n: 8 + lv * 3, speed: 110 + lv * 25, life: .45, size: 3 + lv * .4, color: [COLS[lv], COLS[lv - 1], '#ffffff'] }).pop(mx, my - SIZES[lv] - 6, `+${(lv + 1) * (lv + 2) / 2}`, { color: COLS[lv], size: 14 + lv * 2 });
       if (lv > 3) feel.juice.shake(lv - 2);
       haptic(lv > 4 ? 'medium' : 'light'); sfx(300 + lv * 90, .1, 'triangle', .05, 120);
@@ -66,13 +70,15 @@ function make(api) {
         const ra = a.rec, rb = b.rec;
         if (ra && rb && !ra.gone && !rb.gone && ra.lv === rb.lv && ra.lv < SIZES.length - 1) pending.push([ra, rb]);
       });
-      balls = []; pending = []; cur = pick(); next = pick(); aimX = W / 2; score = 0; cool = 0; over = 0; t = 0; pops = []; dead = 0; feel.clear();
+      balls = []; pending = []; cur = pick(); next = pick(); aimX = W / 2; score = 0; cool = 0; over = 0; t = 0; pops = new Things(); dead = 0; feel.clear();
     },
+    replayFields: ['pops', 'balls'],
+    inspect() { return { pops: pops.count(), balls: balls.length }; },
     update(dt) {
       feel.update(dt); t += dt; cool -= dt;
       phys.step(dt);
       if (pending.length) doMerges();   // every same-tier contact merges this frame, not just one
-      for (const p of pops) p.life -= dt; pops = pops.filter(p => p.life > 0);
+      pops.update(dt);
       const high = balls.some(b => t - b.born > K.grace && b.thing.y - b.r < LINE);
       over = high ? over + dt : Math.max(0, over - dt * 2);   // decays, so one jitter frame below the line doesn't wipe the timer
       if (over > K.overTime) { feel.juice.shake(8); haptic('error'); sfx(140, .5, 'sawtooth', .05, -60); return api.over(); }
@@ -80,7 +86,7 @@ function make(api) {
     resize(w) {
       const dx = (w - W) / 2; W = w; L += dx; RGT += dx; aimX = (aimX ?? W / 2) + dx;
       if (phys) { makeWalls(); for (const b of balls || []) b.thing.place(b.thing.x + dx, b.thing.y); }
-      for (const p of pops || []) p.x += dx;
+      for (const p of pops?.list || []) p.x += dx;
     },
     fx(dt) { dead += dt; feel.update(dt); },
     draw(c) {
@@ -90,7 +96,7 @@ function make(api) {
       c.fillStyle = '#120f1c'; c.fillRect(L, LINE - 30, RGT - L, BOT - LINE + 30);
       c.strokeStyle = over > 0 && (t * 6 | 0) % 2 ? '#ff5d73' : '#ffffff40'; c.setLineDash([8, 8]); c.lineWidth = 2; c.beginPath(); c.moveTo(L, LINE); c.lineTo(RGT, LINE); c.stroke(); c.setLineDash([]);
       for (const b of balls) drawBall(c, b.thing.x, b.thing.y, b.lv);
-      for (const p of pops) { c.strokeStyle = p.c; c.globalAlpha = p.life * 2; c.lineWidth = 4; c.beginPath(); c.arc(p.x, p.y, p.r * (1.6 - p.life), 0, 7); c.stroke(); c.globalAlpha = 1; }
+      for (const p of pops.list) { c.strokeStyle = p.c; c.globalAlpha = p.life * 2; c.lineWidth = 4; c.beginPath(); c.arc(p.x, p.y, p.r * (1.6 - p.life), 0, 7); c.stroke(); c.globalAlpha = 1; }
       if (!dead) {
         const x = clamp(aimX, L + SIZES[cur], RGT - SIZES[cur]);
         let landY = BOT - SIZES[cur];   // the guide stops where the fruit will land: on the pile, not through it

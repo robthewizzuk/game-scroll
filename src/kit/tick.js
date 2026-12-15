@@ -20,7 +20,8 @@
 //   cam.update(gs.tick.real); s.end();                 // the camera at full speed; back now (eased out)
 import { currentOwner, register } from './cleanup.js';
 
-const state = { rate: 0, alpha: 1, card: null, steps: 0, real: 0 };
+const clockState = () => ({ rate: 0, alpha: 1, card: null, steps: 0, real: 0 });
+let state = clockState();
 const watchers = new Set();   // kits that follow the clock (sound.js): fn(scale, card), when it changes
 
 // The clock of one card: the slows asked for, the scale now and the world seconds this round.
@@ -59,7 +60,7 @@ function advance(card, real) {
 }
 function setScale(card, c, k, snd) {
   const was = c.sound; c.scale = k; c.sound = snd;
-  if (Math.abs(was - snd) > 1e-4 || (snd === 1 && was !== 1)) for (const fn of watchers) { try { fn(snd, card); } catch (e) { console.warn('[tick]', e); } }
+  if (!state.isolated && (Math.abs(was - snd) > 1e-4 || (snd === 1 && was !== 1))) for (const fn of watchers) { try { fn(snd, card); } catch (e) { console.warn('[tick]', e); } }
 }
 const hooks = new WeakMap();   // card -> Set of weak refs to things with blend(alpha) (World3D smooth meshes)
 
@@ -127,6 +128,19 @@ export function onBlend(obj) {
 }
 
 /* ---------- app only (src/main.js) ---------- */
+
+/** One opaque key per replay, shared across its synchronous callbacks. */
+export const isolatedClock = () => state.isolated || null;
+
+/** A replay owns a separate clock. Enter only for synchronous work and leave the live card as it was. */
+export function isolatedTicks() {
+  const clock = { ...clockState(), isolated: {} };
+  return fn => {
+    const previous = state;
+    state = clock;
+    try { return fn(); } finally { state = previous; }
+  };
+}
 
 /** Most ticks one frame may run: after a long hitch the game slows down rather than freezing to catch up. */
 export const MAX_STEPS = 8;

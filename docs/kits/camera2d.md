@@ -2,6 +2,9 @@
 
 A 2D camera: follow with a dead zone, look-ahead, zoom, level bounds, parallax layers.
 
+Use [`FrameGuide`](../animation-cues.md) to keep subjects clear of the app score badge and thumbs.
+It proposes a centre and zoom for a 2D camera and checks screen projections from any camera.
+
 `gs.camera2d.Camera2D`: follow with a dead zone, look-ahead, zoom, level bounds, `layer()` parallax, `toWorld()`.
 
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
@@ -30,6 +33,13 @@ From `src/gamescroll.d.ts` (`Camera2dPart`), where every option and field is des
   - `toScreen(wx: number, wy: number): XY`
   - `sees(x: number, y: number, w?: number, h?: number, margin?: number): boolean`
   - `offset(f?: number): [number, number]`
+- `FrameGuide: typeof FrameGuide` A reusable composition guide for any game-space camera.
+  - `constructor(w: number, h: number, options?: FrameGuideOptions)`
+  - `readonly safe: HudBox` Largest clear rectangle below the score and outside thumb controls, in screen units.
+  - `layout(w: number, h: number, options?: FrameGuideOptions): this`
+  - `contains(subject: FrameSubject): boolean`
+  - `frame(subjects: FrameSubject[], options?: { minZoom?: number; maxZoom?: number }): (XY & { zoom: number; fits: boolean }) | null` Camera2D centre and zoom for world subjects.
+  - `draw(c: Ctx, subjects?: FrameSubject[]): void` A debug overlay for the safe box, controls and projected subjects.
 
 ## From the maker kit
 
@@ -53,15 +63,22 @@ and effects. `TopDown` is eight-way walking that slides along walls.
 `cam.update(dt, hero)`, then draw the world between `cam.begin(c)` and `cam.end(c)`; `cam.layer(c,
 .3, drawHills, { repeat: [W, 0] })` for parallax; taps go through `cam.toWorld(x, y)`.
 
+For [framing guides](animation-cues.md), make `new gs.camera2d.FrameGuide(W, H, { score: api.scoreArea(), thumbs })`.
+Its `safe` rectangle stays below the score badge and clear of the controls. Use `guide.frame(subjects)`
+to plan a 2D shot and `guide.draw(c, projected)` to check it.
+
 ## In real games
 
 1 game uses it (`node scripts/examples.mjs gs.camera2d` lists them). The shortest:
 
-`src/games/critter-quest.js` (Critter Quest, Advance · RPG, 1254 lines):
+`src/games/critter-quest.js` (Critter Quest, Advance · RPG, 1293 lines):
 
 ```js
 const { rng, makeNoise } = gs.math;
 const { Camera2D } = gs.camera2d;
+// …
+    trackI = ['seals', 'log', 'pup'].find(q => quests.active(q)) || 'seals';
+    mode = 'walk'; cam.snap(hero.x, hero.y);
 // …
   function tapWorld(sx, sy) {
     const w = cam.toWorld(sx, sy), tx = Math.floor(w.x / T), ty = Math.floor(w.y / T), n = thingAt(tx, ty);
@@ -80,7 +97,4 @@ const { Camera2D } = gs.camera2d;
 // …
     drawAmbient(c, v);
     feel.end(c, W, H); cam.end(c);
-// …
-  function drawDark(c) {
-    const s = cam.toScreen(hero.x, hero.y), g = c.createRadialGradient(s.x, s.y, 20, s.x, s.y, Math.max(W, H) * .75);
 ```

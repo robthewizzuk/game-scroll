@@ -186,7 +186,7 @@ class Sprite {
   /** Is the pixel at (px, py) (sprite pixels, from its top-left) solid? For pixel-perfect hits. */
   solid(px, py) { const r = this.rows[Math.floor(py)]; return !!(r && this.palette[r[Math.floor(px)]]); }
 }
-const parse = art => String(art).replace(/\r/g, '').split('\n').map(l => l.trim()).filter(Boolean);
+const parse = art => (Array.isArray(art) ? art.join('\n') : String(art)).replace(/\r/g, '').split('\n').map(l => l.trim()).filter(Boolean);
 /** A sprite from rows of letters (one per pixel; any letter not in the palette, like '.', is clear). */
 export function sprite(art, palette) { return new Sprite(parse(art), palette); }
 /**

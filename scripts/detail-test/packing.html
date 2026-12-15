@@ -1,0 +1,63 @@
+<!doctype html><meta charset="utf-8"><title>Game Scroll · Phone surface attachments</title>
+<script type="module">
+// Swap the layout in both directions on the same renderer, with the temporal
+// upscaler also reading the scene. Compare actual targets and captured pixels.
+import gs, { loadParts } from '../../src/gamescroll.js';
+import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
+import { bounceRoom } from './bounce-room.js';
+const Q = new URLSearchParams(location.search), W = +(Q.get('w') || 240), H = +(Q.get('h') || 320);
+const checks = [], info = {}, out = {};
+const check = (name, ok, note) => checks.push({ name, ok: !!ok, note: JSON.stringify(note) });
+const frame = () => new Promise(r => requestAnimationFrame(r));
+try {
+  setGpuPick('webgpu'); await loadParts();
+  const G = await prepareGPU();
+  if (!G) throw Error('Requires WebGPU');
+  const HD = window.__hd, { room, draw, px, at, lum, SPOTS } = bounceRoom(gs,W,H,Q);
+  HD.force = 2; HD.grain = 0; HD.still = false; HD.hold = false;
+  HD.traced = false; HD.spread = 'bounce'; HD.motion = true;
+  HD.upscale = true; HD.upscaler = 'sgsr2'; HD.scale = .7;
+  const S = room('screen');
+  const capture = async (key, limit, mode) => {
+    G.r.gsPixelBytes = limit; HD.ssgiPack = mode;
+    S.v.cut();
+    for (let i=0; i<65; i++) {
+      S.v.t=0; S.v.render(S.x,W,H); await frame();
+    }
+    const d = draw(S);
+    const scene = S.v._gpuChain.sp.renderTarget;
+    const targets = scene.textures.map(t=>t.name);
+    const g = HD.info.ssgi;
+    info[key] = { config:g, targets, ceiling:Math.round(lum(px(d,at(S,SPOTS.ceiling)))), up:HD.info.upscaled };
+    out[key]=S.c.toDataURL();
+    check(key+' draws motion and screen lighting together', g && info[key].up==='sgsr2' && targets.includes('velocity') &&
+      targets.includes('reactive') && targets.includes('normal') && info[key].ceiling>70,info[key]);
+    return d;
+  };
+  const bytes = G.r.gsPixelBytes;
+  const normal = await capture('plain',64,false);
+  const packed = await capture('packed',32,null);
+  const restored = await capture('restored',64,false);
+  const diff = (a,b) => {
+    let total=0, high=0, peak=0;
+    for(let i=0;i<a.length;i+=4) for(let k=0;k<3;k++) {
+      const d=Math.abs(a[i+k]-b[i+k]); total+=d; high+=d>10; peak=Math.max(peak,d);
+    }
+    const n=a.length*.75;
+    return { mae:+(total/n).toFixed(3), over10:+(high/n).toFixed(4), peak };
+  };
+  const drift=info.drift=diff(normal,restored), delta=info.delta=diff(normal,packed);
+  check('removes the separate reflectance target', !info.plain.config?.packed && info.packed.config?.packed &&
+    !info.packed.targets.includes('diffuse') && info.plain.targets.includes('diffuse') &&
+    !info.packed.config.albedoBytes && info.plain.config.albedoBytes>0);
+  check('returns to the first layout', info.restored.targets.join()===info.plain.targets.join() && drift.mae<3,drift);
+  check('compaction keeps the lighting close', delta.mae<3 && delta.over10<.04,delta);
+  const chain=S.v._gpuChain, released=[];
+  for (const t of [chain.giN?.light,chain.giN?.scratch,chain.sp?.renderTarget,chain.spGI?.rt,chain.spGI?.hist]) {
+    t?.addEventListener('dispose',()=>released.push(t));
+  }
+  S.v.free(); G.r.gsPixelBytes=bytes;
+  check('free releases the view, the scene and all four small targets', !S.v._gpuChain && new Set(released).size===5,released.length);
+} catch (e) { window.result={error:e.stack || String(e)}; }
+window.result ||= {checks,info,out};
+</script>

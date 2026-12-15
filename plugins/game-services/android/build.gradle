@@ -42,4 +42,8 @@ dependencies {
     implementation "com.google.android.gms:play-services-games-v2:$playGamesVersion"
     // Play Integrity: proves to api.game-scroll.com that requests come from the real app (see integrity()).
     implementation "com.google.android.play:integrity:$playIntegrityVersion"
+    // Same JVM test libraries as Capacitor Android. None are packaged into the app.
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250517'
+    testImplementation 'org.mockito:mockito-core:5.20.0'
 }

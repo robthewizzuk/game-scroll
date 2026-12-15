@@ -34,7 +34,7 @@ splashes and pours (`pour()`, `near()`, `count()`) for water and goo puzzles.
 
 1 game uses it (`node scripts/examples.mjs gs.soft` lists them). The shortest:
 
-`src/games/goo-squeeze.js` (Goo Squeeze, shelf, 938 lines):
+`src/games/goo-squeeze.js` (Goo Squeeze, shelf, 953 lines):
 
 ```js
 const { Physics } = gs.physics;

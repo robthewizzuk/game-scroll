@@ -113,7 +113,7 @@ From [Towns that live](../maker-kit.md#towns-that-live):
 
 2 games use it (`node scripts/examples.mjs gs.destruction` lists them). The shortest:
 
-`src/games/chalk-ridge.js` (Chalk Ridge, hill, 1487 lines):
+`src/games/chalk-ridge.js` (Chalk Ridge, hill, 1517 lines):
 
 ```js
 const { World3D } = gs.physics3d;
@@ -139,7 +139,7 @@ const { shatter, Rubble } = gs.destruction;
       rubble.update(stepDt);
 ```
 
-`src/games/long-shadow.js` (Long Shadow, village, 4148 lines):
+`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
 
 ```js
 const { Campaign } = gs.campaign;

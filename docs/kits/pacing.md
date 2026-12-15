@@ -39,16 +39,17 @@ director.hurt(1); director.scored(1); director.update(dt); gap = director.pick(1
 
 1 game uses it (`node scripts/examples.mjs gs.pacing` lists them). The shortest:
 
-`src/games/log-driver.js` (Log Driver, Console · Action, 774 lines):
+`src/games/log-driver.js` (Log Driver, Console · Action, 775 lines):
 
 ```js
 const { Ready } = gs.rounds;
 const { Spawner, ramp } = gs.pacing;
 // …
 
-  const spawner = new Spawner({
+  let spawner = new Spawner({
 // …
-    touch.jumpQueued = false;
+    touch.jumpQueued = false; touch.jumpAge = 0;
+    spawner = new Spawner({ every: K.spawn, fastest: K.fastest, over: K.ramp, jitter: 0.1, first: 0.25 });   // rebuilt per round so live knob edits a
     spawner.reset();
 // …
 

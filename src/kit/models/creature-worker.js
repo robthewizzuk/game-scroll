@@ -6,6 +6,7 @@ import { dress } from './creature-dress.js';
 import { wireOf } from '../geo-wire.js';
 import { SLIM } from '../slim.js';
 
+self.onmessageerror = () => self.postMessage({ error: 'worker could not read job' });
 self.onmessage = async e => {
   const { id, kind, data } = e.data;
   try {

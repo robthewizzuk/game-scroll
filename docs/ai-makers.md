@@ -36,7 +36,8 @@ engine instead of guessing. Its tools:
 | `new_game` | a new game from a style's template |
 | `check_game` | every check in one report: each problem's line, code and fix (`quick` for the code checks alone) |
 | `knobs` | a game's feel numbers with ranges; `set` changes them in the file |
-| `play_and_watch` | plays it with taps and returns a strip of frames and numbers (score over time, rounds, frame times, errors); with knob `changes`, before and after from the same start and taps |
+| `play_and_watch` | Plays with taps and returns a strip of frames, score over time, rounds, frame times and errors. Use `changes` to compare knobs and `record: true` to get a file for `replay_case`. |
+| `replay_case` | checks a [Studio recording](replay.md#try-a-knob-change-on-a-recorded-case) from `file`. Try `set: ["Feel.speed=80"]` and `hz: 60` to see the first changed tick and both observations. Leaves game files and saves untouched. |
 | `speed_report` | frame time left, slowest lines, garbage, memory; 3D draws, triangles, shaders mid-play against phones |
 | `frame_lab_advice` | what to change from a phone's frame lab summary or report |
 

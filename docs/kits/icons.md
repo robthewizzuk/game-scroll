@@ -61,22 +61,22 @@ icon(c, 'key', x, y, 16, { pixel: true, color: PAL[3] });           // hard pixe
 
 22 games use it (`node scripts/examples.mjs gs.icons` lists them). The shortest:
 
-`src/games/colour-word.js` (Colour Word Trap, Casual · Brain, 66 lines):
+`src/games/colour-word.js` (Colour Word Trap, Casual · Brain, 72 lines):
 
 ```js
 const { Feel } = gs.effects; const { Ready } = gs.rounds;
 const { icon } = gs.icons;
 // …
-      c.fillStyle = '#fff'; c.font = '400 13px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(rule === 'ink' ? 'TAP THE INK' : 'TAP 
+      c.fillStyle = '#fff'; c.font = '400 13px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(rule === 'ink' ? 'TAP THE INK' : 'TAP
       for (let i = 0; i < 3; i++) icon(c, 'heart', W / 2 - 28 + i * 28, 53, 20, { color: i < lives ? '#ff4d6d' : '#ffffff22' });
 ```
 
-`src/games/crate-pusher.js` (Crate Pusher, Pocket · Puzzle, 73 lines):
+`src/games/crate-pusher.js` (Crate Pusher, Pocket · Puzzle, 92 lines):
 
 ```js
 const { Feel } = gs.effects;
 const { icon } = gs.icons;
 // …
       feel.end(c, W, H);
-      c.fillStyle = R[0]; c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillText(`${Math.ceil(time)}s`, 4, 10); icon(c, 'anticlo
+      text(c, `${Math.ceil(time)}S`, 4, 2, { color: R[0] }); text(c, `${moves}`, W / 2, 2, { align: 'center', color: R[0] }); icon(c, 'previous-button
 ```

@@ -16,6 +16,32 @@ const MINE = [0, 1, 2, 3, 4, 5], THEIRS = [7, 8, 9, 10, 11, 12], ME = 6, THEM = 
 const pit = i => (i === ME ? { x: STORE, z: 0 } : i === THEM ? { x: -STORE, z: 0 } : i < 6 ? { x: (i - 2.5) * STEP, z: ROW } : { x: (2.5 - (i - 7)) * STEP, z: -ROW });
 const side = (b, list) => list.reduce((n, i) => n + b[i], 0);
 
+const COPY = {
+  en: {
+    pit: 'Your pit {n}', stones: { one: '{count} stone, opposite {other}', other: '{count} stones, opposite {other}' },
+    score: 'You {mine}, Odalys {theirs}.',
+  },
+  es: {
+    'Stones clink': 'Tintineo de piedras',
+    pit: 'Tu hoyo {n}', stones: { one: '{count} piedra, enfrente {other}', other: '{count} piedras, enfrente {other}' },
+    score: 'Tú {mine}, Odalys {theirs}.', You: 'Tú', 'Tap one of your pits': 'Elige uno de tus hoyos',
+    'You win!': '¡Has ganado!', 'A draw': 'Empate', 'Odalys wins': 'Gana Odalys', 'Odalys is thinking…': 'Odalys está pensando…',
+    'Sowing…': 'Sembrando…', 'Last stone in your store. Go again!': 'Última piedra en tu almacén. ¡Repite!', 'Reset view': 'Restablecer vista', View: 'Vista', Move: 'Mover',
+    'Use augmented reality': 'Usar realidad aumentada', 'Switch to 3D': 'Cambiar a 3D', 'Move board': 'Mover tablero',
+    'Tap where the board should go': 'Toca donde quieras colocar el tablero', 'Starting the camera…': 'Iniciando cámara…',
+  },
+  ar: {
+    'Stones clink': 'رنين الحصى',
+    Mancala: 'منقلة',
+    pit: 'حفرتك رقم {n}', stones: 'عدد الحصى {count}، وفي المقابل {other}', score: 'أنت {mine}، أوداليس {theirs}.',
+    You: 'أنت', Odalys: 'أوداليس', 'Tap one of your pits': 'اختر إحدى حفرك', 'You win!': 'فزت!', 'A draw': 'تعادل',
+    'Odalys wins': 'فازت أوداليس', 'Odalys is thinking…': 'أوداليس تفكّر…', 'Sowing…': 'توزيع الحصى…',
+    'Last stone in your store. Go again!': 'آخر حصاة في مخزنك. العب مجددًا!', 'Reset view': 'استعادة المنظور', View: 'المنظور', Move: 'تحريك',
+    'Use augmented reality': 'استخدم الواقع المعزّز', 'Switch to 3D': 'التبديل إلى ثلاثي الأبعاد', 'Move board': 'تحريك اللوح',
+    'Tap where the board should go': 'اضغط حيث تريد وضع اللوح', 'Starting the camera…': 'بدء تشغيل الكاميرا…',
+  },
+};
+
 // The rules, as pure functions on an array of 14 counts (the computer player uses them too).
 function sow(b, from) {
   const me = from < 6 ? 0 : 1, store = me ? THEM : ME, skip = me ? ME : THEM, nb = b.slice(), path = [];
@@ -43,6 +69,11 @@ const brain = new Search({
 });
 
 function make(api) {
+  const { Hud = null } = gs.ui;
+  const { Cues = null } = gs.anim;
+  const hud = Hud ? new Hud(api, { name: 'Mancala', messages: COPY }) : null;
+  const chime = Cues ? new Cues([{ id: 'stones', at: 0, until: 1.4, caption: 'Stones clink' }]) : null;
+  const text = key => hud?.text(key) ?? key;
   let W = 300, H = 460;
   const K = gs.tweak('Feel', {
     thinkMs: [220, 20, 1000, 1, 'milliseconds Odalys thinks per move'],
@@ -51,11 +82,11 @@ function make(api) {
   // the win-rate dial (Tiny Brains): the other side plays between a looser and a sharper game, following this
   // player's results so they win a little over half their games
   const dial = new Dial(api, { name: 'mancala', start: .82, range: [.55, .97] });
-  const _strip = [{ name: 'You', col: '#ffe08a', score: 0 }, { name: 'Odalys', col: '#c9a0ff', score: 0 }], _wpt = { x: 0, y: .1, z: 0 };
-  let T, rig, stones, pits, rings, b, state, turn, tall = true;
+  const _strip = [{ name: text('You'), col: '#ffe08a', score: 0 }, { name: text('Odalys'), col: '#c9a0ff', score: 0 }], _wpt = { x: 0, y: .1, z: 0 };
+  let T, rig, stones, pits, rings, b, state, turn, again, tall = true;
 
   function setup() {
-    T = new Table(api, { span: 11.6, room: 'parlour', pitch: 60 });
+    T = new Table(api, { span: 11.6, room: 'parlour', pitch: 60, hud });
     rig = new gs.THREE.Group(); T.board.add(rig);                  // everything sits in here, so the whole board can turn end-on
     const w = 10.9, d = 3.7;
     rig.add(slab({ w, d, rim: .14, thick: .34, wood: '#8a5630', paint(g, S) {
@@ -98,10 +129,12 @@ function make(api) {
 
   async function play(from) {
     const r = sow(b, from), hand = pits[from].splice(0);
+    let first = true;
     for (const s of hand) s.position.y += .25;
     for (const to of r.path) {
       const s = hand.pop(), q = seat(to, pits[to].length); pits[to].push(s);
       await T.hop(s, q, { time: .12, h: .45, sound: false }); sounds.clink(.9); if (to === r.store) haptic('light');
+      if (first) { chime?.reset(); first = false; }
     }
     const sweep = async (list, store) => {
       const jobs = [];
@@ -128,13 +161,52 @@ function make(api) {
       await T.wait(1.6); api.clearSave(); T.stop(); return api.over();
     }
     turn = 0; state = 'you';
-    if (from != null && from < 6 && r.t === 0 && r.path[r.path.length - 1] === ME) T.say('Last stone in your store: go again');
+    again = from != null && from < 6 && r.t === 0 && r.path[r.path.length - 1] === ME;
+  }
+
+  function choose(i) {
+    if (state !== 'you' || T.busy || T.hidden || !b[i]) return false;
+    again = false; haptic('light'); T.run(() => go(i));
+  }
+  const choices = MINE.map(i => ({
+    id: 'pit-' + i, name: hud?.text('pit', { n: i + 1 }) || '', value: '', x: 0, y: 0, w: 34, h: 34, disabled: false,
+    action: () => choose(i),
+  }));
+  let announced, lastBoard;
+  function describe(status) {
+    if (!hud) return;
+    if (T.hidden) { hud.set(); return; }
+    if (b !== lastBoard) {
+      lastBoard = b;
+      announced = hud.text('score', { mine: b[ME], theirs: b[THEM] });
+      choices.forEach((r, i) => { r.value = hud.text('stones', { count: b[i], other: b[12 - i] }); });
+    }
+    hud.set([], status + ' ' + announced);
+    // Project the same pit centres as picking. Keep ids stable through an orbit or a fold.
+    choices.forEach((r, i) => {
+      const [x, y, z] = T.toScreen(world(i));
+      r.x = x; r.y = y; r.w = r.h = z >= 1 ? 0 : W > H ? 52 : 44;
+      r.disabled = !b[i] || state !== 'you' || T.busy;
+    });
+    // Divide the projected row at the midpoints between pits. On a small
+    // screen a fixed square otherwise reaches into the neighbouring pit.
+    for (let i = 1; i < choices.length; i++) {
+      const a = choices[i - 1], b = choices[i];
+      if (!a.w || !b.w) continue;
+      const dx = Math.abs(b.x - a.x), dy = Math.abs(b.y - a.y), axis = dx > dy ? 'w' : 'h';
+      a[axis] = Math.min(a[axis], Math.max(dx, dy)); b[axis] = Math.min(b[axis], Math.max(dx, dy));
+    }
+    for (const r of choices) {
+      r.x -= r.w / 2; r.y -= r.h / 2; hud.add(r);
+    }
   }
 
   return {
+    hud,
     reset() {
       if (!T) setup();
       T.reset();
+      chime?.stop(); again = false;
       const s = api.load(null), ok = s && Array.isArray(s.b) && s.b.length === 14 && s.b.every(n => Number.isInteger(n) && n >= 0) && s.b.reduce((n, v) => n + v, 0) === 48 && side(s.b, MINE) > 0 && side(s.b, THEIRS) > 0;
       b = ok ? s.b.slice() : [4, 4, 4, 4, 4, 4, 0, 4, 4, 4, 4, 4, 4, 0];
       turn = ok && s.turn === 1 ? 1 : 0; state = turn ? 'busy' : 'you';
@@ -144,33 +216,40 @@ function make(api) {
     resize(w, h) { W = w; H = h; const t = W / H < .8; if (t !== tall) { tall = t; if (T) layout(); } },
     update(dt) {
       if (!T.update(dt)) return;
+      chime?.update(dt);
       rings.forEach((r, i) => { r.visible = state === 'you' && b[i] > 0; r.scale.setScalar(1 + Math.sin(T.t * 4 + i) * .03); });
     },
     draw(c) {
       T.draw(c, W, H);
       _strip[0].score = b[ME]; _strip[1].score = b[THEM];
       const y = T.strip(c, W, _strip, turn);
-      T.status(c, W, y, state === 'you' ? 'Tap one of your pits' : state === 'done' ? (b[ME] > b[THEM] ? 'You win!' : b[ME] === b[THEM] ? 'A draw' : 'Odalys wins') : turn ? 'Odalys is thinking…' : 'Sowing…');
+      const status = text(state === 'you' ? 'Tap one of your pits' : state === 'done' ? (b[ME] > b[THEM] ? 'You win!' : b[ME] === b[THEM] ? 'A draw' : 'Odalys wins') : turn ? 'Odalys is thinking…' : 'Sowing…');
+      // Keep the bonus turn in the status strip, clear of the stones.
+      const extra = again && state === 'you' ? text('Last stone in your store. Go again!') : '';
+      T.status(c, W, y, extra || status);
+      describe(extra ? extra + ' ' + status : status);
       if (!T.hidden) {                                            // how many stones are in each pit
-        c.save(); c.font = '800 10px Rubik, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+        const size = hud?.size(10, 15) ?? 10;
+        c.save(); c.font = '800 ' + size + 'px Rubik, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
         for (let i = 0; i < 14; i++) {
           if (i === ME || i === THEM || !b[i]) continue;
           const p = world(i);
           _wpt.x = tall ? p.x + (i < 6 ? -.82 : .82) : p.x;
           _wpt.z = tall ? p.z : p.z + (i < 6 ? .8 : -.8);
           const [sx, sy, sz] = T.toScreen(_wpt); if (sz >= 1) continue;
-          c.fillStyle = i < 6 ? '#ffe9a8' : '#e2d2ff'; c.beginPath(); c.arc(sx, sy, 8, 0, 7); c.fill(); c.fillStyle = '#1a1d24'; c.fillText(String(b[i]), sx, sy + .5);
+          c.fillStyle = i < 6 ? '#ffe9a8' : '#e2d2ff'; c.beginPath(); c.arc(sx, sy, size * .8, 0, 7); c.fill(); c.fillStyle = '#1a1d24'; c.fillText(hud?.number(b[i]) ?? String(b[i]), sx, sy + .5);
         }
         c.restore();
       }
       T.hud(c, W, H);
+      if (!T.hidden && chime?.caption) hud?.caption(c, chime, { x: 8, y: H - 44, w: W * .46, h: 34 });
     },
     down(x, y, id) { T.down(x, y, id); },
     move(x, y, pressed, id) { T.move(x, y, pressed, id); },
     up(x, y, id) {
       const tap = T.up(x, y, id); if (!tap || tap.chip || state !== 'you' || T.busy) return;
       const i = T.nearest(tap.x, tap.y, MINE.map(k => (b[k] > 0 ? world(k) : null)), 40);
-      if (i >= 0) { haptic('light'); T.run(() => go(i)); }
+      if (i >= 0) return choose(i);
     },
   };
 }

@@ -1,0 +1,156 @@
+<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><body>
+<script type="module">
+// CHANNEL=chrome node scripts/detail-test.cjs --page cloud-cost --webgpu --q 'w=544&h=960&loops=48'
+// A pass-level probe for the actual WebGPU cloud materials. Width and height
+// are cloud pixels, half each screen dimension. The sky page checks final scenes.
+import * as T from 'three/webgpu';
+import { noiseTex } from '../../src/kit/hd3d.js';
+import { SkyGpu } from '../../src/kit/hd3d-gpu-sky.js';
+
+const q = new URLSearchParams(location.search);
+const w = 32 * Math.ceil((+q.get('w') || 256) / 32), h = +q.get('h') || 384, loops = +q.get('loops') || 12;
+const checks = [], info = {}, check = (name, ok, note) => checks.push({ name, ok, note });
+const cases = [
+  // Cloud cover used for Solis Bay and for Long Shadow's clear and storm skies.
+  { id: 'bay',       cover: .45, pitch: .24,   yaw: 2,             sun: [.7, .6, .45] },
+  { id: 'overhead',  cover: .55, pitch: .89,   yaw: 2.9,           sun: [.7, .8, .45], ultra: true },
+  { id: 'morning',   cover: .3,  pitch: .15,   yaw: -Math.PI / 2,  sun: [.9, .28, -.3], gap: .55 },
+  { id: 'storm',     cover: .86, pitch: .5,    yaw: .33,           sun: [-.91, .09, .16], gap: .4, ultra: true },
+  { id: 'sparse',    cover: .12, pitch: .47,   yaw: 1.32,          sun: [.9, .05, .1] },
+  { id: 'sunward',   cover: .68, pitch: .25,   yaw: -1.57,         sun: [.96, .25, .02], ultra: true },
+  { id: 'inside',    cover: .54, pitch: .075,  yaw: -.45,          sun: [.1, .6, .8], y: 2200 },
+  { id: 'above',     cover: .76, pitch: -1.1,  yaw: .4,            sun: [-.1, .3, .4], y: 6500, ultra: true },
+];
+const mean = a => a.reduce((s, x) => s + x, 0) / a.length;
+const rounded = x => +x.toFixed(5);
+function stats(times) {
+  const a = [...times].sort((x, y) => x - y);
+  const at = p => rounded(a[Math.ceil(a.length * p) - 1]);
+  return { mean: rounded(mean(a)), median: at(.5), p95: at(.95), max: at(1) };
+}
+// Compare half floats before blending in history. Also show a visual proxy
+// by compositing over fixed sky blue, then Reinhard and a 2.2 display curve.
+function compare(a, b) {
+  const sky = [.45, .68, .9], n = w * h, f = T.DataUtils.fromHalfFloat;
+  const code = x => Math.round(255 * (x / (1 + x)) ** (1 / 2.2));
+  let alpha = 0, rgb = 0, sum = 0, peak = 0, over3 = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    const ta = f(a[i + 3]), tb = f(b[i + 3]);
+    if (ta !== tb) alpha++;
+    let px = 0;
+    for (let j = 0; j < 3; j++) {
+      if (a[i + j] !== b[i + j]) rgb++;
+      const delta = Math.abs(code(f(a[i + j]) + ta * sky[j]) - code(f(b[i + j]) + tb * sky[j]));
+      sum += delta; px = Math.max(px, delta);
+    }
+    peak = Math.max(peak, px);
+    if (px > 3) over3++;
+  }
+  return { alpha, rgb, mae: rounded(sum / (3 * n)), peak, over3 };
+}
+
+async function main() {
+  if (!q.has('gpu')) throw Error('Use --webgpu for the cloud pass probe');
+  const r = new T.WebGPURenderer({ trackTimestamp: true });
+  await r.init();
+  if (!r.backend.isWebGPUBackend) throw Error('WebGPU is unavailable');
+  const device = r.backend.device, gpu = r.backend.trackTimestamp;
+  const cam = new T.PerspectiveCamera(70, w / h, .05, 4500);
+  cam.coordinateSystem = T.WebGPUCoordinateSystem; cam.updateProjectionMatrix();
+  const quad = new T.QuadMesh(), weather = noiseTex();
+  const sky = { clouds: .45, sunDir: new T.Vector3(), sunI: 1.1, night: 0, top: new T.Color(.7, .75, .82),
+    sunCol: new T.Color(1, .94, .83), horizon: new T.Color(.42, .5, .63) };
+  const modes = [
+    { key: 'full', flags: { cloudBounds: false } },
+    { key: 'bounded', flags: {} },
+    { key: 'reuse', flags: { cloudSunReuse: true } },
+  ];
+  for (const mode of modes) {
+    mode.sky = new SkyGpu(sky, weather);
+    mode.samples = [];
+  }
+  info.device = { gpu: device.adapterInfo?.vendor, arch: device.adapterInfo?.architecture,
+    clock: gpu ? 'WebGPU timestamps' : 'submit and wait, including CPU', w, h, loops };
+  const pose = (s, i) => {
+    cam.position.set(0, s.y ?? 1.7, 6);
+    cam.rotation.set(s.pitch + (i % 5) * .0025, s.yaw + (i % 11) * .013, 0, 'YXZ');
+    cam.updateMatrixWorld(true);
+  };
+  async function measure(mode, s, i) {
+    pose(s, i);
+    const c = mode.sky.clouds, u = c.u;
+    u.camRot.value.copy(cam.matrixWorld).setPosition(0, 0, 0);
+    u.turn.value = (i * .6180339887 + .5) % 1;
+    u.wind.value.set(9 * (7 + i * .016), 0, 3.5 * (7 + i * .016));
+    const t = performance.now();
+    r.setRenderTarget(c.cur); quad.material = c.marchM; quad.render(r); r.setRenderTarget(null);
+    if (gpu) return r.resolveTimestampsAsync(T.TimestampQuery.RENDER);
+    await device.queue.onSubmittedWorkDone();
+    return performance.now() - t;
+  }
+  for (const s of cases) {
+    sky.clouds = s.cover; sky.sunDir.set(...s.sun).normalize(); sky.gap = s.gap || 0;
+    const row = info[s.id] = {};
+    let full;
+    for (const mode of modes) {
+      pose(s, 0);
+      mode.sky.frame(r, cam, { w: w * 2, h: h * 2, tier: { ao: s.ultra ? 1 : .5 }, flags: mode.flags, cut: true });
+      const c = mode.sky.clouds;
+      if (mode.key !== 'full' && !c.safe?.value) throw Error('Missing bound');
+      if (c.reuse !== (mode.key === 'reuse')) throw Error('Wrong lighting mode');
+      await measure(mode, s, 1); await measure(mode, s, 0);
+      const pixels = await r.readRenderTargetPixelsAsync(c.cur, 0, 0, w, h);
+      if (!(pixels instanceof Uint16Array) || pixels.length !== w * h * 4) throw Error('Expected packed RGBA16F');
+      if (!full) {
+        full = pixels;
+        check(s.id + ' has cloud', full.some((v, i) => i % 4 === 3 && T.DataUtils.fromHalfFloat(v) < .99));
+      } else {
+        const result = compare(full, pixels);
+        row[mode.key + 'Pixels'] = result;
+        check(s.id + ' ' + mode.key, !result.alpha && (mode.key === 'bounded' ? !result.rgb : result.mae < 1), JSON.stringify(result));
+      }
+      mode.times = [];
+    }
+    // Rotate the first variant and reverse the order on alternating frames.
+    for (let i = 0; i < loops; i++) for (let j = 0; j < modes.length; j++) {
+      const mode = modes[(i + (i % 2 ? j : modes.length - j - 1)) % modes.length];
+      const ms = await measure(mode, s, i + 2);
+      mode.samples.push(ms); mode.times.push(ms);
+    }
+    for (const mode of modes) row[mode.key] = stats(mode.times);
+  }
+  const maps = modes.slice(1).map(mode => mode.sky.clouds.ceiling);
+  check('shared CPU map and separate GPU textures', maps[0] !== maps[1] && maps[0].image.data === maps[1].image.data &&
+    maps[0].image.data.byteLength === 32768);
+  // Recheck both paths when a previously valid atlas must stop being used.
+  // Read the same frame number from the original and the guarded marcher.
+  sky.clouds = .45;
+  for (const cause of ['large camera offset', 'large wind offset', 'weather changed']) {
+    pose(cases[0], 0);
+    if (cause === 'large camera offset') cam.position.x = 524288;
+    if (cause === 'weather changed') weather.needsUpdate = true;
+    const t = cause === 'large wind offset' ? 60000 : 0;
+    let pixels;
+    for (const mode of modes.slice(0, 2)) {
+      mode.sky.frame(r, cam, { w: w * 2, h: h * 2, tier: { ao: .5 }, flags: mode.flags, cut: true, t });
+      const c = mode.sky.clouds;
+      const data = await r.readRenderTargetPixelsAsync(c.cur, 0, 0, w, h);
+      if (!pixels) pixels = data;
+      else check(cause + ' takes full march', c.safe.value === 0 && data.every((x, i) => x === pixels[i]));
+    }
+  }
+  const other = new T.DataTexture(new Uint8Array(4), 1, 1);
+  const fallback = new SkyGpu(sky, other);
+  other.needsUpdate = true;
+  fallback.frame(r, cam, { w: 128, h: 128, tier: { ao: .5 }, flags: {}, cut: true });
+  check('unknown weather layout takes full march', fallback.clouds.ceiling === null);
+  fallback.dispose(); other.dispose();
+  let disposed = 0;
+  for (const map of maps) map.addEventListener('dispose', () => disposed++);
+  for (const mode of modes) { info[mode.key] = stats(mode.samples); mode.sky.dispose(); }
+  check('released both bounds', disposed === 2);
+  r.dispose();
+  return { checks, info, out: {} };
+}
+main().then(result => { window.result = result; }).catch(e => { window.result = { error: e.stack }; });
+</script>

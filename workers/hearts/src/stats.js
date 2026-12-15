@@ -1,11 +1,13 @@
 // Anonymous play stats: daily totals per game (views, plays, quick skips, seconds played).
 //
-//   POST /stats  body { device, games: { "<id>": { v, p, k, s }, ... } }   -> { ok: true }
+//   POST /stats  body { device, batch?, games: { "<id>": { v, p, k, s }, ... } }   -> { ok: true }
 //   GET  /stats  -> { days, games: { "<id>": { v, p, k, s, wv, wp } } }      last 30 days, cached 10 min
 //                   wv, wp: views and plays in the last 7 days only (the feed uses them for "trending")
 //
 // Nothing is stored per person: the device id is used only as a rate-limit key. Each batch is
 // capped (at most 60 games, small per-game numbers) so one phone can't swing the totals much.
+
+import { recordReport } from './receipts.js';
 
 export const STATS_DAYS = 30, RECENT_DAYS = 7;
 const MAX_GAMES = 60;
@@ -29,13 +31,13 @@ export function cleanBatch(games, known) {
   return rows;
 }
 
-export async function saveBatch(db, rows, t = Date.now()) {
-  if (!rows.length) return;
+export async function saveBatch(db, rows, t = Date.now(), source) {
   const d = day(t);
-  await db.batch(rows.map(([g, v, p, k, s]) => db.prepare(
+  const writes = rows.map(([g, v, p, k, s]) => db.prepare(
     'INSERT INTO play_stats (game, day, views, plays, skips, secs) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ' +
     'ON CONFLICT(game, day) DO UPDATE SET views = views + ?3, plays = plays + ?4, skips = skips + ?5, secs = secs + ?6'
-  ).bind(g, d, v, p, k, s)));
+  ).bind(g, d, v, p, k, s));
+  return recordReport(db, writes, 'stats', source, t);
 }
 
 export async function totals(db, t = Date.now()) {

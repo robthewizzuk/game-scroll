@@ -95,7 +95,7 @@ From [Water you can disturb](../maker-kit.md#water-you-can-disturb):
 
 1 game uses it (`node scripts/examples.mjs gs.flow` lists them). The shortest:
 
-`src/games/eddy-runner.js` (Eddy Runner, Advance · Action, 762 lines):
+`src/games/eddy-runner.js` (Eddy Runner, Advance · Action, 764 lines):
 
 ```js
 const { Ready } = gs.rounds;
@@ -105,6 +105,7 @@ const { Streams } = gs.flow;
     streams = new Streams({ space: '2d' });
     river = streams.river(riverPath, { width: riverWidthAt(), speed: currentSpeedAt(), push: 1 });
 // …
+      const nr = riverPath.nearest(b.x, b.y);
       river.rock(nr.d, b.side, b.r);
       if (b.eddy) streams.pool({ x: b.ex, y: b.ey }, b.er, { push: 0.16 });
 // …

@@ -69,24 +69,33 @@ export class Cutscene {
    * shake: strength + time; bars: 0..1 (letterbox height share); lens: a Next Gen view's lens from then on (v.lens:
    * f-stop, focus, pull...; null for none), read as this.lens }]. Options: bars (default letterbox), skippable.
    */
-  constructor(steps, { bars = .1, skippable = true, light = null } = {}) {
+  constructor(steps, { bars = .1, skippable = true, light = null, cues = null } = {}) {
     this.steps = steps.map((s, i) => ({ ...s, at: s.at ?? 0, i, ran: false })).sort((a, b) => a.at - b.at || a.i - b.i);
     this.barsTo = bars; this.skippable = skippable; this.handlers = {};
     // light: a Next Gen view whose key lights (v.keyLight) light the actors while it plays, faded in and out, as a film lights its actors
     this.light = light?.keyLight ? light : null; this.actors = [...new Set(this.steps.map(s => s.actor).filter(a => a?.isObject3D))]; this.lit = null; this.litK = 0;
-    this.length = Math.max(0, ...this.steps.map(s => s.at + (s.time ?? (s.say ? Math.max(2, s.say.length * .06) : 0))));
+    this.cues = cues;
+    this.length = Math.max(cues?.end || 0, ...this.steps.map(s => s.at + (s.time ?? (s.say ? Math.max(2, s.say.length * .06) : 0))));
     this.reset();
   }
   on(ev, fn) { (this.handlers[ev] ||= []).push(fn); return this; }
   emit(ev, ...a) { for (const f of this.handlers[ev] || []) f(...a); }
-  reset() { this.acting = new Map(); this.waiting = null; this.side = 0; this.t = 0; this.playing = true; this.done = false; this.bars = 0; this.line = null; this.shot = null; this.shakeLeft = 0; this.shakeAmt = 0; for (const s of this.steps) s.ran = false; this.camStep = null; this.lens = null; return this; }
+  reset() {
+    this.paused = this.skipping = false;
+    this.cues?.reset({ length: this.length, loop: false });
+    this.acting = new Map(); this.waiting = null; this.side = 0; this.t = 0; this.playing = true; this.done = false; this.bars = 0; this.line = null; this.shot = null; this.shakeLeft = 0; this.shakeAmt = 0; for (const s of this.steps) s.ran = false; this.camStep = null; this.lens = null; return this;
+  }
+  pause() { if (this.playing) this.paused = true; return this; }
+  resume() { this.paused = false; return this; }
   get progress() { return this.length ? Math.min(1, this.t / this.length) : 1; }
   update(dt) {
+    if (this.paused) return this;
     if (!this.playing) { this.bars = Math.max(0, this.bars - dt * 1.5 * this.barsTo); this.keyLights(dt); return this; }
     if (!this.t && !this.prepared) {   // the lines actors speak, written to sound ahead (the built-in voice), so each starts on its step
       this.prepared = true;
       for (const s of this.steps) if (s.say != null && s.actor?.face?.say) { prepare(s.say, this.sayOpts(s)).catch(() => {}); readLine(s.say); }   // (and read for how it's meant, for the face that acts it)
     }
+    const before = this.t;
     this.t += dt;
     // a line that waits (wait: true, as talk() makes them): the scene holds before what comes next while it is still being said,
     // and moves on as soon as it ends (once it was heard), so the next line follows it by its gap however long the voice took
@@ -96,6 +105,9 @@ export class Cutscene {
       if (talking) { W.spoke = true; if (this.t > W.until) this.t = W.until; }
       else { if (W.spoke && this.t < W.until) this.t = W.until; this.waiting = null; }
     }
+    // Speech can hold or move the scene clock. Markers follow that same clock.
+    this.cues?.update(this.t - before);
+    if (!this.playing || this.paused) return this;
     for (const s of this.steps) {
       if (s.at > this.t) break;
       if (!s.ran) { s.ran = true; this.start(s); }
@@ -186,10 +198,15 @@ export class Cutscene {
   /** What an actor is doing, for its rig: person.rig.update(dt, cut.motion(person)) ({ speed } while it walks). */
   motion(p) { const a = this.acting?.get(p); return a && a.speed ? { speed: a.speed } : {}; }
   /** Jumps to the end: every action not yet run runs now, in order (actors arrive where they were going). */
-  skip() { if (!this.skippable || !this.playing) return this; for (const s of this.steps) if (!s.ran) { s.ran = true; if (s.actor) this.direct(s); if (s.do) s.do(this); }
+  skip() {
+    if (!this.skippable || !this.playing || this.skipping) return this;
+    this.skipping = true;
+    this.cues?.skip();
+    for (const s of this.steps) if (!s.ran) { s.ran = true; if (s.actor) this.direct(s); if (s.do) s.do(this); }
     for (const [p, a] of this.acting) { if (a.to) { p.position.x = a.to.x; p.position.z = a.to.z; a.to = null; a.speed = 0; p.rig?.play?.('idle'); } if (a.face != null) p.rotation.y = a.face; } this.t = this.length; this.line = null; this.emit('skip'); this.finish(); return this; }
   finish() {
-    if (this.done) return; this.done = true; this.playing = false; this.line = null;
+    if (this.done) return; this.done = true; this.playing = this.paused = this.skipping = false; this.line = null;
+    this.cues?.stop();
     if (this.camStep) { const s = this.camStep; this.shot = { ...s.cam[s.cam.length - 1], look: this.shot?.look ?? null }; }
     this.emit('end');
   }

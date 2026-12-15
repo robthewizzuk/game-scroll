@@ -16,8 +16,8 @@ const {
 // You are a captured agent breaking out of an underground fortress held by the Red Bear Guard,
 // a made-up cartoon army in fur hats and greatcoats. Each floor is a fresh maze of concrete
 // corridors and rooms. Knock out the guards, grab the plans, and ride the green lift down.
-// One thumb: drag to walk (up / down) and turn (left / right). Your gun fires by itself when a
-// guard is in your sights; tap to fire at anything else (red barrels explode).
+// Dual sticks: move on the left and swipe to look on the right. Solo turns on the walk stick.
+// Tap the centre of the bottom bar to switch layouts.
 // Knocked-out guards see stars and fall over. No blood.
 
 let W = 300, H = 300;
@@ -82,6 +82,15 @@ function looks() {
       h.fillStyle = '#a0a0a0'; h.fillRect(i * T + 4, j * T + 4, T - 8, T - 8);
       r.fillStyle = '#8a8a8a'; r.fillRect(i * T + 3, j * T + 3, T - 6, T - 6);
     }
+    // Recessed corner studs with worn highlights in the slate.
+    for (let x = 0; x < S; x += T) for (let y = 0; y < S; y += T) {
+      for (const dx of [12, T - 12]) for (const dy of [12, T - 12]) {
+        col.fillStyle = '#181b1d'; col.fillRect(x + dx - 3, y + dy - 3, 6, 6);
+        col.fillStyle = '#72706a'; col.fillRect(x + dx - 2, y + dy - 2, 4, 3);
+        h.fillStyle = '#535353'; h.fillRect(x + dx - 3, y + dy - 3, 6, 6);
+        r.fillStyle = '#484848'; r.fillRect(x + dx - 2, y + dy - 2, 4, 4);
+      }
+    }
     speckle(col, S, 900, '#000', 1.5, .3); speckle(col, S, 300, '#777', 1, .2);
     for (let i = 0; i < 4; i++) { const x = Math.random() * S, y = Math.random() * S, gr = r.createRadialGradient(x, y, 0, x, y, rnd(20, 50)); gr.addColorStop(0, '#202020'); gr.addColorStop(1, '#20202000'); r.fillStyle = gr; r.fillRect(0, 0, S, S); }
     r.strokeStyle = '#ffffff55'; for (let i = 0; i < 14; i++) { r.beginPath(); const x = Math.random() * S, y = Math.random() * S; r.moveTo(x, y); r.lineTo(x + rnd(-30, 30), y + rnd(-30, 30)); r.stroke(); }
@@ -134,6 +143,7 @@ function looks() {
     shade: pbr('#3a3e44', { rough: .35, metal: .9 }), bulb: pbr('#fff0c8', { glow: 9, rough: .2 }),
     barrel: pbr('#b21e16', { rough: .32, metal: .55, clear: .6 }), barrelBand: pbr('#202224', { rough: .3, metal: .9 }), hazard: pbr('#e8c020', { rough: .5 }),
     pipe: pbr('#4a3a2c', { rough: .55, metal: .7 }),
+    waymark: pbr('#53e7aa', { glow: .72, rough: .52 }),
     green: pbr('#30ff7a', { glow: 3 }), greenDim: pbr('#1c3a28', { rough: .3, metal: .7 }),
     med: pbr('#f4f4f0', { rough: .3, clear: .5 }), red: pbr('#e01a1a', { rough: .4, glow: .6 }), ammo: pbr('#4a5a32', { rough: .6 }), brass: pbr('#e0b040', { rough: .25, metal: 1 }),
     gold: pbr('#ffcf4a', { rough: .2, metal: 1, glow: .35, glowCol: '#ffb020' }),
@@ -361,7 +371,8 @@ function tryLevel(floorN) {
       const nb = [I(i - 1, j), I(i + 1, j), I(i, j - 1), I(i, j + 1)];
       if (nb.some(n => g[n] === 2 || (g[n] === 0 && room[n] < 0))) continue;
       g[I(i, j)] = Math.random() < .35 ? 4 : 3;
-      if (bfs(g, S, start.cx, start.cy)[I(exitR.cx, exitR.cy)] < 0 || rooms.some(q => bfs(g, S, start.cx, start.cy)[I(q.cx, q.cy)] < 0)) g[I(i, j)] = 0;
+      const reachable = bfs(g, S, start.cx, start.cy);
+      if (rooms.some(q => reachable[I(q.cx, q.cy)] < 0)) g[I(i, j)] = 0;
       else props.push({ i, j, k: g[I(i, j)] });
     }
     // a banner on one wall of bigger rooms
@@ -384,19 +395,63 @@ function bfs(g, S, sx, sy) {
 function make(api) {
   const K = gs.tweak('Feel', {
     walkSpeed: [3.6, 1, 8, 'how fast you walk'],
+    swipe: [1.35, .5, 2, 'half turns per screen width'],
     turnSpeed: [2.5, .5, 6, 'how fast dragging turns you'],
   });
   const timers = new Timers(), later = (fn, ms) => timers.after(ms / 1000, fn);   // game-time delays: they pause with the game
   let v, L, lvl, world, spt, flashL, exitL, add, smoke, dust, gunG, guns = {}, holes, holeN, casings, scorchN;
   let pl, foes, pickups, barrels, doors, score, floorN, t, msg, feed, stick, look, keys, fireCD, auto, kick, shake, hurtDir, hurtT, hitT, fade, state, stT, pathT, weapon, ammo;
 
+  // Give each guard an independent Tiny Brains mind. Score nearby tiles by novelty,
+  // room to move and continuity. A short rest breaks up a long walk.
+  const steps = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+  const chooseTile = scores => scores.indexOf(Math.max(...scores));
+  const patrol = new gs.brains.Brain(api, {
+    name: 'bunker-patrol', inputs: 5, actions: 5, memory: true, share: false,
+    teacher: chooseTile, rules: (scores, a) => scores[a] < 0 ? chooseTile(scores) : a,
+    limits: { react: .22, perSecond: 3, minNoise: .05 },
+  });
+  function finishFloor(won) {
+    releaseControls();
+    for (const f of foes) f.mind.done();
+    patrol.result(won);
+  }
+  const pad = new gs.controls.Stick({ floating: true, color: '#8aceff', dead: .13 });
+  // One set of keys for the action map and older streamed clients.
+  const walkKeys = { up: ['w', 'ArrowUp'], down: ['s', 'ArrowDown'] };
+  const strafeKeys = { left: ['q', 'a'], right: ['e', 'd'] };
+  const turnKeys = { left: 'ArrowLeft', right: 'ArrowRight' };
+  const primaryKey = ' ';
+  const keyName = k => k.length === 1 ? k.toLowerCase() : k;
+  const legacyKey = k => keys.has(keyName(k));
+  const legacyHeld = names => Array.isArray(names) ? names.some(legacyKey) : legacyKey(names);
+  const { ActionMap = null } = gs.controls;
+  const actions = ActionMap ? new ActionMap({
+    walk: { touch: pad, keys: walkKeys, pad: 'leftStick' },
+    strafe: { keys: strafeKeys },
+    turn: { keys: turnKeys, pad: 'rightStick' },
+    look: {},
+    primary: { keys: primaryKey, pad: 'rt' },
+  }, { onReset: dropFingers }) : null;
+  const mirrored = () => !!gs.controls.leftHanded?.();
+  let solo = api.load()?.solo === true, hintUntil = 6;
+  function dropFingers(id) {
+    if (id == null || stick?.id === id) { pad.release(); stick = null; }
+    if (id == null || look?.id === id) look = null;
+  }
+  function releaseControls() {
+    actions?.reset();
+    dropFingers();
+    keys?.clear();
+  }
+
   function setup() {
     if (v) return;
     const { m, G } = looks();
-    v = new HDView({ bg: '#06080c', fog: .075, env: .14, sky: '#7890b8', ground: '#2a2018', amb: .14, fov: 75 }).lampLights(9);
+    v = new HDView({ bg: '#06080c', fog: .075, env: .19, sky: '#7890b8', ground: '#2a2018', amb: .24, fov: 75 }).lampLights(9);
     v.exposure = 1.05; v.bloom = .8;
     // a hand-held camera in the dark: grain, halation round the lamps and muzzle flashes, lens dirt, the eye opening up in the dark
-    v.film = { halation: .4, grain: 2, fringe: .02 }; v.flare = { strength: .35, threshold: .4, dirt: .55 }; v.autoExposure = { amount: .35, min: .9, max: 1.5, speed: .9 };
+    v.film = { halation: .4, grain: 1.35, fringe: .02 }; v.flare = { strength: .35, threshold: .4, dirt: .55 }; v.autoExposure = { amount: .35, min: .9, max: 1.5, speed: .9 };
     // frame generation's fresh aim: made frames turn to where the finger has already turned the look
     v.aimNow(cam => { if (pl) cam.rotation.y = pl.a; });
     spt = spot('#fff1dc', 11, 16, .5); v.scene.add(spt, spt.target);
@@ -426,7 +481,7 @@ function make(api) {
     v.scene.remove(world); world = null;
   }
   function buildFloor() {
-    setup(); disposeLevel();
+    releaseControls(); setup(); disposeLevel();
     const { m, G } = looks();
     L = genLevel(floorN); const { S, g } = L;
     world = new Group(); v.scene.add(world);
@@ -486,6 +541,16 @@ function make(api) {
       mx.position.y = (WH - .2) / 2 + .1; mx.scale.set(SHAFT_W, WH - .25, 1); mx.updateMatrix(); shafts.setMatrixAt(i, mx.matrix); shafts.setColorAt(i, white);
     });
     shades.castShadow = false; shafts.renderOrder = 4; shafts.frustumCulled = false; world.add(shades, bulbs, shafts); L.bulbs = bulbs; L.shafts = shafts; L.mx = mx; L.tint = new Color();
+    // A rolled brass lip on each hanging light, batched across the floor.
+    const rims = new InstancedMesh(new TorusGeometry(.32, .018, 5, 20), m.brass, N);
+    rims.userData.own = true;
+    const rim = new Object3D();
+    rim.rotation.x = Math.PI / 2;
+    L.lamps.forEach((l, i) => {
+      rim.position.set(l.x, WH - .2, l.z); rim.updateMatrix();
+      rims.setMatrixAt(i, rim.matrix);
+    });
+    world.add(rims);
     // pipes along some corridor ceilings, for depth
     for (let k = 0; k < 6; k++) { const r = L.rooms[k % L.rooms.length]; const pp = P(G.cyl, m.pipe, { sx: .07, sy: r.w * CS, sz: .07, rz: Math.PI / 2, cast: false }); pp.position.set((r.x + r.w / 2) * CS, WH - .12, r.y * CS + .2 + (k % 2) * .2); world.add(pp); }
     // props
@@ -509,8 +574,29 @@ function make(api) {
     const sign = P(G.plane, m.sign, { sx: 1, sy: .38, y: 2.1, cast: false }); sign.material.side = DoubleSide;
     const lift = new Group(); lift.position.set(ex.x, 0, ex.z); lift.add(ring, pad, beam, sign); world.add(lift); L.lift = lift; L.sign = sign; L.ring = ring;
     exitL.position.set(ex.x, 1.2, ex.z); exitL.intensity = 3;
+    // Painted chevrons at room centres, corridor turns and thresholds. One draw for the floor.
+    const distances = bfs(g, S, L.exitR.cx, L.exitR.cy);
+    const marks = new InstancedMesh(G.box, m.waymark, S * S * 2);
+    marks.count = 0;
+    const stamp = new Object3D();
+    stamp.scale.set(.38, .008, .085);
+    for (let cell = 0; cell < g.length; cell++) {
+      const d = distances[cell], i = cell % S, j = Math.floor(cell / S);
+      if (d <= 0 || g[cell] !== 0) continue;
+      const room = L.rooms[L.room[cell]];
+      if (room && (room.cx !== i || room.cy !== j)) continue;
+      const [dx, dz] = steps.find(([x, z]) => distances[cell + x + z * S] === d - 1);
+      if (!room && d % 3 && distances[cell - dx - dz * S] === d + 1 && g[cell + dx + dz * S] !== 2) continue;
+      for (const side of [-1, 1]) {
+        stamp.position.set((i + .5) * CS - side * dz * .14, .009, (j + .5) * CS + side * dx * .14);
+        stamp.rotation.y = Math.atan2(-dz, dx) + side * .68;
+        stamp.updateMatrix(); marks.setMatrixAt(marks.count++, stamp.matrix);
+      }
+    }
+    world.add(marks);
     // guards and pickups
     foes = [];
+    const wave = new gs.brains.Wave(patrol);
     const cells = []; for (const r of L.rooms) if (r !== L.start) for (let j = r.y; j < r.y + r.h; j++) for (let i = r.x; i < r.x + r.w; i++) if (g[j * S + i] === 0) cells.push([i, j, r]);
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (g[y * S + x] === 0 && L.room[y * S + x] < 0 && Math.hypot(x - L.start.cx, y - L.start.cy) > 5 && Math.random() < .08) cells.push([x, y, null]);
     shuffle(cells);
@@ -518,6 +604,8 @@ function make(api) {
     for (let k = 0; k < nFoes && cells.length; k++) {
       const [i, j] = cells.pop(), kind = floorN >= 2 && Math.random() < .2 ? 'heavy' : floorN >= 1 && Math.random() < .3 ? 'officer' : 'guard', T = TYPES[kind];
       const f = { kind, T, x: (i + .5) * CS + rnd(-.4, .4), z: (j + .5) * CS + rnd(-.4, .4), yaw: rnd(0, 6.28), hp: T.hp * (1 + floorN * .08), state: 'idle', cd: rnd(.5, 1.5), seen: 0, walk: 0, flash: 0, ko: 0, path: null, lastX: 0, lastZ: 0, think: Math.random() * .3, aim: 0, hatV: null };
+      Object.assign(f, { mind: wave.mind(), scores: [0, 0, 0, 0, 0], moving: 0,
+        rest: f.think * 4, elapsed: 0, previous: -1, strides: 0, tile: -1, phase: k * 2.4 });
       f.r = makeGuard(kind); f.r.g.position.set(f.x, 0, f.z); world.add(f.r.g); foes.push(f);
     }
     pickups = [];
@@ -525,6 +613,8 @@ function make(api) {
     if (floorN === 0 || Math.random() < .35) kinds.push('smg');
     if (floorN > 0) kinds.push('med');
     for (const k of kinds) { if (!cells.length) break; const [i, j] = cells.pop(); const p = { k, x: (i + .5) * CS, z: (j + .5) * CS, m: pickupMesh(k) }; p.m.position.set(p.x, .5, p.z); world.add(p.m); pickups.push(p); }
+    L.plans = pickups.filter(p => p.k === 'plans').length;
+    L.collected = 0;
     // player
     pl = { x: (L.start.cx + .5) * CS, z: (L.start.cy + .5) * CS, a: 0, hp: pl ? pl.hp : 100, bob: 0, sp: 0, roll: 0, dead: 0 };
     // face the most open direction
@@ -645,7 +735,7 @@ function make(api) {
     alertNear(b.x, b.z, 16);
   }
   function knockOut(f, blast) {
-    f.ko = .001; f.state = 'ko'; f.r.glint.visible = false;
+    f.mind.done(); f.ko = .001; f.state = 'ko'; f.r.glint.visible = false;
     const pts = Math.round(f.T.score * (1 + floorN * .25)); score += pts; api.score(score);
     feedMsg(`${f.kind === 'officer' ? 'OFFICER' : f.kind === 'heavy' ? 'HEAVY' : 'GUARD'} KNOCKED OUT +${pts}`);
     f.hatV = { x: rnd(-1, 1) + (blast ? rnd(-2, 2) : 0), y: rnd(3, 4.5), z: rnd(-1, 1), rx: rnd(-8, 8) };
@@ -658,23 +748,61 @@ function make(api) {
     pl.hp = Math.max(0, pl.hp - n); hurtT = 1; shake = Math.max(shake, .5);
     hurtDir = wrap(Math.atan2(-(fromX - pl.x), -(fromZ - pl.z)) - pl.a);
     haptic('heavy'); sfx(90, .16, 'sawtooth', .06, -40);
-    if (pl.hp <= 0) { pl.dead = .001; haptic('error'); msg = { txt: 'CAPTURED', sub: `Floor ${floorN + 1}`, l: 9 }; }
+    if (pl.hp <= 0) { finishFloor(false); pl.dead = .001; haptic('error'); msg = { txt: 'CAPTURED', sub: `Floor ${floorN + 1}`, l: 9 }; }
   }
-  function alertNear(x, z, r) { for (const f of foes) if (!f.ko && Math.hypot(f.x - x, f.z - z) < r && (f.state === 'idle') && (los(f.x, f.z, x, z) || Math.hypot(f.x - x, f.z - z) < r * .5)) { f.state = 'alert'; f.cd = Math.max(f.cd, rnd(.5, .9)); f.lastX = pl.x; f.lastZ = pl.z; } }
+  function alertNear(x, z, r) { for (const f of foes) if (!f.ko && Math.hypot(f.x - x, f.z - z) < r && (f.state === 'idle') && (los(f.x, f.z, x, z) || Math.hypot(f.x - x, f.z - z) < r * .5)) { f.state = 'alert'; f.cd = Math.max(f.cd, rnd(.5, .9)); f.lastX = x; f.lastZ = z; f.seen = 3; } }
   function feedMsg(txt) { feed.unshift({ txt, l: 2.4 }); feed.length = Math.min(feed.length, 3); }
 
   /* ---------- guards' brains ---------- */
+  function wander(f, dt) {
+    f.elapsed += dt;
+    if (f.rest > 0) {
+      f.rest -= dt;
+      f.yaw += Math.sin(t * 2 + f.phase) * dt;
+      return 0;
+    }
+    const { S, g, room } = L;
+    if (f.tile < 0) {
+      const cell = Math.floor(f.z / CS) * S + Math.floor(f.x / CS);
+      for (let i = 0; i < steps.length; i++) {
+        const [dx, dz] = steps[i], next = cell + dx + dz * S;
+        const busy = foes.some(other => other !== f && !other.ko && (other.tile === next ||
+          Math.floor(other.z / CS) * S + Math.floor(other.x / CS) === next));
+        f.scores[i] = g[next] !== 0 || room[next] !== room[cell] || busy ? -1 :
+          next === f.previous ? .15 : .7 + .25 * (dx * Math.sin(f.yaw) + dz * Math.cos(f.yaw));
+      }
+      f.scores[4] = f.strides >= 3 ? 1 : .08;
+      let a = f.mind.act(f.scores, f.elapsed);
+      f.elapsed = 0;
+      if (f.scores[a] < 0) a = chooseTile(f.scores);
+      if (a === 4) { f.rest = 1.4; f.strides = 0; return 0; }
+      f.previous = cell;
+      f.tile = cell + steps[a][0] + steps[a][1] * S;
+    }
+    const dx = (f.tile % S + .5) * CS - f.x, dz = (Math.floor(f.tile / S) + .5) * CS - f.z;
+    const d = Math.hypot(dx, dz);
+    if (d < .08 || f.elapsed > 4) {
+      f.mind.feel(d < .08 ? .4 : -.5);
+      f.tile = -1; f.strides++;
+      return 0;
+    }
+    const angle = wrap(Math.atan2(dx, dz) - f.yaw);
+    f.yaw += clamp(angle, -3 * dt, 3 * dt);
+    if (Math.abs(angle) > .65) return 0;
+    const speed = Math.min(1.15, f.T.speed);
+    moveBody(f, dx / d * speed * dt, dz / d * speed * dt, .3);
+    return speed;
+  }
   function think(f, dt) {
     const dx = pl.x - f.x, dz = pl.z - f.z, d = Math.hypot(dx, dz);
     f.think -= dt;
     if (f.think <= 0) {
       f.think = .2; f.canSee = !pl.dead && d < 18 && los(f.x, f.z, pl.x, pl.z);
       if (f.state === 'idle' && f.canSee && (Math.abs(wrap(Math.atan2(dx, dz) - f.yaw)) < 1.2 || d < 3)) { f.state = 'alert'; f.cd = rnd(.6, 1.1) / (1 + floorN * .1); sfx(260, .12, 'square', .03, 120); }
-      if (f.canSee) { f.lastX = pl.x; f.lastZ = pl.z; f.seen = 3; }
+      if (f.state !== 'idle' && f.canSee) { f.lastX = pl.x; f.lastZ = pl.z; f.seen = 3; }
     }
-    if (f.state === 'idle') {
-      f.yaw += Math.sin(t * .5 + f.x) * dt * .4; return 0;
-    }
+    if (f.state === 'idle') return wander(f, dt);
+    f.tile = -1;
     if (!f.canSee && Math.hypot(f.lastX - f.x, f.lastZ - f.z) < .65) {
       // At the last known location, pause and look around instead of pacing in place.
       f.aim = 0; f.path = null; f.seen -= dt;
@@ -702,7 +830,7 @@ function make(api) {
       f.pathT = (f.pathT || 0) - dt;
       if (f.pathT <= 0 || !f.path) { f.pathT = .6; f.path = pathTo(f, f.lastX, f.lastZ); }
       if (f.path) moving = 1;
-      if (f.seen < -6) { f.state = 'idle'; }
+      if (f.seen < -6) { f.state = 'idle'; f.path = null; return 0; }
     }
     if (moving) {
       let tx, tz;
@@ -745,18 +873,21 @@ function make(api) {
     if (state === 'in' && waiting()) { waitT += dt; return; }   // still black: the new floor's shaders aren't ready yet
     if (state === 'in') { stT += dt; fade = Math.max(0, 1 - stT / .5); if (stT > .5) state = 'play'; }
     if (pl.dead) { pl.dead += dt; fade = Math.min(.85, pl.dead / 1.6); if (pl.dead > 1.8 && state !== 'over') { state = 'over'; api.over(); } return; }
-    // input: drag stick (tank controls) + keys
-    let fwd = 0, turn = 0, strafe = 0;
-    if (stick) {
-      const R = Math.min(W, H) * .14, sx = clamp((stick.x - stick.ax) / R, -1, 1), sy = clamp((stick.y - stick.ay) / R, -1, 1);
-      const dz2 = v => Math.abs(v) < .18 ? 0 : (v - Math.sign(v) * .18) / .82;
-      fwd = -dz2(sy);
-      if (look) strafe = dz2(sx); else { turn = dz2(sx); turn = Math.sign(turn) * Math.abs(turn) ** 1.4; }
-    }
+    // Each pointer keeps its axis assignment until release, even across the centre line.
+    const walk = actions?.read('walk') ?? pad;
+    let fwd = -walk.y, strafe = solo ? 0 : walk.x;
+    let turn = solo ? Math.sign(walk.x) * Math.abs(walk.x) ** 1.4 : 0;
     if (look) look.hold = t - look.t0 > .25 && look.moved < 10;
-    if (keys.has('ArrowUp') || keys.has('w')) fwd = 1; if (keys.has('ArrowDown') || keys.has('s')) fwd = -1;
-    if (keys.has('ArrowLeft') || keys.has('a')) turn = -1; if (keys.has('ArrowRight') || keys.has('d')) turn = 1;
-    if (keys.has('q')) strafe = -1; if (keys.has('e')) strafe = 1;
+    if (actions) {
+      turn = actions.read('turn').x || turn;
+      strafe = actions.read('strafe').x || strafe;
+    } else {
+      if (legacyHeld(walkKeys.up)) fwd = 1; if (legacyHeld(walkKeys.down)) fwd = -1;
+      if (legacyHeld(turnKeys.left)) turn = -1; if (legacyHeld(turnKeys.right)) turn = 1;
+      if (legacyHeld(strafeKeys.left)) strafe = -1; if (legacyHeld(strafeKeys.right)) strafe = 1;
+    }
+    const length = Math.max(1, Math.hypot(fwd, strafe));
+    fwd /= length; strafe /= length;
     pl.a -= turn * K.turnSpeed * dt;
     pl.roll = approach(pl.roll, -turn * .03, 6, dt);
     const sp = K.walkSpeed * (fwd < 0 ? .7 : 1), fx = -Math.sin(pl.a), fz = -Math.cos(pl.a);
@@ -774,7 +905,7 @@ function make(api) {
     // firing: automatic when a guard is lined up, plus taps / space
     fireCD -= dt;
     auto = target(.03);
-    if (fireCD <= 0 && ((auto && auto.kind) || keys.has(' ') || (look && look.hold))) fire(false);
+    if (fireCD <= 0 && ((auto && auto.kind) || (actions ? actions.held('primary') : legacyHeld(primaryKey)) || (look && look.hold))) fire(false);
     // pickups
     for (const p of pickups) {
       if (p.got || Math.hypot(p.x - pl.x, p.z - pl.z) > .8) continue;
@@ -782,13 +913,14 @@ function make(api) {
       p.got = true; world.remove(p.m); haptic('success'); sfx(880, .08, 'triangle', .05, 400);
       if (p.k === 'med') { pl.hp = Math.min(100, pl.hp + 35); feedMsg('MEDKIT +35'); }
       else if (p.k === 'ammo') { ammo += 30; if (weapon === 'pistol' && hasSMG) weapon = 'smg'; feedMsg(hasSMG ? 'AMMO +30' : 'AMMO +30 (for the SMG)'); }
-      else if (p.k === 'plans') { score += 50; api.score(score); feedMsg('SECRET PLANS +50'); }
+      else if (p.k === 'plans') { L.collected++; score += 50; api.score(score); feedMsg('SECRET PLANS +50'); }
       else { hasSMG = true; weapon = 'smg'; ammo += 60; feedMsg('SMG · HOLD TO SPRAY'); }
     }
     // the lift
     if (Math.hypot(pl.x - L.exit.x, pl.z - L.exit.z) < .8) {
       const left = foes.filter(f => !f.ko).length, bonus = 300 + floorN * 150 + (left ? 0 : 250);
       score += bonus; api.score(score); haptic('success'); sfx(520, .15, 'triangle', .05, 520); later(() => sfx(780, .2, 'triangle', .05, 520), 140);
+      finishFloor(true);
       msg = { txt: 'FLOOR CLEAR', sub: `+${bonus}${left ? '' : ' · every guard out cold'}`, l: 2 }; state = 'clear'; stT = 0; pl.hp = Math.min(100, pl.hp + 20); return;
     }
     // guards
@@ -813,6 +945,22 @@ function make(api) {
   function fxTick(dt) { add.update(dt); smoke.update(dt); dust.update(dt); flashL.intensity *= Math.pow(.0005, dt); }
 
   /* ---------- drawing ---------- */
+  // Cull only if a continuous wall spans the whole projected width of the model.
+  // Sample at grid midpoints so a partly visible guard stays drawn at corners.
+  function behindWall(x, z, radius) {
+    const dx = x - pl.x, dz = z - pl.z, horizontal = Math.abs(dx) > Math.abs(dz);
+    const start = horizontal ? pl.x : pl.z, end = horizontal ? x : z;
+    const cross = horizontal ? pl.z : pl.x, slope = (horizontal ? dz : dx) / (end - start || 1);
+    const dir = end > start ? 1 : -1, edge = radius * 1.5;
+    for (let i = Math.floor(start / CS) + dir; (end - (i + .5) * CS) * dir > edge; i += dir) {
+      const mid = cross + ((i + .5) * CS - start) * slope;
+      const hi = Math.floor((mid + edge) / CS);
+      let j = Math.floor((mid - edge) / CS);
+      for (; j <= hi; j++) if (L.g[horizontal ? j * L.S + i : i * L.S + j] !== 1) break;
+      if (j > hi) return true;
+    }
+    return false;
+  }
   function scene3d() {
     const cam = v.cam, bob = Math.sin(pl.bob) * .045 * Math.min(1, pl.sp / 3), sh = shake * .06;
     const deadK = pl.dead ? Math.min(1, pl.dead / .9) : 0;
@@ -835,7 +983,7 @@ function make(api) {
     // guards
     for (const f of foes) {
       const r = f.r, g = r.g, far = Math.hypot(f.x - pl.x, f.z - pl.z) > 22;
-      g.visible = !far; if (far) continue;
+      g.visible = !far && !behindWall(f.x, f.z, f.ko ? 2 : .85); if (!g.visible) continue;
       g.position.set(f.x, 0, f.z);
       if (f.ko) {
         const k = Math.min(1, f.ko / .55), e = 1 - (1 - k) ** 3;
@@ -847,13 +995,16 @@ function make(api) {
         const sw = Math.sin(f.walk) * .6 * Math.min(1, f.moving);
         r.legs[0].rotation.x = sw; r.legs[1].rotation.x = -sw;
         g.rotation.set(0, f.yaw, 0); g.position.y = Math.abs(Math.cos(f.walk)) * .04 * Math.min(1, f.moving);
+        r.torso.position.y = .014 * Math.sin(t * 3 + f.phase);
+        r.head.rotation.y = f.state === 'idle' ? .42 * Math.sin(t * 1.8 + f.phase) : 0;
+        r.head.rotation.z = !f.canSee && f.state === 'alert' && !f.moving ? .19 : 0;
         r.torso.rotation.z = f.flash * .25; r.torso.rotation.x = -f.flash * .2;
         r.arms.rotation.x = f.state !== 'idle' ? -.25 : .25; r.glint.visible = f.aim > 0 && (t * 20 | 0) % 2 === 0; r.glint.lookAt(v.cam.position);
         r.stars.visible = false;
       }
       r.coat.emissive.setRGB(f.flash * 2, f.flash * 2, f.flash * 2);
     }
-    for (const p of pickups) if (!p.got) { p.m.rotation.y = t * 1.6; p.m.position.y = .45 + Math.sin(t * 2.4 + p.x) * .06; }
+    for (const p of pickups) if (!p.got) { p.m.visible = !behindWall(p.x, p.z, .7); p.m.rotation.y = t * 1.6; p.m.position.y = .45 + Math.sin(t * 2.4 + p.x) * .06; }
     L.ring.rotation.z = t; L.ring.scale.setScalar(.75 + Math.sin(t * 4) * .04); L.sign.lookAt(v.cam.position.x, 2.1, v.cam.position.z);
     // the light in the air under each lamp faces the player, and fades out close up (it is a card: walked through, it would pop)
     const mx = L.mx, cx = cam.position.x, cz = cam.position.z; mx.position.y = (WH - .2) / 2 + .1; mx.scale.set(SHAFT_W, WH - .25, 1);
@@ -910,6 +1061,9 @@ function make(api) {
     c.fillText(_hpStr, 32 * u, by + .5);
     const hw = 52 * u;
     c.fillStyle = '#ffffff1a'; rr(c, 58 * u, by - 3 * u, hw, 6 * u, 3 * u); c.fill(); c.fillStyle = low ? _hgLow : _hgOk; rr(c, 58 * u, by - 3 * u, hw * pl.hp / 100, 6 * u, 3 * u); c.fill();
+    glassBox(c, cx - 26 * u, by - 11 * u, 52 * u, 22 * u);
+    c.textAlign = 'center'; c.font = _fontSm; c.fillStyle = '#99dbff';
+    c.fillText(solo ? '‹ SOLO ›' : '‹ DUAL ›', cx, by + .5);
     // weapon + ammo (bottom right)
     glassBox(c, W - 118 * u, by - 11 * u, 108 * u, 22 * u);
     c.textAlign = 'right'; c.fillStyle = '#f2f5fb'; c.font = _fontHud;
@@ -920,8 +1074,10 @@ function make(api) {
     let left = 0; for (let i = 0; i < foes.length; i++) if (!foes[i].ko) left++;
     if (floorN !== _lastFloor) { _lastFloor = floorN; _floorStr = 'FLOOR ' + (floorN + 1); }
     if (left !== _lastLeft) { _lastLeft = left; _leftStr = 'GUARDS ' + left; }
+    glassBox(c, 7 * u, 6 * u, 68 * u, 30 * u);
     c.textAlign = 'left'; c.font = _fontTag; c.fillStyle = '#f2f5fbcc'; c.fillText(_floorStr, 12 * u, 16 * u);
     c.font = _fontSm; c.fillStyle = '#ff8a7a'; c.fillText(_leftStr, 12 * u, 28 * u);
+    c.fillStyle = '#ffd163'; c.fillText('PLANS ' + L.collected + '/' + L.plans, 12 * u, 45 * u);
     radar(c, W - 36 * u, 38 * u, 26 * u);
     // kill feed
     c.textAlign = 'center'; c.font = _fontFeed; c.fillStyle = '#f2f5fb'; c.shadowColor = '#000'; c.shadowBlur = 4;
@@ -936,13 +1092,11 @@ function make(api) {
     }
     // thumb stick
     if (look) { c.strokeStyle = look.hold ? '#ff6a5a90' : '#ffffff40'; c.lineWidth = 2 * u; c.beginPath(); c.arc(look.x, look.y, 16 * u, 0, 7); c.stroke(); }
-    if (stick) {
-      const R = Math.min(W, H) * .14; c.strokeStyle = '#ffffff40'; c.lineWidth = 2 * u; c.beginPath(); c.arc(stick.ax, stick.ay, R, 0, 7); c.stroke();
-      const kx = stick.ax + clamp(stick.x - stick.ax, -R, R), ky = stick.ay + clamp(stick.y - stick.ay, -R, R);
-      c.fillStyle = '#ffffff30'; c.beginPath(); c.arc(kx, ky, R * .42, 0, 7); c.fill(); c.strokeStyle = '#ffffff70'; c.stroke();
-    } else if (t < 6 && state === 'play') {
-      c.globalAlpha = .7 * Math.min(1, 6 - t); c.fillStyle = '#f2f5fb'; c.font = _fontHint;
-      c.fillText('Drag to walk and turn · tap to shoot · or use two thumbs', cx, H - 42 * u); c.globalAlpha = 1;
+    if (pad.active) pad.draw(c);
+    else if (t < hintUntil && state === 'play') {
+      c.globalAlpha = .9 * Math.min(1, hintUntil - t); c.fillStyle = '#f2f5fb'; c.font = _fontHint;
+      c.fillText(solo ? 'Drag to walk and turn · tap SOLO for two thumbs' : mirrored() ? 'Right moves · left turns · tap DUAL for one thumb' : 'Left moves · right turns · tap DUAL for one thumb', cx, H - 42 * u);
+      c.globalAlpha = 1;
     }
     if (fade > 0) { c.fillStyle = pl.dead ? `rgba(40,0,0,${fade})` : `rgba(0,0,0,${fade})`; c.fillRect(0, 0, W, H); }
     c.restore();
@@ -958,6 +1112,7 @@ function make(api) {
       if (cl === 1) c.fillRect((i - pi) * CS * k, (j - pj) * CS * k, CS * k + .5, CS * k + .5);
     }
     for (let i = 0; i < foes.length; i++) { const f = foes[i]; if (!f.ko && f.state !== 'idle') radarDot(c, f.x, f.z, k, '#ff4a3a', 1.8); }
+    for (const p of pickups) if (!p.got && p.k === 'plans') radarDot(c, p.x, p.z, k, '#ffd163', 1.6);
     const ex = L.exit, ed = Math.hypot(ex.x - pl.x, ex.z - pl.z);
     if (ed * k < R - 3) radarDot(c, ex.x, ex.z, k, '#30ff7a', 2.4);
     else { const a = Math.atan2(ex.z - pl.z, ex.x - pl.x); c.fillStyle = '#30ff7a'; c.beginPath(); c.arc(Math.cos(a) * (R - 3), Math.sin(a) * (R - 3), 2, 0, 7); c.fill(); }
@@ -969,13 +1124,27 @@ function make(api) {
   let hasSMG, shadersReady = true, waitT = 0;
   const waiting = () => !shadersReady && waitT < 1.5;   // (never more than a second and a half)
   return {
-    reset() { timers.clear();
+    actions,
+    inspect() { return pl ? { x: pl.x, z: pl.z, yaw: pl.a } : {}; },
+    reset() { if (foes) for (const f of foes) f.mind.done(); timers.clear(); hintUntil = 6;
       score = 0; floorN = 0; t = 0; feed = []; stick = null; look = null; keys = new Set(); fireCD = 0; auto = null; kick = 0; shake = 0; hurtT = 0; hurtDir = null; hitT = 0; fade = 0;
       state = 'play'; stT = 0; weapon = 'pistol'; ammo = 0; hasSMG = false; pl = null;
+      actions?.setContext('game');
       buildFloor(); pl.hp = 100;
     },
-    resize(w, h) { W = w; H = h; },
-    update(dt) { timers.update(dt); step(dt); fxTick(dt); },
+    resize(w, h) { if (W !== w || H !== h) releaseControls(); W = w; H = h; },
+    pause() { releaseControls(); actions?.setContext('pause'); },
+    resume() { actions?.setContext('game'); },
+    cancel(id) {
+      actions?.cancel(id);
+      dropFingers(id);
+      if (id == null) keys?.clear();
+    },
+    update(dt) {
+      actions?.setContext(state === 'play' && !pl.dead ? 'game' : 'menu');
+      actions?.update(dt, gs.pad.pad());
+      timers.update(dt); step(dt); fxTick(dt);
+    },
     fx(dt) { t += dt; fxTick(dt); },
     draw(c) {
       // between floors, while the new one's shaders compile: a black screen (drawing would compile them all at once)
@@ -984,28 +1153,45 @@ function make(api) {
       v.render(c, W, H);
       hud(c);
     },
-    // Touch: the first finger is a stick (up/down walks, left/right turns), so it plays with one
-    // thumb. With two thumbs, the finger on the left half moves (left/right strafes) and the finger on
-    // the right half turns by dragging; tap it to shoot, hold it still to keep shooting.
     down(x, y, id = 0) {
+      if (state !== 'play' || pl.dead) return false;
+      const u = Math.min(W, H) / 300;
+      if (Math.abs(x - W / 2) <= 28 * u && y >= H - 34 * u) {
+        releaseControls(); solo = !solo; api.save({ solo }); hintUntil = t + 4; haptic('light'); return true;
+      }
       const f = { id, ax: x, ay: y, x, y, lx: x, t0: t, moved: 0, hold: false };
-      if (!stick || (x < W / 2 && stick.ax >= W / 2 && !look)) { if (stick && !look) look = stick; stick = f; }
-      else if (!look) look = f;
+      if (solo || (x < W / 2) !== mirrored()) {
+        if (stick) return false;
+        pad.r = 38 * u;
+        pad.place(x, y);
+        if (!(actions ? actions.down(x, y, id) : pad.down(x, y, id))) return false;
+        stick = f;
+      } else {
+        if (look || (actions && !actions.claim('look', id))) return false;
+        look = f;
+      }
+      return true;
     },
     move(x, y, p, id = 0) {
       if (!p) return;
       const f = stick && stick.id === id ? stick : look && look.id === id ? look : null; if (!f) return;
       f.moved = Math.max(f.moved, Math.hypot(x - f.ax, y - f.ay)); f.x = x; f.y = y;
-      if (f === look) { pl.a -= (x - f.lx) * Math.PI / W * 1.2; f.lx = x; }
+      if (f === stick) { if (actions) actions.move(x, y, p, id); else pad.move(x, y, p, id); }
+      else { actions?.setAxis(id, (x - f.ax) / W, (y - f.ay) / H); pl.a -= (x - f.lx) * Math.PI / W * K.swipe; f.lx = x; }
     },
     up(x, y, id = 0) {
-      const f = stick && stick.id === id ? stick : look && look.id === id ? look : null; if (!f) return;
+      const f = stick && stick.id === id ? stick : look && look.id === id ? look : null; if (!f) return false;
+      if (actions && !actions.up(x, y, id)) return false;
       const quick = t - f.t0 < .26 && f.moved < 8;
-      if (f === stick) stick = null; else look = null;
+      if (f === stick) { pad.release(); stick = null; } else look = null;
       if (quick && state === 'play' && !pl.dead && fireCD <= .15) fire(true);
+      return true;
     },
     get dbg() { return { pl, foes, L, barrels, pickups }; },   // for test scripts
-    key(k, d) { const kk = k.length === 1 ? k.toLowerCase() : k; if (d) keys.add(kk); else keys.delete(kk); },
+    key(k, d) {
+      if (actions) return actions.key(k, d);
+      const kk = keyName(k); if (d) keys.add(kk); else keys.delete(kk);
+    },
   };
 }
 
@@ -1016,7 +1202,7 @@ export default {
   retro: true, era: 'nextgen', pal: 'grape',
   w: 300, h: 300, maxW: 600, maxH: 420,
   goal: 1500, reward: 25, music: 'tense',
-  hint: 'Break out of the Red Bear fortress. Drag to walk and turn; your gun fires when a guard is in your sights, tap to shoot anything else. Two thumbs: left moves, right turns, tap or hold it to shoot. Red barrels explode. Find the green lift.',
+  hint: 'Move with one thumb, swipe with the other to turn, and follow the green arrows to the lift (tap DUAL for one-thumb play).',
   traits: ['theme:military', 'genre:fps'],
   make,
 };

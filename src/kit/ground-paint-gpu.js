@@ -135,9 +135,13 @@ function paint(p, base, kind, St) {
 // the stamps' uniforms (ground-paint.js's STAMP_U: the same arrays, set for each strip)
 let ST = null;
 const stampNodes = U => ST ||= { A: uniformArray(U.gpStampA.value, 'vec4'), B: uniformArray(U.gpStampB.value, 'vec4'), C: uniformArray(U.gpStampC.value, 'vec4'), n: uniform(0, 'int').onRenderUpdate(() => U.gpStampN.value) };
-function paintMat(pm, U) {
+function paintMat(U) {
   const m = new MeshBasicNodeMaterial(); m.depthTest = false; m.depthWrite = false; m.blending = NoBlending; m.toneMapped = false; m.fog = false; m.side = DoubleSide;   // (both sides: the camera paints upside down)
-  const St = stampNodes(U), g = Fn(() => paint(positionWorld.xz.add(ORG.xz), vec3(pm.col.r, pm.col.g, pm.col.b), float(pm.k), St))().toVar();
+  // Each brush stroke already has its own render object. Keep the street
+  // colour and kind with that object so a new tint doesn't compile the
+  // entire noise, wear and road-marking shader again on the first draw.
+  const base = reference('userData.paint.col', 'color'), kind = reference('userData.paint.k', 'float');
+  const St = stampNodes(U), g = Fn(() => paint(positionWorld.xz.add(ORG.xz), base, kind, St))().toVar();
   m.fragmentNode = vec4(sqrt(g.rgb), g.a);   // (colour as its square root, roughness in the alpha)
   m.name = 'ground paint';
   return m;
@@ -148,7 +152,8 @@ let state;
 export function groundPaintRender(r, gp, L, pieces, U, load) {
   const rt = L.rt, N = L.px;
   state = RendererUtils.resetRendererAndSceneState(r, gp.scene, state);
-  for (const s of gp.surfaces) { const pm = s.p.userData.paint; s.p.material = pm.gpu ||= paintMat(pm, U); }
+  const brush = gp.brush ||= paintMat(U);
+  for (const s of gp.surfaces) s.p.material = brush;
   try {
     r.autoClear = false;
     pieces.forEach((q, i) => {

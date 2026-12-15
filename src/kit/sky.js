@@ -395,7 +395,11 @@ export class Weather {
   }
   set(kind, amount = this.amount ?? 1) {
     this.kind = kind; this.amount = Math.max(0, Math.min(1, amount));
-    this.rainMesh.visible = kind === 'rain' || kind === 'storm'; this.snowMesh.visible = kind === 'snow';
+    // A dry scene can skip weather updates for minutes. Hide old streaks
+    // immediately and let an empty opening skip both rain shader variants.
+    this.falling = this.amount > 0;
+    this.rainMesh.visible = this.falling && (kind === 'rain' || kind === 'storm');
+    this.snowMesh.visible = this.falling && kind === 'snow';
     return this;
   }
   /** Lightning now. */
@@ -404,6 +408,7 @@ export class Weather {
     this.onFlash?.(far); return this;
   }
   update(dt) {
+    if (this.falling !== (this.amount > 0)) this.set(this.kind, this.amount);
     const t0 = performance.now(); this.t += dt; const cam = this.view.cam, A = this.area, n = Math.floor(this.max * this.amount * this.thinK);
     const cx = cam?.position.x ?? 0, cy = cam?.position.y ?? 0, cz = cam?.position.z ?? 0, W = this.wind || (this.wind === null && this.links?.one('wind')) || CALM, wx = W.x ?? W[0] ?? 0, wz = W.z ?? W[1] ?? 0, o = this.off;
     this.rain = this.rainMesh.visible ? this.amount : 0; this.snowing = this.snowMesh.visible ? this.amount : 0;

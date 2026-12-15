@@ -14,7 +14,7 @@ import { store } from '../util.js';
 const KEY = 'gs_trace_lost', BUILD = typeof __APP_BUILD__ === 'string' ? __APP_BUILD__ : 'dev';
 /** on: the last 3D frame drawn on WebGPU was ray traced; lost: ray tracing lost the chip this session; told: a loss put down to it that the report has not told yet (src/perf.js). */
 export const TRACE = { on: false, lost: false, told: false };
-/** Each WebGPU frame of a view on screen: whether its reflections were ray traced. */
+/** Whether a view on screen used the tracer for reflections, bounce light or lamps. */
 export function traceDrew(on) { TRACE.on = !!on; }
 /** The note kept on this phone ({ build, n, at }), or null: ray tracing lost its chip on this build of the app. */
 export const traceNote = () => { const s = store.get(KEY, null); return s && s.build === BUILD ? s : null; };

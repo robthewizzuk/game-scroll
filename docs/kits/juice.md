@@ -93,20 +93,7 @@ then `tl.update(dt)`; `done`, `seek()`, `pause()`, `speed`, `loop: true`. For a 
 
 40 games use it (`node scripts/examples.mjs gs.juice` lists them). The shortest:
 
-`src/games/bomb-maze.js` (Bomb Maze, Pocket · Action, 73 lines):
-
-```js
-const { Feel } = gs.effects;
-const { approach } = gs.juice;
-// …
-      if (p.mv > 0) { p.mv -= dt; } else if (held && dir) { const nx = p.x + dir[0], ny = p.y + dir[1]; if (!blocked(nx, ny)) { p.x = nx; p.y = ny; p.
-      const k = Math.max(0, p.mv / .14); p.fx = approach(p.fx, p.x, 19, dt); p.fy = approach(p.fy, p.y, 19, dt);
-// …
-      for (const cr of critters) {
-        cr.mv -= dt; cr.fx = approach(cr.fx, cr.x, 11, dt); cr.fy = approach(cr.fy, cr.y, 11, dt);
-```
-
-`src/games/stack.js` (Stack Up, Casual · Timing, 75 lines):
+`src/games/stack.js` (Stack Up, Casual · Timing, 81 lines):
 
 ```js
 const { Feel } = gs.effects;
@@ -114,4 +101,14 @@ const { approach } = gs.juice;
 // …
   function phys(dt){
     cam = approach(cam, camT, 6, dt);
+```
+
+`src/games/tilt-pour.js` (Tilt Pour, Casual · Motion, 89 lines):
+
+```js
+const { Ready } = gs.rounds;
+const { approach } = gs.juice;
+// …
+      if (drag) want = clamp((drag.x - drag.x0) / 120, 0, 1); else if (tl) want = clamp(Math.abs(tl.x), 0, 1);
+      ang = approach(ang, want, 8, dt);
 ```

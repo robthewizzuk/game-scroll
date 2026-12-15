@@ -31,7 +31,7 @@ function setup() {
   v.grade = { contrast: 1.06, saturation: 1.04, shadows: '#e0ebff', highlights: '#fff2df' };
   v.film = { halation: .18, grain: .4, fringe: .002 }; v.flare = { strength: .18, threshold: .65, dirt: .25, tint: [1, .86, .7] };
   sky = new Sky(v, { time: 17.35, speed: 0, stars: 200, sun: light, physical: true, fog: true, groundBounce: { colour: '#b4a398', strength: .45 } });
-  city = new City(v, { seed: 7, at: { x: 0, z: 0 }, blocks: 5, style: 'downtown', sky, traffic: .65, people: .65, detail: 46 });
+  city = new City(v, { seed: 7, at: { x: 0, z: 0 }, blocks: 5, style: 'downtown', sky, traffic: .65, people: .65, farPoses: true, detail: 46 });
   // The five-block map fits in memory. Finish its remaining street chunks
   // here so a delivery never pays for building them on a driving frame.
   city.warm();
@@ -235,6 +235,13 @@ function make(api) {
       gps.clear(); gps.add(drop); pickTarget(); gps.update(0, { x: car.x, z: car.y, heading: Math.PI / 2 - car.angle });
       trip = gps.route?.length || 0; cueT = 0; guide(true);
       fx.clear(); pad.release(); keys.clear(); ready.reset(); streetReady = false;
+    },
+    inspect() {
+      return {
+        x: car.x, z: car.y, angle: car.angle, speed: car.speed, time, waiting: ready.waiting, delivered,
+        route: gps.route?.length || 0, remaining: gps.left, points: gps.route?.points.map(([x, z]) => [x, z]),
+        drop: { x: target.x, z: target.z }, stick: pad.left.r,
+      };
     },
     resize(w, h) { W = w; H = h; pad.layout(w, h); },
     update(dt) {

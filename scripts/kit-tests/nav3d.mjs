@@ -33,3 +33,32 @@ import assert from 'node:assert/strict';
   assert.ok(nav.random() && nav.closest({ x: 0, y: 5, z: 0 }).y < 3.2, 'random and closest');
   console.log('ragdoll + nav3d ok');
 }
+
+// Five held maps stay usable. Dropping one owner cannot invalidate another owner's query.
+{
+  const { ownedBy, ownedRound, release } = await import('../../src/kit/cleanup.js');
+  const { NavMesh3D } = await import('../../src/kit/nav3d.js');
+  const THREE = await import('three');
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(20, .2, 20));
+  const a = {}, b = {}, disposed = [];
+  const maps = ownedBy(a, () => Array.from({ length: 5 }, () => new NavMesh3D(floor)));
+  const other = ownedBy(b, () => new NavMesh3D(floor));
+  assert(maps.every(m => !m.gone && m.path([-2, 0, -2], [2, 0, 2]).length >= 2));
+  const first = maps[0], crowd = first.crowd();
+  for (const [o, label] of [[crowd.raw, 'crowd'], [first.query, 'query'], [first.mesh, 'mesh']]) {
+    const destroy = o.destroy.bind(o);
+    o.destroy = () => { disposed.push(label); destroy(); };
+  }
+  const roundCrowd = ownedRound(a, () => first.crowd());
+  ownedRound(a, () => {});
+  assert.equal(roundCrowd.raw, null);
+  assert.equal(first.crowds.size, 1);
+  release(a);
+  first.destroy(); crowd.destroy(); release(a);
+  assert.deepEqual(disposed, ['crowd', 'query', 'mesh']);
+  assert(maps.every(m => m.gone));
+  assert(other.path([-2, 0, -2], [2, 0, 2]).length >= 2);
+  release(b);
+  assert(other.gone);
+  console.log('nav3d: five held maps, independent cards, round crowds and native release order ok');
+}

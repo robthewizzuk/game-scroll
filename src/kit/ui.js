@@ -26,7 +26,9 @@
 // measure: w => ({ w, h }) for boxes sized by their contents (text), data: anything of yours.
 
 import { lazy } from './lazy.js';
+import { currentLifetime } from './cleanup.js';
 export { Keyboard } from './keyboard.js';   // (an on-screen keyboard: keyboard.js; needs no layout engine)
+export { Hud } from './hud.js';   // accessible game controls and localised text, independent of Yoga
 
 const yoga = lazy('UI layout', () => import('yoga-layout/load').then(async m => ({ Y: await m.loadYoga(), E: m })));
 /** Loads the layout engine now (the app does this when a game uses gs.ui). */
@@ -36,28 +38,37 @@ const SLOP = 8, HOLD = .5;
 const JUSTIFY = { start: 'FlexStart', centre: 'Center', center: 'Center', end: 'FlexEnd', between: 'SpaceBetween', around: 'SpaceAround', evenly: 'SpaceEvenly' };
 const ALIGN = { start: 'FlexStart', centre: 'Center', center: 'Center', end: 'FlexEnd', stretch: 'Stretch', baseline: 'Baseline' };
 
+function freeTree(panel) {
+  panel.root?.ynode.freeRecursive();
+  panel.root = null; panel.byId = new Map(); panel.list = []; panel.touches.clear();
+}
+
 export class UI {
   /** w, h: the area (your game's W × H); tree: the root box. */
   constructor(w, h, tree = {}) {
     const { Y, E } = yoga.get(); this.Y = Y; this.E = E; this.w = w; this.h = h; this.handlers = {}; this.touches = new Map(); this.focusId = null;
+    this.scope = currentLifetime();
     this.set(tree);
   }
   on(ev, fn) { (this.handlers[ev] ||= []).push(fn); return this; }
   emit(ev, ...a) { for (const f of this.handlers[ev] || []) f(...a); }
   /** Replaces the whole tree (keeps scroll and focus for ids that are still there). */
   set(tree) {
-    const old = this.byId || new Map(); this.free();
-    this.byId = new Map(); this.list = [];
+    if (this.scope && !this.scope.alive) return this;
+    const old = this.byId || new Map(); freeTree(this);
     const build = (t, parent, depth) => {
       const n = { ...t, id: t.id ?? 'n' + this.list.length, parent, depth, kids: [], box: { x: 0, y: 0, w: 0, h: 0 }, pressed: false, focused: false, press: 0, sx: 0, sy: 0, vx: 0, vy: 0, contentW: 0, contentH: 0 };
       const was = old.get(n.id); if (was) { n.sx = was.sx; n.sy = was.sy; }
-      n.ynode = this.Y.Node.create(); this.style(n);
+      n.ynode = this.Y.Node.create();
+      if (parent) { parent.ynode.insertChild(n.ynode, parent.kids.length); parent.kids.push(n); }
+      else this.root = n;
+      this.style(n);
       this.list.push(n); this.byId.set(n.id, n);
-      (t.children || []).forEach((c, i) => { const k = build(c, n, depth + 1); n.kids.push(k); n.ynode.insertChild(k.ynode, i); });
-      return n;
+      for (const c of t.children || []) build(c, n, depth + 1);
     };
-    this.root = build(tree, null, 0);
-    this.layout();
+    try { build(tree, null, 0); this.layout(); }
+    catch (e) { freeTree(this); throw e; }
+    this.detach ||= this.scope?.onRelease(() => this.free());
     if (this.focusId && !this.byId.has(this.focusId)) this.focusId = null;
     for (const n of this.list) n.focused = n.id === this.focusId;
     return this;
@@ -205,7 +216,11 @@ export class UI {
     if (k === 'Escape' || k === 'Backspace' || k === 'B') { this.emit('back'); return true; }
     return false;
   }
-  free() { if (this.root) { try { this.root.ynode.freeRecursive(); } catch (_) { /* gone */ } } this.root = null; }
+  free() {
+    this.detach?.(); this.detach = null;
+    freeTree(this);
+    this.handlers = {}; this.focusId = null;
+  }
 }
 const centre = b => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
 function inter(a, b) { if (!a) return { ...b }; const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y); return { x, y, w: Math.max(0, Math.min(a.x + a.w, b.x + b.w) - x), h: Math.max(0, Math.min(a.y + a.h, b.y + b.h) - y) }; }

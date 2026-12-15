@@ -6,7 +6,8 @@ import { load, compare, TWIN } from './unique.mjs';
 const [dir, retest] = process.argv.slice(2);
 if (!dir || (retest && !existsSync(retest))) throw Error('Give a review directory and optionally a retest directory');
 const prints = load(), nearest = new Map();
-const limit = 5000;
+import limit from './lib/start-limit.cjs';
+const limitLabel = limit / 1000 + ' s or longer';
 const slow = g => g?.ms >= limit;
 const seconds = ms => Number.isFinite(ms) ? (ms / 1000).toFixed(3) + ' s' : 'no time';
 function sample(folder, id) {
@@ -40,7 +41,7 @@ const games = prints.map(({ id, era }) => {
   const save = /\bapi\.save\s*\(/.test(src), other = nearest.get(id);
   const flags = [];
   if ([g, repeat].some(row => row && (row.errors.length || row.failed || !(row.goal > 0) || row.ms == null))) flags.push('Check play');
-  if (slow(g) || slow(repeat)) flags.push('5 s or longer');
+  if (slow(g) || slow(repeat)) flags.push(limitLabel);
   if (other.twin >= TWIN) flags.push('Compare');
   return { ...g, era: g.era || era, save, other, flags, repeat };
 }).sort((a, b) => b.flags.length - a.flags.length || b.ms - a.ms);
@@ -62,11 +63,11 @@ th,td{text-align:right;padding:.25em;border-bottom:1px solid #3b464c}th:first-ch
 [hidden]{display:none}article:target{outline:2px solid #fdd370;scroll-margin-top:150px}
 </style><small>GAME SCROLL &nbsp; / &nbsp; CATALOGUE</small>
 <h1>${games.length} games at first touch</h1>
-<p><b class="slowline">${overdue.length} of ${games.length} games reached or exceeded 5 seconds.</b>
+<p><b class="slowline">${overdue.length} of ${games.length} games reached or exceeded ${limit / 1000} seconds.</b>
 ${overdue.slice(0, 5).map(g => `<a href="#${esc(g.id)}">${esc(g.title)} ${seconds(worst(g))}</a>`).join(' · ')}</p>
 <p>Each pair shows the opening screen and the screen after one tap. The sample uses a local bundled build, an iPhone 13 viewport and a shared browser session. Times run from the Play handler to the first observed playing state. Phase times come from the engine’s startup log. A repeat preserves the original result. Recheck slow games in isolation.</p>
 <p>Compare flags use the repository’s similarity threshold for code, controls and instructions. Review the pair before considering retirement. The save indicator checks for a direct save call. A quick round can be replayable without one. A tap cannot establish difficulty, visual quality in motion or long-term appeal.</p>
-<nav><input type=search placeholder="Find a game" aria-label="Find a game"><select aria-label="Review filter"><option value="">All games</option><option>Check play</option><option>5 s or longer</option><option>Compare</option><option>No direct save</option></select><button>Reset</button><output></output></nav><main>`);
+<nav><input type=search placeholder="Find a game" aria-label="Find a game"><select aria-label="Review filter"><option value="">All games</option><option>Check play</option><option>${limitLabel}</option><option>Compare</option><option>No direct save</option></select><button>Reset</button><output></output></nav><main>`);
 for (const g of games) {
   const path = join(dir, g.id);
   const save = g.save ? 'Direct save' : 'No direct save';

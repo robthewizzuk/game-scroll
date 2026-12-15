@@ -31,8 +31,11 @@ try {
   const plain = gs.hd.sign(1.6, .9, white, { colour: '#ffffff', i: 1.2, reach: 6, glow: 2 }); plain.position.copy(tv.position); plain.visible = false; v.scene.add(plain);
   v.lampLights(30);
   v.cam.position.set(0, 1.5, 3.2); v.cam.lookAt(0, .5, -.6); v.cam.updateMatrixWorld();
-  let lit = tv;
-  const draw = async () => { v.placeLamps(lit.spots(), 0, 1, 0, 0); v.t = 0; v.render(x, W, H); x.getImageData(0, 0, 1, 1); await frame(); };
+  // Each sign is a different light. Eight display frames on a fast GPU
+  // can still be inside the incoming lamp's .35 s fade. Advance the lamp
+  // clock at a known rate while keeping the picture itself stationary.
+  let lit = tv, t = 0;
+  const draw = async () => { v.placeLamps(lit.spots(), 0, 1, 0, t += 1 / 15); v.t = 0; v.render(x, W, H); x.getImageData(0, 0, 1, 1); await frame(); };
   const settle = async n => { for (let i = 0; i < n; i++) await draw(); };
   const grab = () => x.getImageData(0, 0, W, H).data.slice();
   const pic = px => { const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d'), im = g.createImageData(W, H); im.data.set(px); g.putImageData(im, 0, 0); return cv.toDataURL(); };
@@ -64,7 +67,7 @@ try {
     floor.material.roughness = .12; floor.material.needsUpdate = true; await settle(8);
 
     // a white picture lights as the plain sign does
-    tv.paint(white); await settle(8); const whitePic = grab();
+    tv.paint(white); await settle(8); const whitePic = grab(); out.white = pic(whitePic);
     tv.visible = false; plain.visible = true; lit = plain; await settle(8); const plainSign = grab(); out.plain = pic(plainSign);
     let s = 0; for (let i = 0; i < whitePic.length; i += 4) s += (Math.abs(whitePic[i] - plainSign[i]) + Math.abs(whitePic[i + 1] - plainSign[i + 1]) + Math.abs(whitePic[i + 2] - plainSign[i + 2])) / 3;
     info.white = +(s / (W * H)).toFixed(2);

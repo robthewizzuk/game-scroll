@@ -23,12 +23,13 @@ import { BoxGeometry, BufferAttribute, BufferGeometry, Color, DataTexture, Dynam
   NearestFilter, NoColorSpace, Object3D, Quaternion, RGBAFormat, Vector3 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
-import { vehicle } from './models/vehicles.js';
+import { vehicle, planVehicles } from './models/vehicles.js';
 import { WHEEL_SURFACES } from './models/vehicle-parts.js';
 import { ownLook, lookOf } from './models/vehicle-looks.js';
 import { simplifyReady } from './props.js';
 import { sendUsed } from './gpu.js';
 import { pause, built } from './slices.js';
+import { anyStreetCopy } from './city-instances.js';
 
 /** The styles of car each kind of city drives (the first is the commonest). */
 export const CITY_CARS = {
@@ -58,7 +59,9 @@ export function preparePatrol({ air = true, water = true } = {}) {
 export function prepareTraffic(styles) {
   const fleet = new Set(styles.flatMap(style => CITY_CARS[style] || CITY_CARS.downtown));
   fleet.add('police');
-  vehicle.prepare(Array.from(fleet, style => ['car', trafficOptions(style)]));
+  const pending = [];
+  planVehicles(Array.from(fleet, style => ['car', trafficOptions(style)]), pending);
+  return pending.length ? Promise.all(pending) : null;
 }
 
 // roughness (g) and metalness (b) of each surface that shares the 'rest' material, a texel each
@@ -116,25 +119,27 @@ const FAR = .65;
 // position only, but check *all* retained components before sharing a corner:
 // paint and palette seams can sit at precisely the same coordinates.
 const quant = x => Math.trunc(x * 10000 + .5);
-function farShape(geo, keep) {
+function farShape(geo, keep, end = geo.index.count) {
   const attrs = Object.entries(geo.attributes).filter(([name]) => name !== 'normal');
-  const P = geo.attributes.position.array, n = P.length / 3, input = geo.index.array;
+  const P = geo.attributes.position.array, n = P.length / 3, input = geo.index.array.subarray(0, end);
+  // plain() always supplies RGB and optionally palette UV. Normals are rebuilt below.
+  const C = geo.attributes.color.array, U = geo.attributes.uv?.array;
   let size = 1;
   while (size < n * 2) size *= 2;
   const table = new Uint32Array(size), source = new Uint32Array(n), idx = new Uint32Array(input.length);
   const p = new Float32Array(P.length);
   let count = 0;
-  const same = (a, b) => {
-    for (let i = 0; i < attrs.length; i++) {
-      const { array, itemSize: s } = attrs[i][1];
-      for (let j = 0; j < s; j++) if (quant(array[a * s + j]) !== quant(array[b * s + j])) return false;
-    }
-    return true;
-  };
   for (let i = 0; i < input.length; i++) {
     const v = input[i], j = 3 * v, x = P[j], y = P[j + 1], z = P[j + 2];
-    let slot = (Math.imul(quant(x), 73856093) ^ Math.imul(quant(y), 19349663) ^ Math.imul(quant(z), 83492791)) & (size - 1);
-    while (table[slot] && !same(v, source[table[slot] - 1])) slot = (slot + 1) & (size - 1);
+    const qx = quant(x), qy = quant(y), qz = quant(z);
+    let slot = (Math.imul(qx, 73856093) ^ Math.imul(qy, 19349663) ^ Math.imul(qz, 83492791)) & (size - 1);
+    while (table[slot]) {
+      const w = source[table[slot] - 1], k = 3 * w;
+      if (w === v || qx === quant(P[k]) && qy === quant(P[k + 1]) && qz === quant(P[k + 2]) &&
+          quant(C[j]) === quant(C[k]) && quant(C[j + 1]) === quant(C[k + 1]) && quant(C[j + 2]) === quant(C[k + 2]) &&
+          (!U || quant(U[v * 2]) === quant(U[w * 2]) && quant(U[v * 2 + 1]) === quant(U[w * 2 + 1]))) break;
+      slot = (slot + 1) & (size - 1);
+    }
     if (!table[slot]) {
       source[count] = v;
       p[3 * count] = x; p[3 * count + 1] = y; p[3 * count + 2] = z;
@@ -162,6 +167,38 @@ function farShape(geo, keep) {
   return g;
 }
 const join = list => list.length ? (list.length === 1 ? list[0] : mergeGeometries(list, false)) : null;
+
+// A driving car and a parked car share the same opaque pieces. Keep them
+// in draw order once. Each draw still has its own geometry and attributes,
+// but reads just its prefix of the same immutable typed arrays.
+function bodyShapes(outer, inside, wheels, lamps, glass) {
+  const closed = join([...outer, ...inside, ...wheels, ...lamps, ...glass]), ix = closed.index.array;
+  let count = 0, points = 0;
+  const through = parts => {
+    for (const g of parts) { count += g.index.count; points += g.attributes.position.count; }
+    return count;
+  };
+  const prefix = () => {
+    const g = new BufferGeometry();
+    for (const [name, a] of Object.entries(closed.attributes)) {
+      g.setAttribute(name, new BufferAttribute(a.array.subarray(0, points * a.itemSize), a.itemSize, a.normalized));
+    }
+    const input = ix.subarray(0, count);
+    return g.setIndex(new BufferAttribute(points <= 65535 && ix instanceof Uint32Array ? new Uint16Array(input) : input, 1));
+  };
+  const outerEnd = through(outer), insideEnd = through(inside), rest = prefix();
+  const wheelEnd = through(wheels), lampEnd = through(lamps), whole = prefix();
+  // Only the distance simplifier reads the closed body. It needs the
+  // outer shell, dark glass and wheels, then the unlit lamps for parked
+  // cars. Preserve that exact triangle order for its corner welding.
+  const dark = ix.length - lampEnd;
+  const opaque = new ix.constructor(outerEnd + dark + lampEnd - insideEnd);
+  opaque.set(ix.subarray(0, outerEnd));
+  opaque.set(ix.subarray(lampEnd), outerEnd);
+  opaque.set(ix.subarray(insideEnd, lampEnd), outerEnd + dark);
+  closed.setIndex(new BufferAttribute(opaque, 1));
+  return { rest, whole, closed, farEnd: outerEnd + dark + wheelEnd - insideEnd };
+}
 
 // what a closed car has inside (kept out of the far shapes, which have dark glass)
 const INSIDE = new Set(['lining', 'liner', 'carpet', 'dash', 'dials', 'seat']);
@@ -198,12 +235,12 @@ export function carKit(style) {
   const wm = v.wheels[0].children[0], wheelMat = wm.material, wPal = wheelRows(wm.geometry);
   for (const w of v.wheels) wheelsFar.push(plain(w.children[0], v, { colour: wheelMat.color, pal: wPal }));
   const wheel = plain(wm, null, { colour: wheelMat.color, pal: wPal });   // (turned on its pivot, and round for the left side, in pose())
-  const P = join(paint), R0 = join(rest), R = join([R0, ...inner]), G = join(glass), lampAt = v.points.lampL?.position;
-  const whole = join([R, ...wheelsFar, ...lensed]), closed = join([R0, ...shut, ...wheelsFar, ...lensed]);   // (whole: a parked car's close by, wheels, unlit lamps and its inside in, its glass apart; closed: with dark glass and no inside)
+  const P = join(paint), G = join(glass), lampAt = v.points.lampL?.position;
+  const { rest: R, whole, closed, farEnd } = bodyShapes(rest, inner, wheelsFar, lensed, shut);
   k = {
     style, rough: !canKeep, size: { ...v.size }, roof: v.roof || v.size.height, clear: v.clear ?? .15, driver: v.points.driver ? { x: v.points.driver.position.x, y: v.points.driver.position.y, z: v.points.driver.position.z } : null, length: v.size.length, width: Math.min(v.size.width, 2), wheelbase: v.wheelbase, lampY: lampAt ? lampAt.y : .6,
     paint: P, rest: R, whole, closed, glass: G, head: join(head), tail: join(tail), wheel, wheels: W, paintLook: pLook, glassLook: gLook,
-    far: { paint: farShape(P, .12), rest: farShape(join([R0, ...shut, ...wheelsFar]), .1) },
+    far: { paint: farShape(P, .12), rest: farShape(closed, .1, farEnd) },
   };
   if (canKeep) KITS.set(style, k);
   built();
@@ -292,6 +329,7 @@ export class ParkedGlass {
     this.meshes = styles.map((s, i) => {
       const k = carKit(s), n = list.filter(c => c.style === i).length; if (!k.glass || !n) return null;
       const m = new InstancedMesh(k.glass, glassMat(k), Math.min(n, 32)); m.count = 0; m.frustumCulled = false; m.castShadow = false; m.receiveShadow = true;
+      m.gsVisibleFrom = anyStreetCopy;
       m.instanceMatrix.setUsage(DynamicDrawUsage); m.name = 'parked glass:' + s; parent.add(m); return m;
     });
   }
@@ -320,6 +358,7 @@ export class Fleet {
       const mk = (geo, mat, col) => {
         const m = new InstancedMesh(geo, mat, this.cap); m.count = 0; m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.instanceMatrix.setUsage(DynamicDrawUsage);
         if (col) m.instanceColor = new InstancedBufferAttribute(new Float32Array(this.cap * 3).fill(1), 3);
+        m.gsVisibleFrom = anyStreetCopy;
         m.name = 'cars:' + k.style; this.group.add(m); return m;
       };
       return { paint: mk(k.far.paint, farPaint, true), rest: mk(k.far.rest, restMat(), false), n: 0 };
@@ -327,6 +366,7 @@ export class Fleet {
     this.close = new Map();   // car -> its close-up object
     // made before the simplifier was in: the far copies are as fine as the close ones until it is
     if (this.kits.some(k => k.rough)) simplifyReady.then(() => {
+      if (this.disposed) return;
       this.kits = this.kits.map((k, i) => { if (!k.rough) return k; const n = carKit(k.style), F = this.far[i]; F.paint.geometry = n.far.paint; F.rest.geometry = n.far.rest; return n; });
     });
   }
@@ -463,5 +503,5 @@ export class Fleet {
   }
   /** The style's measures (length, width, lampY) of a car. */
   measure(c) { return this.kitOf(c); }
-  dispose() { for (const c of [...this.close.keys()]) this.drop(c); this.group.removeFromParent(); for (const F of this.far) { F.paint.dispose(); F.rest.dispose(); } }
+  dispose() { this.disposed = true; for (const c of [...this.close.keys()]) this.drop(c); this.group.removeFromParent(); for (const F of this.far) { F.paint.dispose(); F.rest.dispose(); } }
 }

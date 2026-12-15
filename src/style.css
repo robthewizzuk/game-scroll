@@ -114,6 +114,8 @@ canvas{display:block;width:100%;height:100%;touch-action:pan-y}
 .ov-new{font:400 9px/1 var(--f-pixel);background:var(--accent);color:var(--ink);padding:5px 7px;border-radius:3px;animation:pop .6s ease-out}
 .play{font:700 15px/1 var(--f-body);color:var(--ink);background:var(--accent);border:0;border-radius:999px;padding:13px 26px;cursor:pointer;box-shadow:0 4px 0 #b4891d;animation:pulse 1.6s ease-in-out infinite}
 .retro .play{font:400 11px/1 var(--f-pixel);background:var(--lcd0);color:var(--lcd3);border-radius:2px;padding:12px 14px;box-shadow:none}
+.route-alt{min-height:44px;padding:9px 18px;border:1px solid currentColor;border-radius:22px;background:transparent;color:inherit;font:700 14px/1.2 var(--f-body);cursor:pointer}
+.retro .route-alt{border-radius:2px;border-width:2px}
 .ov-hint{font:400 13px/1.4 var(--f-body);color:#c9cdd6;max-width:26ch}
 .retro .ov-hint{font-size:14px;color:var(--lcd0);font-weight:500;max-width:22ch}
 @keyframes pulse{50%{transform:scale(1.06)}}
@@ -178,8 +180,10 @@ html.bar-js .slide{padding-top:calc(var(--bar-b,40px) + var(--bar-gap,8px))}
    buttons sit in a side column and the game keeps the full height. */
 @media (min-aspect-ratio: 5/6) and (min-width: 560px) and (max-height: 479px){
   .slide{grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr) minmax(180px,240px);gap:20px;padding-block:64px 20px;--bar-gap:12px}
-  .meta{grid-template-columns:1fr;align-content:end;gap:18px}
-  .rail{justify-content:flex-start}
+  .meta{grid-template-columns:minmax(0,1fr);align-content:end;gap:12px}
+  .rail{justify-content:space-between;gap:0}
+  .rbtn{min-width:42px;font-size:10px}
+  .rbtn .ic{width:42px;height:42px;font-size:19px}
   .caption h2{font-size:24px}
   .caption p{display:block;font-size:14px;margin-top:4px;white-space:normal}
   .caption h2{white-space:normal}
@@ -188,6 +192,37 @@ html.bar-js .slide{padding-top:calc(var(--bar-b,40px) + var(--bar-gap,8px))}
 @media (max-height: 480px){
   .slide{padding-block:52px 10px;--bar-gap:4px}
   .bezel-bottom{display:none}
+}
+
+/* On small phones leave a readable title beside the actions. */
+@media (max-width:350px), (max-width:479px) and (max-height:369px){
+  .rail{gap:2px}
+  .rbtn{min-width:34px;font-size:10px}
+  .rbtn .ic{width:34px;height:34px;font-size:17px}
+  .meta{gap:6px}
+}
+/* A short landscape screen has less than a full row of room for the rail.
+   Keep all five controls and the title within the side column. */
+@media (max-width:479px) and (max-height:369px){
+  .caption .tag{display:none}
+  .slide{gap:5px;padding-bottom:6px}
+}
+@media (min-width:480px) and (max-height:369px), (min-width:300px) and (max-height:299px){
+  .slide{grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr) 146px;gap:10px}
+  .meta{grid-template-columns:minmax(0,1fr);align-content:center;gap:12px}
+  .caption h2{font-size:18px;white-space:normal;overflow-wrap:anywhere}
+  .caption p{display:none}
+  .rail{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .rbtn{min-width:0;font-size:10px}
+  .rbtn .ic{width:38px;height:38px;font-size:17px}
+}
+
+@media (min-width:300px) and (max-width:479px) and (max-height:299px){
+  .slide{grid-template-columns:minmax(0,1fr) 116px;gap:6px}
+  .rail,.meta{gap:4px}
+  .rbtn .ic{width:32px;height:32px}
+  .caption h2{font-size:15px}
+  .caption .more{display:none}
 }
 
 /* QA: meh button, toast, panel (src/qa.js) */
@@ -247,6 +282,7 @@ body.touring .fs-pill{display:none}
 .retro .ov-goal b{color:var(--lcd0)}
 .ov-loc{font:400 11px/1.35 var(--f-body);color:#aab1bf;max-width:30ch}
 .retro .ov-loc{color:var(--lcd0);opacity:.85}
+.retro.console .ov-loc{color:#e3e8f3;opacity:1}
 .info-card .ov-loc{max-width:none;margin:-4px 0 10px}
 /* the web version (src/web.js): Next Gen and AR are in the feed menu, marked as in the app, and picking one says where to get it */
 #feed-menu .app-only small{color:#f5c542}
@@ -465,6 +501,33 @@ dialog.info::backdrop{background:#000a;backdrop-filter:blur(3px)}
 .retro.board .ov-k,.retro.board .ov-best,.retro.board .chip span,.retro.board .shop-k{color:#f0c878}
 .retro.board .ov-title{background:linear-gradient(#fff6e4,#d8b98a);-webkit-background-clip:text;background-clip:text}
 .retro.board .play{box-shadow:0 0 0 4px #d8b46a44,0 0 24px #d8b46a55}
+/* Compact instructions on short screens, including the camera notice.
+   Keep Play reachable in a card with a longer hint or shop. */
+@media (max-height:479px), (max-width:350px){
+  .slide .overlay,.retro.console .overlay{gap:6px;padding:10px;overflow-y:auto;justify-content:flex-start;justify-content:safe center}
+  .retro.console .ov-title,.modern .ov-title{font-size:23px}
+  .slide .ov-hint,.retro.console .ov-hint{font-size:12px;line-height:1.25;max-width:none}
+  .slide .ov-loc{max-width:none;line-height:1.25}
+  .slide .swipe-cue{display:none}
+  .overlay .play{flex:none}
+}
+@media (max-height:369px){
+  .slide .overlay,.retro.console .overlay{padding:6px;gap:4px}
+  .overlay:has(.ov-hint) .ov-k,.retro.board .bezel-top,.retro:not(.console) .bezel-top{display:none}
+  .retro:not(.console) .ov-title{font-size:15px}
+}
+@media (max-height:335px) and (max-width:479px), (max-height:295px){
+  .overlay:has(.ov-hint) .ov-title{display:none}
+  .overlay .ov-hint{min-height:1.25em;overflow-y:auto}
+}
+/* In a tiny landscape split view show the camera notice first. The
+   game title still opens the full instructions. */
+@media (max-height:239px){
+  .slide .overlay,.retro.console .overlay{padding:4px;gap:2px}
+  .overlay:has(.ov-hint) .ov-goal,.overlay:has(.ov-loc) .ov-hint{display:none}
+  .retro:not(.console) .play{padding:8px;font-size:8px}
+  .retro.console .play{padding:7px 10px;letter-spacing:.08em;font-size:12px}
+}
 /* native AR (src/kit/native-ar.js): the camera picture is drawn natively BEHIND the page, so while an AR
    game plays the page goes see-through. Only the game screen stays clear: a huge shadow around it repaints
    the shell and the dark backdrop, and the shell's labels and the game info sit above that shadow. */

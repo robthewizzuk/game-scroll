@@ -3,6 +3,7 @@
 import { progress, fairPrice } from './progress.js';
 import { TROPHIES, checkTrophies } from './trophies.js';
 import { services } from './services.js';
+import { saveControls, drawSaveStatus, watchSaveStatus } from './save-ui.js';
 import { fmt } from '../util.js';
 import { sfx } from '../sfx.js';
 
@@ -17,28 +18,36 @@ export function initWallet(games) {
   document.addEventListener('click', e => { if (e.target.closest('.walletbtn')) { renderPanel(); panel.showModal(); } });
   panel.addEventListener('click', e => { if (e.target === panel || e.target.closest('[data-close]')) panel.close(); });
   progress.on(() => { if (panel.open) renderPanel(); });
-  services.on(() => { if (panel.open) renderPanel(); });
+  services.on(() => {
+    if (panel.open && (services.signedIn !== !!panel.querySelector('[data-act="ach"]')
+      || (services.player || '') !== (panel.querySelector('[data-player]')?.textContent || ''))) renderPanel();
+  });
+  watchSaveStatus(panel);
 }
 
 function renderPanel() {
   const panel = document.getElementById('wallet'), got = TROPHIES.filter(t => progress.hasTrophy(t.id)).length;
+  const scroll = panel.querySelector('.w-card')?.scrollTop || 0, focused = panel.contains(document.activeElement) && document.activeElement;
   const svc = !services.available
-    ? `<p class="w-note">${esc(services.name)} sync turns on in the iOS and Android apps.</p>`
+    ? ''
     : services.signedIn
-      ? `<div class="w-svc"><button data-act="ach">Achievements</button><button data-act="lb">Leaderboards</button></div><p class="w-note">Signed in to ${esc(services.name)}${services.player ? ' as ' + esc(services.player) : ''}. Progress is saved to the cloud.</p>`
-      : `<div class="w-svc"><button data-act="in">Sign in to ${esc(services.name)}</button></div><p class="w-note">Sign in to save progress to the cloud and earn ${esc(services.name)} achievements.</p>`;
+      ? `<div class="w-svc"><button data-act="ach">Achievements</button><button data-act="lb">Leaderboards</button></div><p class="w-note">Signed in to ${esc(services.name)}${services.player ? ' as <span data-player>' + esc(services.player) + '</span>' : ''}.</p>`
+      : `<div class="w-svc"><button data-act="in">Sign in to ${esc(services.name)}</button></div>`;
   panel.innerHTML = `<div class="w-card">
     <button class="w-x" data-close aria-label="Close">✕</button>
     <div class="w-bal"><span>◆</span>${fmt(progress.credits)}<small>credits</small></div>
     <p class="w-note">Win any game to earn credits, then spend them on items in games with a shop.</p>
     <div class="w-stats"><div><b>${progress.totalWins()}</b>wins</div><div><b>${progress.gamesWon()}</b>/${GAMES.length} games won</div><div><b>${got}</b>/${TROPHIES.length} trophies</div></div>
-    ${svc}
+    ${svc}${saveControls()}
     <h3>Trophies</h3>
     <ul class="w-list">${TROPHIES.map(t => `<li class="${progress.hasTrophy(t.id) ? 'got' : ''}"><span class="w-ic">${progress.hasTrophy(t.id) ? '🏆' : '🔒'}</span><span><b>${esc(t.name)}</b>${esc(t.desc)}</span></li>`).join('')}</ul>
   </div>`;
   panel.querySelector('[data-act="ach"]')?.addEventListener('click', () => services.showAchievements());
   panel.querySelector('[data-act="lb"]')?.addEventListener('click', () => services.showLeaderboards());
   panel.querySelector('[data-act="in"]')?.addEventListener('click', () => services.signIn(GAMES));
+  drawSaveStatus(panel);
+  panel.querySelector('.w-card').scrollTop = scroll;
+  if (focused) (panel.querySelector(`[data-act="${focused.dataset.act}"]`) || panel.querySelector('[data-close]')).focus({ preventScroll: true });
 }
 
 /** Short message that floats over a slide's screen. */

@@ -27,15 +27,25 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), WORKFLOW = 
 
 // ---- the table ----------------------------------------------------------------------------------------------------
 // The PR check runs at all only when one of these changed (the workflow's `paths`).
-const RUNS_FOR = /^(src\/|scripts\/|package(-lock)?\.json$|\.nvmrc$|\.github\/|workers\/|public\/|site\/|index\.html$|vite\.config\.js$|\.env)/;
+const RUNS_FOR = /^(src\/|scripts\/|plugins\/game-services\/|package(-lock)?\.json$|\.nvmrc$|\.github\/|workers\/|public\/|site\/|index\.html$|vite\.config\.js$|\.env)/;
 // Every slower job also runs when the packages, the workflow or the shared browser setup change.
 const EVERY = 'package(-lock)?\\.json|\\.github/(workflows/game-pr-check\\.yml|actions/)';
 // Which files each slower part is for (regular expressions on the path, from its start).
 const PARTS = {
+  // Offline storage, cancellation, accessible controls and the maker's replay and edit loop.
+  playtools: 'src/(main|saves|save-record|save-local|save-journal|brainstore|compression|daily|daily-ghost|game-version|play-input|play-isolation|debug|inspect[a-z-]*|replay-[a-z-]+|room-[a-z-]+|settings|hud-host|style)\\.(js|css)|' +
+    'src/kit/(actions|control-owner|controls|gamepad|cleanup|jobs|regions|slices|sensors|device|ar|ar3d|native-ar|vision|pixel|rhythm|ui|cache-budget|cache-store|sound-store|impostor-store|models/sculpt-store|cloud-sync|progress|save-ui|services|hud[a-z-]*|tick|replay|tweak|things|recipes|ai|actor-[a-z-]+|tabletop)\\.js|' +
+    'src/games/(echo-loop|tile-isles|carrom|tower-four|bunker-breakout|word-ladder|colour-word|mancala|block-fit|merge-drop|ant-trail|arrow-maze|bumper-bowl|bubble-garden|tilt-maze|beat-crypt|stack|swing-pump)\\.js|plugins/game-services/|' +
+    'scripts/(cloud-saves|board-save|cache-pressure|card-lifetime|kit-browser/(held-job|failed-transfer)|action-maps|action-workflow|touch-fallback|daily-ghost|replay|hot-replay|hud|inspector|room-|studio/inspect|mcp)|' +
+    'scripts/lib/(game-instance|game-source|knobs|check-browser|serve|room-|touch-goals)|vite\\.config\\.js',
+  lighting: 'src/kit/(hd3d|hd3d-gpu[a-z-]*|scene-release|surface-light|fluid-light|light-links|light-formula|decals-gpu|fixed-bounce|bake-light|trace-guard|fluid|gpu|nowait|lamps(-gpu)?|ground-paint(-gpu)?|texts)\\.js|src/games/(lava-gate|door-committee)\\.js|' +
+    'scripts/(detail-test\\.cjs|detail-test/(ssgi|spread|surfaces|lighting|fixed|packing|paint|sunref|lamps|decals|signs|bounce-room)|ssgi-pattern|lighting-games|light-texts|lib/serve)|src/gamescroll\\.js',
+  draw3d: 'src/kit/(hd3d|hd3d-gpu[a-z-]*|scene-release|city(-(cars|doors|ways|instances))?|props(-[a-z-]+)?|gpu|nowait|texts|skin-[a-z-]+|(pose-)?origin|ground-relief(-gpu)?|detail|models/(human[a-z-]*|strand-[a-z-]+|cast-[a-z-]+))\\.js|' +
+    'scripts/(detail-test\\.cjs|detail-test/(strands|traffic|merge|origin)|lib/serve)|src/(games/solis-bay|gamescroll)\\.js',
   // the Worker and the licence list: the guards' mutation check
   guards: 'workers/hearts/|src/licences\\.js|scripts/(licence-check|mutants)\\.mjs',
   // the 3D kit's WebGPU path, SGSR 2, frame pacing, shaders made ahead and their checks
-  gpu3d: 'src/kit/(hd3d|hd3d-gpu|hd3d-gpu-motion|hd3d-gpu-trace|hd3d-gpu-cascades|trace-guard|sgsr2|speed|particles-gpu|power|gpu|toon3d|bloom|props)\\.js|src/detail-(tour|scenes)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops|trees|plants)\\.js|src/kit/(pipes|texts)\\.js|scripts/(upscale-compare|close-up|look-compare|gpu-loss|shader-replay|texts-check)',
+  gpu3d: 'src/kit/(hd3d|hd3d-gpu|hd3d-gpu-motion|hd3d-gpu-trace|hd3d-gpu-cascades|hd3d-gpu-screen|scene-release|cleanup|trace-guard|sgsr2|speed|particles-gpu|power|gpu|toon3d|toon3d-gpu|bloom|props)\\.js|src/detail-(tour|scenes)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops|trees|plants|cast-retention)\\.js|src/kit/(pipes|texts)\\.js|scripts/(upscale-compare|close-up|look-compare|gpu-loss|console-release|scene-memory|shader-replay|texts-check)',
   // gs.models.generate and what it builds with: the generated things drawn on both renderers (scripts/gen3d-model/look-check.cjs)
   gen3d: 'src/kit/models/(generate|gen-features|gen-model|gen-things|gen-change|gen-detail|gen-words|assemble|sculpt|sculpt-arrays|sculpt-store|solid|icon|graph|materials|recipes|recipe-paint|ops|props|props-yard|weapons|vehicles|buildings|castle|trees|creature|creature-shapes|fur)\\.js|src/kit/(hd3d|hd3d-gpu|job-worker|props)\\.js|scripts/gen3d-model/',
   // the upscalers on WebGPU
@@ -43,27 +53,32 @@ const PARTS = {
   // the upscaler on WebGL (the WebGPU-only files, hd3d-gpu.js, hd3d-gpu-motion.js, particles-gpu.js and power.js, never reach it)
   'sgsr-webgl': 'src/kit/(hd3d|sgsr2|speed|gpu|toon3d)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\\.js|scripts/upscale-compare',
   // the app shell, the sound and the 2D looks
-  app: 'src/(main|saves|soundtrack|sfx|gamescroll|game-modules|util|tour|detail-tour|detail-scenes|qa|perf|playstats|hearts|polyfill|update)\\.js|src/kit/(sound|voice-fx|acoustics|instruments|compose|foley|awake|rhythm|lazy|cleanup|tick|progress|fontlib|font-files|pixel|gfx|materials2d|sketch|icons|icon-data)\\.js|scripts/(app-test\\.cjs|sound-test)|index\\.html|vite\\.config\\.js',
+  app: 'src/(main|first-play|saves|save-record|save-local|save-journal|soundtrack|sfx|gamescroll|game-modules|util|tour|detail-tour|detail-scenes|qa|perf|playstats|exits|report-batch|hearts|polyfill|update)\\.js|src/kit/(sound|voice-fx|acoustics|instruments|compose|foley|awake|rhythm|lazy|cleanup|tick|progress|fontlib|font-files|pixel|gfx|materials2d|sketch|icons|icon-data)\\.js|scripts/(app-test\\.cjs|save-browser\\.cjs|sound-test|lib/(game-instance|check-browser))|index\\.html|vite\\.config\\.js',
   // the app shell, the tour and the engine test scenes
-  'app-scenes': 'src/(main|saves|gamescroll|game-modules|util|tour|detail-tour|detail-scenes|qa|perf|playstats|hearts|polyfill)\\.js|src/kit/(awake|lazy|cleanup|tick|progress|crowd)\\.js|scripts/app-test\\.cjs|index\\.html|vite\\.config\\.js',
+  'app-scenes': 'src/(main|first-play|saves|save-record|save-local|save-journal|gamescroll|game-modules|util|tour|detail-tour|detail-scenes|qa|perf|playstats|exits|report-batch|hearts|polyfill)\\.js|src/kit/(awake|lazy|cleanup|tick|progress|crowd)\\.js|scripts/(app-test\\.cjs|lib/game-instance\\.mjs)|index\\.html|vite\\.config\\.js',
   // the feed, the link code and the games catalogue; and the web version (src/web.js, the board kit's AR chip, Settings,
   // the QA panel from the logo and My games)
-  'share-link': 'src/(main|share|remote|web|settings|style|qa|mygames)\\.(js|css)|src/kit/tabletop\\.js|scripts/(share-link|build-games|web-test)\\.mjs|index\\.html|vite\\.config\\.js',
+  'share-link': 'src/(main|share|remote|catalogue|game-version|palettes|game-modules|gamescroll|gs-[a-z0-9-]+|first-play|web|settings|style|qa|mygames)\\.(js|css)|' +
+    'src/kit/(tabletop|gpu|lazy|scene-release|models/cast-[a-z-]+)\\.js|' +
+    'src/games/(ant-trail|arrow-maze|bee-keeper|bumper-bowl|clock-set|hex-merge|stack|till-rush|water-rocket|frost-line|tower-four|carrom|neon-drift)\\.js|' +
+    'scripts/(share-link|build-games|opening-cast|lib/game-source|three-groups|lib/cloud-scenes|web-test|lib/release-catalogue|release-status|catalogue-test|sign-catalogue|verify-catalogue)\\.mjs|' +
+    'scripts/lib/serve\\.cjs|index\\.html|vite\\.config\\.js|\\.env|\\.nvmrc|\\.github/workflows/games-r2\\.yml',
   // the way the store apps run a game, streamed from the games host (src/remote.js): the streamed test plays the sample
   // of games too (the "play" jobs; the changed games are always played streamed)
-  stream: 'src/(remote|game-modules|gamescroll|gs-[a-z0-9-]+|main|starts)\\.js|src/kit/lazy\\.js|scripts/(build-games|stream-smoke)\\.|vite\\.config\\.js',
+  stream: 'src/(remote|catalogue|game-version|palettes|first-play|game-modules|gamescroll|gs-[a-z0-9-]+|main|starts)\\.js|src/kit/lazy\\.js|scripts/(build-games|lib/game-source|stream-smoke)\\.|vite\\.config\\.js|\\.nvmrc',
   // the desktop app's built-in voice (Phonon 31M), its file, casting and the speech path in sound.js
   talk: 'src/kit/(talk|talk-worker|talk-pack|talk-files|pocket-tts|gemm|voices|voice-fx|voice-pitch|voice-human|say-words|sound|cutscene)\\.js|src/desktop\\.js|scripts/(talk-pack\\.|talk-test\\.)|vite\\.config\\.js',
 };
 // Shared code runs inside every game, so a change there also plays a sample of games (scripts/pick-games.mjs).
-const SHARED = /^(src\/|public\/|index\.html|vite\.config\.js|package(-lock)?\.json|\.nvmrc|\.env|scripts\/(smoke|fold|sweep|stream-smoke|build-games|pick-games|ar-floor|lib\/game-reach)\.|\.github\/workflows\/game-pr-check\.yml)/, NOT_SHARED = /^src\/(games\/|licences\.js)/;
+const SHARED = /^(src\/|public\/|index\.html|vite\.config\.js|package(-lock)?\.json|\.nvmrc|\.env|scripts\/(smoke|fold|sweep|stream-smoke|build-games|pick-games|ar-floor|lib\/game-(reach|source|instance))\.|\.github\/workflows\/game-pr-check\.yml)/, NOT_SHARED = /^src\/(games\/|licences\.js)/;
 // The AR kit, its phone bridge or its test scene changed: also play the pretend-room scenes.
 const AR = /^(src\/kit\/(ar3d|ar-floor|ar-room|native-ar)\.js|src\/games\/ar-lab\.js|scripts\/(ar-floor\.cjs|lib\/fake-native-ar\.js))$/;
 
 // The "check" job's steps: always run, quick. (`here`: what this command runs instead, where that is narrower.)
 const QUICK = [
   ['games build', 'npm run games'],
-  ['app build', 'npm run build'],
+  ['app build', 'GS_RELEASE=1 npm run build'],
+  ['catalogue reader', 'node scripts/release-status.mjs dist'],
   ['licences', 'npm run licences'],
   ['types cover gs', 'npm run types-check'],
   ['kit guides', 'node scripts/kit-guides.mjs --check'],
@@ -79,26 +94,57 @@ const QUICK = [
 // The slower jobs: the part of the table that turns each on, and what it runs (as the workflow spells it).
 // `github`: roughly how long the job takes there, measured 2026-11; this machine is usually quicker.
 const SLOW = [
+  { job: 'playtools', part: 'playtools', github: 'about 5 min', run: [
+    'npm run build:bundled', 'node scripts/cloud-saves.cjs', 'node scripts/board-save.cjs --built', 'node scripts/cache-pressure.mjs', 'node scripts/card-lifetime.cjs',
+    'node scripts/action-maps.cjs', 'node scripts/action-workflow.mjs --current-only --pairs=1',
+    'node scripts/hud.cjs', 'node scripts/daily-ghost.cjs --built', 'node scripts/room-test.mjs',
+    'node scripts/replay.mjs', 'node scripts/hot-replay.cjs', 'node scripts/inspector.cjs', 'node scripts/touch-fallback.cjs',
+  ] },
+  { job: 'lighting', part: 'lighting', github: 'about 8 min', run: [
+    'node scripts/ssgi-pattern.mjs',
+    'node scripts/detail-test.cjs --page ssgi', 'node scripts/detail-test.cjs --page ssgi --webgpu',
+    'node scripts/detail-test.cjs --page spread --webgpu', 'node scripts/detail-test.cjs --page spread --webgpu --q up',
+    'node scripts/detail-test.cjs --page surfaces', 'node scripts/detail-test.cjs --page surfaces --webgpu',
+    'node scripts/detail-test.cjs --page packing --webgpu', 'node scripts/detail-test.cjs --page fixed --webgpu',
+    'node scripts/detail-test.cjs --page paint --webgpu',
+    'node scripts/detail-test.cjs --page lamps --webgpu', 'node scripts/detail-test.cjs --page signs --webgpu',
+    'node scripts/detail-test.cjs --page decals --webgpu', 'node scripts/light-texts.cjs',
+    'node scripts/detail-test.cjs --page sunref --webgpu',
+  ] },
+  { job: 'draw3d', part: 'draw3d', github: 'about 12 min', run: [
+    'node scripts/detail-test.cjs --page strands --webgpu',
+    'node scripts/detail-test.cjs --page traffic', 'node scripts/detail-test.cjs --page traffic --webgpu',
+    'node scripts/detail-test.cjs --page merge --webgpu --q rain',
+  ] },
   { job: 'guards', part: 'guards', github: 'about 2 min', run: ['(cd workers/hearts && npm ci && npx wrangler d1 migrations apply game-scroll-hearts --local)', 'node scripts/mutants.mjs'] },
   { job: 'looks-3d', part: 'gpu3d', github: 'about 4 min', run: ['node scripts/close-up.cjs', 'PICK=dust node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu', 'PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu && PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look-gl"', 'PICK=limits node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu'] },
   { job: 'generated', part: 'gen3d', github: 'about 8 min', run: ['node scripts/gen3d-model/look-check.cjs --base "origin/${BASE:-main}" --out "$RUNNER_TEMP/gen3d"', 'node scripts/gen3d-model/play.cjs --kept'] },
-  { job: 'gpu-recovery', part: 'gpu3d', github: 'about 5 min', run: ['npm run build:bundled', 'node scripts/gpu-loss.cjs gravity-grip bumper-bowl && node scripts/gpu-loss.cjs gravity-grip --when feed && node scripts/gpu-loss.cjs --when traced'] },
+  { job: 'gpu-recovery', part: 'gpu3d', github: 'about 6 min', run: ['npm run build:bundled', 'node scripts/gpu-loss.cjs gravity-grip bumper-bowl && node scripts/gpu-loss.cjs gravity-grip --when feed && node scripts/gpu-loss.cjs --when traced',
+    'node scripts/console-release.cjs', 'node scripts/console-release.cjs --webgpu', 'node scripts/scene-memory.cjs --webgl --short'] },
   { job: 'gpu-cache', part: 'gpu3d', github: 'about 5 min', run: ['npm run build:bundled', 'node scripts/shader-replay.cjs paint-run bunker-breakout --runs 2', 'node scripts/texts-check.cjs bunker-breakout'] },
   { job: 'sgsr', part: 'sgsr-webgpu', github: '5 machines, 2 to 6 min each',
     run: ['still,camera-moves,box-moves', '=anti-aliasing,=anti-aliasing-still,textured-still', '=anti-aliasing-box,textured-camera', 'pane-moves,smoke-drifts,rain-falls', '=still,size-step,cut-,flash'].map(s => `node scripts/upscale-compare.cjs --webgpu --scenes '${s}'`),
     verify: ["node scripts/upscale-compare.cjs --webgpu --scenes '${{ matrix.scenes }}'", "scenes: 'still,camera-moves,box-moves'", "scenes: '=anti-aliasing,=anti-aliasing-still,textured-still'", "scenes: '=anti-aliasing-box,textured-camera'", "scenes: 'pane-moves,smoke-drifts,rain-falls'", "scenes: '=still,size-step,cut-,flash'"] },
   { job: 'sgsr-webgl', part: 'sgsr-webgl', github: 'about 10 min', run: ['node scripts/upscale-compare.cjs --warm 80 --modes plain,sgsr2,sgsr2-plain'] },
   { job: 'talk', part: 'talk', github: 'about 4 min', run: ['npm run talk-test -- --browser'] },
-  { job: 'app', part: 'app', github: 'about 9 min', run: ['npm run build:bundled', 'node scripts/app-test.cjs -scenes -scenes-alone', 'node scripts/sound-test.cjs'] },
+  { job: 'app', part: 'app', github: 'about 9 min', run: ['npm run build:bundled', 'node scripts/app-test.cjs -scenes -scenes-alone', 'node scripts/save-browser.cjs', 'node scripts/sound-test.cjs'] },
   { job: 'app-scenes', part: 'app-scenes', github: '2 machines, 10 to 16 min and about 8 min', run: ['npm run build:bundled', 'node scripts/app-test.cjs scenes', 'node scripts/app-test.cjs scenes-alone'],
     verify: ['npm run build:bundled', 'node scripts/app-test.cjs ${{ matrix.part }}', "part: ['scenes', 'scenes-alone']"] },
-  { job: 'share-link', part: 'share-link', github: 'about 3 min', run: ['node scripts/share-link.mjs', 'node scripts/web-test.mjs'] },
+  { job: 'share-link', part: 'share-link', github: 'about 6 min', run: ['node scripts/share-link.mjs', 'node scripts/web-test.mjs', 'node scripts/catalogue-test.mjs', 'node scripts/three-groups.mjs'] },
 ];
 // Jobs of the workflow that are not in SLOW, and why (for --verify).
 const OTHER_JOBS = { check: 'QUICK', plan: 'this file', play: 'the games, below', ar: 'AR room simulation, below', 'code-flags': 'the game check' };
 
 // ---- what changed -------------------------------------------------------------------------------------------------
 const argv = process.argv.slice(2), flag = n => argv.includes(n), value = n => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : null; };
+if (flag('--help') || flag('-h')) {
+  console.log(`npm run check-changed                  Run quick checks and list slower jobs
+npm run check-changed -- --plan        List checks without building or testing
+npm run check-changed -- --slow        Include the slower jobs
+npm run check-changed -- --only app    Run selected jobs (comma-separated)
+Add --since <ref> to compare with a specific branch or commit.`);
+  process.exit(0);
+}
 const git = (...a) => execFileSync('git', a, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 function changedFiles(githubBase) {
   if (githubBase) return git('diff', '--name-only', `${githubBase}...HEAD`).split('\n').filter(Boolean);   // as the PR check sees it: what is committed
@@ -125,6 +171,10 @@ if (flag('--verify')) {   // the check job: this table and the workflow still sa
   const yml = readFileSync(WORKFLOW, 'utf8'), bad = [];
   for (const [name, cmd] of QUICK) if (!yml.includes(cmd)) bad.push(`the "check" job no longer runs: ${cmd}   (QUICK, "${name}")`);
   for (const s of SLOW) for (const cmd of s.verify || s.run) if (!yml.includes(cmd)) bad.push(`the "${s.job}" job no longer runs: ${cmd}`);
+  // A new job step should also run when its own browser test is the only
+  // file changed. Checking the command alone would miss a stale path filter.
+  for (const s of SLOW) for (const [, script] of s.run.join(' ').matchAll(/\bnode (scripts\/[\w./-]+\.[cm]?js)\b/g))
+    if (!plan([script]).parts[s.part]) bad.push(`editing ${script} alone skips the "${s.job}" job`);
   for (const s of SLOW) if (!new RegExp(`^  ${s.job}:[\\s\\S]{0,200}?needs\\.plan\\.outputs\\.${s.part} == 'true'`, 'm').test(yml)) bad.push(`the "${s.job}" job is not turned on by the plan's "${s.part}" answer`);
   for (const n of Object.keys(PARTS)) if (!yml.includes(`${n}: \${{ steps.parts.outputs.${n} }}`)) bad.push(`the plan job has no output for the part "${n}"`);
   const jobs = [...yml.slice(yml.indexOf('\njobs:')).matchAll(/^  ([a-z][a-z0-9-]*):\s*$/gm)].map(m => m[1]);

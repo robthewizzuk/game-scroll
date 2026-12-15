@@ -26,9 +26,10 @@
 // Short of memory (the app's memory guard), parts kept for later are let go of and cells reach less far.
 // Kit file: games reach it as gs.regions.
 import { BufferGeometry, Texture, BufferAttribute, Mesh, MeshStandardMaterial, Color, Vector3 } from 'three';
-import { currentOwner } from './cleanup.js';
+import { currentOwner, lifetime, passLifetime } from './cleanup.js';
 import { StillLoading } from './lazy.js';
-import { loading as passLoading } from './slices.js';
+import { begin, end, loading as passLoading } from './slices.js';
+import { withJobOptions } from './jobs.js';
 import { onMemory, memory } from './memory.js';
 import { timed } from './prof.js';
 import { linksFor, linked } from './links.js';
@@ -39,27 +40,86 @@ const geoId = () => new BufferGeometry().id;
 const texId = () => new Texture().id;
 const hash = (a, b, s) => { let h = (Math.imul(a | 0, 73856093) ^ Math.imul(b | 0, 19349663) ^ Math.imul(s | 0, 83492791)) >>> 0; h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0; return (h ^ (h >>> 13)) >>> 0; };
 const WAIT = Symbol('wait');
+// A piece can create geometry that another piece keeps using. The last piece to leave the scene
+// is responsible for freeing it even when the creating piece left much earlier.
+const madeHere = new WeakSet(), liveRegions = new Set();
+
+// Hundreds of meshes in one street can share the same few materials.
+function textures(material, seen, visit) {
+  if (!material || seen.has(material)) return;
+  seen.add(material);
+  if (Array.isArray(material)) {
+    for (const mt of material) textures(mt, seen, visit);
+    return;
+  }
+  for (const k in material) { const t = material[k]; if (t?.isTexture) visit(t); }
+}
+
+function drop(thing) {
+  try {
+    if (typeof thing === 'function') thing();
+    else if (thing.dispose) thing.dispose();
+    else if (thing.stop) thing.stop();
+    else if (thing.remove) thing.remove();
+  } catch (e) { console.warn('[gs.regions]', e); }
+}
+
+// A promise can outlive the card. Cut its reference to the piece when the piece is abandoned.
+function waitFor(piece, promise, answer) {
+  piece.waiting = promise;
+  let off;
+  off = piece.scope.onRelease(() => { piece = off = null; });
+  function finish(ok, value) {
+    if (!piece) return;
+    off();
+    piece.waiting = null;
+    if (!ok) piece.fail(value);
+    else if (answer) piece.answer = value;
+    piece = off = null;
+  }
+  promise.then(v => finish(true, v), e => finish(false, e));
+}
 
 // one part being made or made: what it owns, and the generator still making it
 class Piece {
   constructor(regions, key, make, info) {
     Object.assign(this, { regions, key, make, info });
+    this.scope = lifetime();
     this.objects = []; this.bodies = []; this.kept = []; this.drops = []; this.geo = []; this.tex = [];
     this.gen = null; this.done = false; this.failed = null; this.waiting = null; this.answer = undefined; this.started = false; this.ms = 0; this.at = 0;
+  }
+  fail(error) {
+    this.failed = true;
+    console.warn('[gs.regions]', this.key, error || Error('Region load failed'));
+    this.regions.free(this);
+  }
+  advance() {
+    if (!this.started) {
+      this.started = true;
+      const out = this.make(new Builder(this));
+      if (out && typeof out.next === 'function') this.gen = out;
+      else { this.done = true; return; }
+    }
+    const ans = this.answer; this.answer = undefined;
+    const step = this.gen.next(ans);
+    this.done = step.done;
+    return !step.done && step.value?.[WAIT];
   }
 }
 // what a part's make(r) is handed
 class Builder {
-  constructor(piece) { this._p = piece; Object.assign(this, piece.info); }
+  constructor(piece) { this._p = piece; this._scope = piece.scope; Object.assign(this, piece.info); }
+  get signal() { return this._scope.signal; }
   /** Adds obj to parent (the scene by default), at { x, y, z } if given; it is this part's own. */
   add(obj, at = null, parent = null) {
+    if (!this._scope.alive) return obj;
     if (at) obj.position.set(at.x ?? 0, at.y ?? 0, at.z ?? 0);
     (parent || this._p.regions.view.scene).add(obj); if (parent) this._p.objects.push(obj); return obj;
   }
   /** Anything to free with this part: a thing with dispose(), stop() or remove() (a loop, a crowd, a body), or a function. */
-  keep(thing) { if (thing) this._p.kept.push(thing); return thing; }
+  keep(thing) { if (thing) this._scope.alive ? this._p.kept.push(thing) : drop(thing); return thing; }
   /** fn() runs when this part is let go of. */
-  on(fn) { this._p.drops.push(fn); return this; }
+  on(fn) { if (this._scope.alive) this._p.drops.push(fn); else drop(fn); return this; }
   /** yield r.wait(promise): this part goes on once the promise settles, with its answer. */
   wait(promise) { return { [WAIT]: Promise.resolve(promise) }; }
 }
@@ -70,18 +130,42 @@ export class Regions {
    * world: a gs.physics3d.World3D the parts make bodies in. budget: milliseconds of a frame to build in.
    * keep: how many named parts no longer wanted to keep for later while memory is fine (0: let go of at once).
    */
-  constructor(view, { world = null, budget = 3, keep = 1, link = true } = {}) {
+  constructor(view, { world = null, budget = 3, keep = 1, link = true, workers = false } = {}) {
     world = linked(world, linksFor(view, link), 'world');   // (links.js: with none given, the World3D the game made, made before this; false: none)
-    Object.assign(this, { view, world, budget, keepN: keep });
+    Object.assign(this, { view, world, budget, keepN: keep, workers });
     this.parts = new Map();      // name -> { make, piece }
     this.wanted = new Set();
     this.layers = [];            // cells() and land() grids
     this.spare = [];             // names no longer wanted, kept for later (oldest first)
     this.at = { x: 0, y: 0, z: 0 }; this.look = { x: 0, z: -1 };
     this.frameMs = 0; this.made = 0; this.dropped = 0;
-    // (held weakly: a loading pass on a copy of the game that is thrown away mustn't keep its world alive here)
-    const me = typeof WeakRef === 'function' ? new WeakRef(this) : { deref: () => this };
-    const off = this.offMem = onMemory(level => { const r = me.deref(); if (!r) return off(); if (level >= 1) r.trim(0); });
+    this.owners = new Map();
+    this.managed = !!passLifetime();
+    this.attach();
+  }
+  // A file can keep its world across resets and even reuse it on an overlapping card. Release
+  // active pieces only when its last owner leaves, retaining the definitions for a later visit.
+  attach() {
+    const scope = passLifetime();
+    if (this.managed && scope && !this.owners.has(scope)) {
+      this.owners.set(scope, scope.onRelease(() => {
+        this.owners.delete(scope);
+        if (!this.owners.size) this.unload();
+      }));
+    }
+    if (this.offMem || (this.managed && !this.owners.size)) return;
+    const me = this.ref = typeof WeakRef === 'function' ? new WeakRef(this) : { deref: () => this };
+    liveRegions.add(me);
+    const off = this.offMem = onMemory(level => {
+      const r = me.deref();
+      if (!r) { liveRegions.delete(me); return off(); }
+      if (level >= 1) r.trim(0);
+    });
+  }
+  unload() {
+    this.wanted.clear(); this.clear();
+    liveRegions.delete(this.ref); this.ref = null;
+    this.offMem?.(); this.offMem = null;
   }
 
   /* ---------- named parts ---------- */
@@ -95,6 +179,8 @@ export class Regions {
   }
   /** These parts are wanted (and no others): what isn't is let go of, or kept for later (keep). Inside make() or reset() they're made at once. */
   want(...names) {
+    this.attach();
+    if (!this.offMem) return this;
     names = names.flat().filter(n => n != null);
     for (const n of names) if (!this.parts.has(n)) throw new Error(`gs.regions: no part called '${n}' (regions.part('${n}', make) first)`);
     const next = new Set(names);
@@ -167,6 +253,7 @@ export class Regions {
   /* ---------- each frame ---------- */
   /** Builds a little of what is wanted (budget milliseconds) and lets go of what is behind. at: where the player is. */
   update(dt = 0, at = null) {
+    if (!this.offMem) return this;
     const cam = this.view?.cam;
     const p = at || cam?.position; if (p) { this.at.x = p.x; this.at.y = p.y ?? 0; this.at.z = p.z ?? p.y ?? 0; }
     if (cam?.getWorldDirection) { const d = cam.getWorldDirection(_dir); const l = Math.hypot(d.x, d.z) || 1; this.look.x = d.x / l; this.look.z = d.z / l; }
@@ -180,7 +267,7 @@ export class Regions {
     let first = true;   // (at least one step a frame, however small the budget)
     for (const [, pc] of queue) {
       if (!first && now() - t0 >= this.budget) break;
-      while (!pc.done && !pc.failed && !pc.waiting && (first || now() - t0 < this.budget)) { this.step(pc); first = false; }
+      while (pc.scope.alive && !pc.done && !pc.failed && !pc.waiting && (first || now() - t0 < this.budget)) { this.step(pc); first = false; }
       if (pc.done) for (const L of this.layers) L.landed(pc);
     }
     this.frameMs = now() - t0;
@@ -188,69 +275,99 @@ export class Regions {
   }
   // one go of a part's make: runs it (or its generator to the next yield), and notes what it made
   step(pc) {
-    const R = this.view.scene, before = new Set(R.children), W = this.world, nb = W ? count(W) : 0, g0 = geoId(), t0 = texId(), T = now();
-    let late = null;
+    if (pc.finishing) { pc.finishing = false; pc.done = true; this.made++; pc.at = now(); return; }
+    const R = this.view.scene, before = new Set(R.children), W = this.world, g0 = geoId(), t0 = texId(), T = now();
+    // World3D appends to three independent lists. A single combined offset
+    // would claim an existing mover when a part added a static body.
+    const nb = W?.bodies.length, nm = W?.movers?.length, nr = W?.riders?.length;
+    let late = null, failure = null, yielded, work;
+    // A whole pass lets surfaces use their normal workers, but never interrupts or replays
+    // a running generator. A shared texture can finish even after this particular part leaves.
+    const workers = this.workers && !currentOwner() && !passLoading();
+    if (workers) begin(pc, this.budget, true);
     try {
-      if (!pc.started) {
-        pc.started = true; const out = pc.make(new Builder(pc));
-        if (out && typeof out.next === 'function') pc.gen = out; else pc.done = true;
-      }
-      if (pc.gen) {
-        const ans = pc.answer; pc.answer = undefined;
-        const s = pc.gen.next(ans);
-        if (s.done) pc.done = true;
-        else if (s.value && s.value[WAIT]) {
-          const pr = s.value[WAIT]; pc.waiting = pr;
-          pr.then(v => { if (pc.waiting === pr) { pc.waiting = null; pc.answer = v; } }, e => { if (pc.waiting === pr) { pc.waiting = null; pc.failed = e; console.warn('[gs.regions]', pc.key, e); } });
-        }
-      }
+      const step = () => pc.scope.run(() => pc.advance());
+      yielded = workers ? withJobOptions({ priority: 'optional', signal: undefined }, step) : step();
     } catch (e) {
       if (e instanceof StillLoading) {   // (a lazy library or a sculpt asked for inside make(): it starts again once that is in)
         late = e;
-      } else { pc.failed = e; console.warn('[gs.regions] making', pc.key, 'failed:', e); }
+      } else failure = e || Error('Region load failed');
     } finally {
+      if (workers) work = end(pc, true);
       pc.ms += now() - T;
       for (const o of R.children) if (!before.has(o) && o !== this.view.cam) pc.objects.push(o);
       pc.geo.push(g0, geoId()); pc.tex.push(t0, texId());
-      if (W && count(W) !== nb) for (const b of newBodies(W, nb)) pc.bodies.push(b);
+      if (W) {
+        collect(pc, W.bodies, nb);
+        collect(pc, W.movers, nm);
+        collect(pc, W.riders, nr);
+      }
     }
+    if (failure) return pc.fail(failure);   // include objects and bodies collected in finally
     if (late) {
       // what it made so far is let go of and it starts again from the top once the library or sculpt is in:
       // inside make() / reset() the app's loading screen waits for it, in play the part waits
-      this.free(pc, false); pc.started = false;
+      this.free(pc, false); pc.started = false; pc.scope = lifetime();
       if (currentOwner() || passLoading()) throw late;
-      const pr = Promise.resolve(late.kitLoading); pc.waiting = pr;
-      pr.then(() => { if (pc.waiting === pr) pc.waiting = null; }, e => { if (pc.waiting === pr) { pc.waiting = null; pc.failed = e; } });
+      waitFor(pc, work ? Promise.all([late.kitLoading, work]) : Promise.resolve(late.kitLoading), false);
+    } else if ((work || yielded) && pc.scope.alive) {
+      if (pc.done) { pc.finishing = true; pc.done = false; }
+      const wait = work && yielded ? Promise.all([yielded, work]).then(([answer]) => answer) : yielded || work;
+      waitFor(pc, wait, !!yielded);
     }
     if (pc.done) { this.made++; pc.at = now(); }
   }
   // make a part now, to the end (in make() / reset(): a part waiting on background work hands the app its promise)
   finish(pc) {
     let n = 0;
-    while (pc && !pc.done && !pc.failed && n++ < 1e6) {
+    while (pc?.scope.alive && !pc.done && !pc.failed && n++ < 1e6) {
       if (pc.waiting) throw new StillLoading('gs.regions', pc.waiting);
       this.step(pc);
     }
   }
   // let go of a part: off the scene, its bodies out of the world, its own geometry and pictures freed
   free(pc, counted = true) {
+    if (!pc.scope.alive) return;
+    pc.scope.release();
     try { pc.gen?.return?.(); } catch (_) { /* a generator that was running */ }
-    pc.gen = null; pc.done = false; pc.waiting = null;
-    for (const fn of pc.drops) try { fn(); } catch (e) { console.warn('[gs.regions]', e); }
-    for (const k of pc.kept) try { if (typeof k === 'function') k(); else if (k.dispose) k.dispose(); else if (k.stop) k.stop(); else if (k.remove) k.remove(); } catch (e) { console.warn('[gs.regions]', e); }
+    pc.gen = null; pc.done = false; pc.waiting = null; pc.answer = undefined;
+    for (const fn of pc.drops) drop(fn);
+    for (const k of pc.kept) drop(k);
     if (this.world) for (const b of pc.bodies) try { this.world.remove(b); } catch (_) { /* already gone */ }
     const born = (id, list) => { for (let i = 0; i < list.length; i += 2) if (id > list[i] && id < list[i + 1]) return true; return false; };
-    const geos = new Set(), texs = new Set();
+    const geos = new Set(), texs = new Set(), seen = new Set();
+    const track = (resource, ids, pending) => {
+      if (born(resource.id, ids)) madeHere.add(resource);
+      if (madeHere.has(resource)) pending.add(resource);
+    };
+    const trackTexture = t => track(t, pc.tex, texs);
     for (const o of pc.objects) {
       o.removeFromParent();
       o.traverse(m => {
-        if (m.geometry && born(m.geometry.id, pc.geo)) geos.add(m.geometry);
-        for (const mt of [].concat(m.material || [])) for (const k in mt) { const t = mt[k]; if (t?.isTexture && born(t.id, pc.tex)) texs.add(t); }
+        if (m.geometry) track(m.geometry, pc.geo, geos);
+        textures(m.material, seen, trackTexture);
       });
     }
-    if (geos.size || texs.size) {   // (not while something still in the scene uses them: a shared rock, a material another part made)
-      this.view.scene.traverse(m => { if (m.geometry) geos.delete(m.geometry); for (const mt of [].concat(m.material || [])) for (const k in mt) if (mt[k]?.isTexture) texs.delete(mt[k]); });
-      for (const g of geos) g.dispose(); for (const t of texs) t.dispose();
+    if (geos.size || texs.size) {
+      // A clone in another card's scene can still need both. Check only at release.
+      seen.clear();
+      const keepTexture = t => texs.delete(t);
+      const inUse = m => {
+        if (geos.size && m.geometry) geos.delete(m.geometry);
+        if (texs.size) textures(m.material, seen, keepTexture);
+      };
+      this.view.scene.traverse(inUse);
+      if (liveRegions.size > 1) {
+        const checked = new Set([this.view.scene]);
+        for (const ref of liveRegions) {
+          if (!geos.size && !texs.size) break;
+          const scene = ref.deref()?.view.scene;
+          if (!scene) liveRegions.delete(ref);
+          else if (!checked.has(scene)) { checked.add(scene); scene.traverse(inUse); }
+        }
+      }
+      for (const g of geos) { madeHere.delete(g); drop(g); }
+      for (const t of texs) { madeHere.delete(t); drop(t); }
     }
     pc.objects.length = pc.bodies.length = pc.kept.length = pc.drops.length = pc.geo.length = pc.tex.length = 0; if (counted) this.dropped++;
   }
@@ -263,7 +380,11 @@ export class Regions {
     return this;
   }
   /** Stops for good: everything let go of, the memory guard no longer heard. */
-  dispose() { this.wanted.clear(); this.clear(); this.parts.clear(); this.layers.length = 0; this.offMem?.(); }
+  dispose() {
+    for (const off of this.owners.values()) off();
+    this.owners.clear(); this.unload();
+    this.parts.clear(); this.layers.length = 0;
+  }
   /** What is in: { parts: [names made], cells, making, ms } (ms: this frame's building). */
   get info() {
     const parts = [...this.parts].filter(([, e]) => e.piece?.done).map(([n]) => n);
@@ -273,8 +394,9 @@ export class Regions {
   }
 }
 const _dir = new Vector3();
-const count = W => W.bodies.length + (W.movers?.length || 0);
-function newBodies(W, n) { const all = [...W.bodies, ...(W.movers || [])]; return n < all.length ? all.slice(n) : []; }
+function collect(pc, list, from) {
+  if (list) for (let i = from ?? 0; i < list.length; i++) pc.bodies.push(list[i]);
+}
 
 // squares round the player, each a part of its own
 class Layer {

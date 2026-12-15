@@ -61,7 +61,7 @@ Infinity for blocked); `path(a, b, cost)` the cheapest route; `sees(a, b, blocks
 
 5 games use it (`node scripts/examples.mjs gs.hex` lists them). The shortest:
 
-`src/games/hex-merge.js` (Hex Merge, Casual · Merge, 84 lines):
+`src/games/hex-merge.js` (Hex Merge, Casual · Merge, 113 lines):
 
 ```js
 const { Feel } = gs.effects;
@@ -74,17 +74,20 @@ const { HexMap } = gs.hex;
     const v = cell.data.v, seen = new Set([cell]), q = [cell];
     while (q.length) { const c = q.pop(); for (const n of map.neighbours(c)) if (!seen.has(n) && n.data.v === v) { seen.add(n); q.push(n); } }
 // …
-    reset() { score = 0; t = 0; best = 1; ended = false; pops = []; build(); next = 1; held = 2; feel.clear(); },
+    next = roll();
+    if (map.list.every(c => c.data.v)) { ended = true; feel.lose(); api.over(); }
+// …
+    reset() { score = 0; t = 0; best = 1; ended = false; preview = null; previewGroup = []; swapped = false; build(); next = 1; held = 2; feel.clear()
     resize(w, h) { W = w; H = h; if (map) { const old = map.list.map(c => [c.q, c.r, c.data.v]); build(); for (const [q, r, v] of old) { const c = map
 // …
       feel.begin(c);
       map.each(cell => {
 // …
-      if (Math.hypot(x - (W / 2 + 100), y - (H - 110)) < 40) { [next, held] = [held, next]; sfx(600, .04, 'triangle', .03); haptic('tick'); return; }
-      const cell = map.at(x, y); if (!cell || cell.data.v) return;
+      if (Math.hypot(x - (W / 2 + 100), y - (H - 110)) < 40) { [next, held] = [held, next]; swapped = true; sfx(600, .04, 'triangle', .03); haptic('ti
+      setPreview(map.at(x, y));
 ```
 
-`src/games/gear-train.js` (Gear Train, Casual · Puzzle, 142 lines):
+`src/games/gear-train.js` (Gear Train, Casual · Puzzle, 149 lines):
 
 ```js
 const { sfx, notes } = gs.sound;
@@ -104,7 +107,7 @@ const { HexMap } = gs.hex;
         const opts = map.neighbours(cur).filter(n => !used.has(key(n)) && map.neighbours(n).filter(m => used.has(key(m))).length === 1);
 // …
       }
-      if (path.length < want + 2 || map.distance(path[0], path[path.length - 1]) < 3) continue;
+      if (path.length < want + 2 || map.distance(path[0], path[path.length - 1]) < Math.min(3, want)) continue;
 // …
       const chain = path.length - 2; need = chain % 2 === 0 ? -1 : 1;   // motor turns +1 (clockwise)
       map.each(c => { c.data = {}; });

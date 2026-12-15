@@ -21,12 +21,24 @@
 import { RenderTarget, SRGBColorSpace, LinearFilter, LinearMipmapLinearFilter, Matrix4, Vector2, Vector3, Box2, Frustum, Sphere } from 'three/webgpu';
 import { Fn, Loop, If, Break, int, float, vec2, vec3, vec4, ivec2, textureLoad, texture, uniform, positionView, normalViewGeometry, smoothstep, dot, clamp, max, mix, abs, length, log2, exp2, renderGroup, diffuseColor, diffuseContribution, specularColorBlended, roughness } from 'three/tsl';
 
+import { formula } from './light-formula.js';
+
 /** The atlas: SIDE x SIDE squares of PX texels. */
 export const PX = 128, SIDE = 4, CELLS = SIDE * SIDE;
 const ATLAS = new RenderTarget(PX * SIDE, PX * SIDE, { depthBuffer: false, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter });
 ATLAS.texture.colorSpace = SRGBColorSpace; ATLAS.texture.generateMipmaps = true; ATLAS.texture.minFilter = LinearMipmapLinearFilter; ATLAS.texture.name = 'Decal pictures';
 const atlasTex = texture(ATLAS.texture);
 const LEVELS = Math.log2(PX) + 1, LOD_MAX = 5;   // (a square's own levels: 128 down to 1 texel; read no smaller than 4)
+
+// Project a decal and choose the mip from the pixel width at this angle.
+// The last channel trims the edges of the box.
+const projection = formula('gsDecalUV', 'vec4', {
+  local: 'vec3', face: 'float', pix: 'float', axis: 'vec3', rect: 'vec4',
+}, ([q, face, pix, axis, rect]) => {
+  const lod = clamp(log2(max(pix.mul(length(axis)).mul(PX).div(max(abs(face), .2)), 1)), 0, LOD_MAX);
+  const h = exp2(lod).mul(.5 / PX), uv = clamp(q.xy.add(.5), vec2(h), vec2(h.oneMinus()));
+  return vec4(rect.xy.add(uv.mul(rect.zw)), lod, smoothstep(.35, .5, abs(q.z)).oneMinus());
+});
 
 /* ---------- the squares ---------- */
 const cellKey = new Array(CELLS).fill(null), cellUse = new Array(CELLS).fill(0), cellN = new Array(CELLS).fill(0);
@@ -146,11 +158,9 @@ export function decalPass(node, builder) {
           If(abs(q.x).lessThan(.5).and(abs(q.y).lessThan(.5)).and(abs(q.z).lessThan(.5)), () => {
             const face = dot(Ng, M2.xyz.normalize());
             const G = row(li, 4), A = row(li, 5), C = row(li, 6);
-            // the mip level: texels of the square a pixel spans here, wider where the surface is seen at a slant
-            const lod = clamp(log2(max(pix.mul(length(M0.xyz)).mul(PX).div(max(abs(face), .2)), 1)), 0, LOD_MAX);
-            const h = exp2(lod).mul(.5 / PX), uv = clamp(q.xy.add(.5), vec2(h), vec2(h.oneMinus()));
-            const s = atlasTex.sample(A.xy.add(uv.mul(A.zw))).level(lod);
-            const a = s.a.mul(C.a).mul(smoothstep(.15, .45, face)).mul(smoothstep(.35, .5, abs(q.z)).oneMinus()).toVar();
+            const st = projection(q, face, pix, M0.xyz, A).toVar();
+            const s = atlasTex.sample(st.xy).level(st.z);
+            const a = s.a.mul(C.a).mul(smoothstep(.15, .45, face)).mul(st.w).toVar();
             const c = s.rgb.mul(C.rgb);
             diffuseColor.rgb.assign(mix(diffuseColor.rgb, c, a));
             if (std) {
@@ -173,10 +183,13 @@ export function refreshCell(r, i, tex) {
   for (let l = 0; l < LEVELS; l++) { const s = PX >> l; B.max.set(s, s); D.set((i % SIDE) * s, Math.floor(i / SIDE) * s); r.copyTextureToTexture(tex, ATLAS.texture, B, D, l, l); }
 }
 /** (TSL) The colour of square `cell` (a float) at uv (0..1 across it, 0 at its bottom) and mip level lod: a sign's picture (lamps-gpu.js). */
-export function pictureAt(cell, uv, lod) {
+const tile = formula('gsSignUV', 'vec2', { cell: 'float', uv: 'vec2', level: 'float' }, ([cell, uv, lod]) => {
   const h = exp2(lod).mul(.5 / PX), u = clamp(uv, vec2(h), vec2(h.oneMinus()));
   const o = vec2(cell.mod(SIDE), cell.div(SIDE).floor()).div(SIDE);
-  return atlasTex.sample(o.add(u.div(SIDE))).level(lod).rgb;
+  return o.add(u.div(SIDE));
+});
+export function pictureAt(cell, uv, lod) {
+  return atlasTex.sample(tile(cell, uv, lod)).level(lod).rgb;
 }
 /** Makes the atlas on the graphics chip (tests: a frame lab or probe may want it before any decal). */
 export const decalAtlas = () => ATLAS;

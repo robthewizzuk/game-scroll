@@ -7,6 +7,7 @@ import wasm from 'zxing-wasm/reader/zxing_reader.wasm?url';
 
 // (ZXing would fetch its .wasm from a public server: ours ships with the app)
 const ready = prepareZXingModule({ overrides: { locateFile: (path, prefix) => path.endsWith('.wasm') ? wasm : prefix + path }, fireImmediately: true });
+self.onmessageerror = () => self.postMessage({ error: 'worker could not read job' });
 self.onmessage = async e => {
   const { id, data } = e.data;
   try {

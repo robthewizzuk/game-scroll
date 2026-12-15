@@ -1,6 +1,47 @@
 // Kit test part "models-human": node scripts/kit-test.mjs models-human   (every part: npm run kit-test)
 import assert from 'node:assert/strict';
 
+// Collars move hair only on contact. A second person with the same
+// sculpt and a different outfit must still see the original positions.
+{
+  const { wearPush } = await import('../../src/kit/models/human.js');
+  const fit = wearPush([{ n: 1, P: [0, 1.53, -.115], N: [0, 0, -32767] }]);
+  const base = Float32Array.of(0, 1.7, -.08, 0, 1.53, -.075, -.001, 1.53, -.081, 0, 1.53, -.18);
+  const untouched = base.slice(), expected = base.slice();
+  for (let i = 0; i < expected.length; i += 3) fit(expected, i);
+  assert.equal(fit(base, 0, base), undefined);
+  assert.equal(fit(base, 9, base), undefined);
+  const moved = fit(base, 3, base);
+  assert.notEqual(moved.buffer, base.buffer);
+  assert.equal(fit(moved, 6, base), moved);
+  assert.ok(moved[5] < -.115 && moved[8] < -.115);
+  assert.deepEqual(moved, expected);
+  assert.deepEqual(base, untouched);
+  const boundary = moved.slice();
+  boundary[5] += 1e-7;
+  assert.equal(fit(boundary, 3, boundary)[5], moved[5], 'just inside the widest direction still touches');
+  boundary[5] = moved[5] - 1e-7;
+  assert.equal(fit(boundary, 3, boundary), undefined);
+}
+
+// Cell coordinates wrap at 25.6 cm. Even with several points in
+// one bucket, a hairline uses the closest actual point of its kind.
+{
+  const { hairGrid } = await import('../../src/kit/models/human.js');
+  const points = [[.001, 1.626, .002], [.258, 1.627, .002], [-.253, 1.628, -.254], [.075, 1.628, .005]];
+  const slots = [{ a: 'hair' }, { a: 'skin' }], slot = [0, 0, 0, 1];
+  const p = { n: points.length, slot, P: points.flat() };
+  for (const kind of ['hair', 'skin', 'absent']) {
+    const near = hairGrid(p, slots, kind);
+    for (const [a, y, z] of points) for (const offset of [0, -.01399, .006, .01399, .256, -10, 0]) {
+      const x = a + offset;
+      const expected = Math.min(.014, ...points.map(([u, v, w], i) =>
+        slots[slot[i]].a === kind ? Math.hypot(x - u, y - v, z - w) : Infinity));
+      assert.ok(Math.abs(Math.min(.014, near(x, y, z)) - expected) < 1e-12);
+    }
+  }
+}
+
 // The assembly loop remaps packed sculpt weights, then binds the hair.
 // Compare both steps with a direct four-weight remap and stable sort.
 {

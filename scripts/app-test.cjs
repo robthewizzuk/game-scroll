@@ -639,9 +639,13 @@ async function tour(b) {
     }
     out.bot = { same: JSON.stringify(a.ev) === JSON.stringify(a2.ev), other: JSON.stringify(a.ev) !== JSON.stringify(c.ev), n: a.ev.length, off, lone, bad, left: down.size, count: a.count };
     // the native plugins: a stand-in app where one answers, one never does, one throws and the rest aren't there
-    const cap = { isNativePlatform: () => true, isPluginAvailable: n => ['PowerState', 'ScreenRate', 'NPU', 'Motion'].includes(n),
+    const cap = { isNativePlatform: () => true, isPluginAvailable: n => ['PowerState', 'ScreenRate', 'NPU'].includes(n),
       Plugins: { PowerState: { get: async () => ({ thermal: 0, saver: false }) }, ScreenRate: { get: () => new Promise(() => {}) }, NPU: { available: async () => { throw new Error('boom'); } } } };
-    out.plugins = await k.checkPlugins(cap, 150); out.web = await k.checkPlugins();
+    out.plugins = await k.checkPlugins(cap, 150, { DeviceMotionEvent: class {} }); out.web = await k.checkPlugins();
+    out.prompts = 0;
+    const motion = async events => (await k.checkPlugins({ ...cap, isPluginAvailable: () => false }, 150, events)).find(x => x.name === 'Motion');
+    out.gated = await motion({ DeviceOrientationEvent: { requestPermission() { out.prompts++; } } });
+    out.none = await motion({});
     // a plugin only one kind of phone has: asked there, and not listed as missing on the other
     const health = { ...cap, isPluginAvailable: n => n === 'AppHealth', Plugins: { AppHealth: { get: async () => ({ robot: '', known: true, exits: [{ at: 1, reason: 10 }] }) } } };
     out.android = (await k.checkPlugins({ ...health, getPlatform: () => 'android' }, 150)).find(x => x.name === 'AppHealth.get');
@@ -664,6 +668,9 @@ async function tour(b) {
     && by['Motion'].state === 'ok' && by['RichHaptics.supported'].state === 'MISSING' && k.plugins.length >= 18,
     'each native plugin is asked once: an answer, no answer in time, an error and "not in this build" are told apart', JSON.stringify(k.plugins.filter(x => /Power|Screen|NPU|Motion|Rich/.test(x.name))));
   check(k.web === null, 'the web version has no plugins to ask');
+  check(/DeviceMotionEvent/.test(by.Motion.note) && !/permission gate/.test(by.Motion.note) && k.gated.state === 'ok'
+    && /DeviceOrientationEvent.*permission gate/.test(k.gated.note) && !k.prompts && k.none.state === 'MISSING',
+    'the tour reports motion event support and gesture gates without triggering permission prompts or assuming a sensor reading');
   check(k.android?.state === 'ok' && /"exits":1/.test(k.android.note) && k.ios === false, 'a plugin only Android has is asked there and left out on an iPhone', JSON.stringify({ android: k.android, ios: k.ios }));
 
   // a tour of two games, one of them changed to do everything a guest must not leave behind

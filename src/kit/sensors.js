@@ -15,11 +15,10 @@
 // iPhones keep the light sensor to themselves and proximity turns the screen off). In a browser
 // only the light sensor can work (where the browser has AmbientLightSensor). Readings go only to
 // the game being played; nothing is kept.
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { phonePlugin, unsubscribe } from './phone-plugins.js';
 import { register } from './cleanup.js';
 
-const native = Capacitor.isNativePlatform();
-const plugin = native && Capacitor.isPluginAvailable('PhoneSensors') ? registerPlugin('PhoneSensors') : null;
+const plugin = phonePlugin('PhoneSensors');
 const KINDS = ['steps', 'pressure', 'light', 'near'];
 
 const avail = { steps: null, pressure: null, light: null, near: null };
@@ -46,14 +45,23 @@ function start(kind) {
   s = state[kind] = { on: true, ok: false, value: 0, max: 0, t: 0, marks: [], added: 0, read: 0, start: null, refused: false };
   if (avail[kind] === false) { s.on = false; s.refused = true; return s; }
   if (plugin) {
-    listening ||= Promise.all([plugin.addListener('reading', e => reading(e.kind, +e.value, +e.max)), plugin.addListener('refused', e => { const x = state[e.kind]; if (x) { x.on = false; x.refused = true; } })]);
+    if (!listening) {
+      const handles = listening = [];
+      handles.push(plugin.addListener('reading', e => {
+        if (listening === handles) reading(e.kind, +e.value, +e.max);
+      }), plugin.addListener('refused', e => {
+        const x = state[e.kind];
+        if (listening === handles && x) { x.on = false; x.refused = true; }
+      }));
+      Promise.all(handles).catch(() => { if (listening === handles) stopSensors(); });
+    }
     plugin.start({ kind }).catch(() => { s.on = false; s.refused = true; });
   } else if (kind === 'light' && typeof globalThis.AmbientLightSensor === 'function') {
     try {
-      webLight = new globalThis.AmbientLightSensor({ frequency: 5 });
-      webLight.addEventListener('reading', () => reading('light', webLight.illuminance, 0));
-      webLight.addEventListener('error', () => { s.on = false; s.refused = true; avail.light = false; });
-      webLight.start(); avail.light = true;
+      const light = webLight = new globalThis.AmbientLightSensor({ frequency: 5 });
+      light.addEventListener('reading', () => { if (webLight === light) reading('light', light.illuminance, 0); });
+      light.addEventListener('error', () => { if (webLight === light) { s.on = false; s.refused = true; avail.light = false; } });
+      light.start(); avail.light = true;
     } catch { s.on = false; s.refused = true; avail.light = false; }
   } else { s.on = false; s.refused = true; }
   return s;
@@ -61,6 +69,7 @@ function start(kind) {
 
 /** Stops every sensor (the app does this when a round ends or the player leaves). */
 export function stopSensors() {
+  unsubscribe(listening); listening = null;
   for (const k of KINDS) if (state[k]) state[k].on = false;
   for (const k of KINDS) delete state[k];
   if (plugin) plugin.stopAll().catch(() => {});

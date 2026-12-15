@@ -34,12 +34,14 @@
 // made in one go, as before. Outside a card's making (a new round, tests, Node) builders just build.
 // Kit use only: games never see this.
 import { StillLoading } from './lazy.js';
+import { lifetime } from './cleanup.js';
+import { currentJobOptions, withJobOptions } from './jobs.js';
 
 const SHARE = 5;        // ms of building in a pass before the next heavy build waits for the next frame
 const TOO_SLOW = 30;    // ms of the game's own code in a pass: more than this is not worth running again every pass
 const MOST = 150;       // passes: a card that still isn't made after this many is made in one go
 const cards = new WeakMap();   // card -> { off, passes, waits, got, needs }
-const coming = new Map();      // key -> { promise, done, value, failed }: worker answers on their way (need)
+const coming = new Map();      // key -> one job with a subscriber per waiting pass
 let cur = null;                // the pass in progress
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -58,7 +60,11 @@ const nextFrame = () => new Promise(res => {
  * whose passes are cheap to run again, waits for its workers longer rather than make a thing in one go).
  */
 export function begin(card, share = SHARE, whole = false, slow = TOO_SLOW) {
-  let st = cards.get(card); if (!st) cards.set(card, st = { off: false, passes: 0, waits: new Set(), got: new Map(), needs: {} });
+  let st = cards.get(card);
+  if (!st) {
+    const offCard = lifetime(card).onRelease(() => forget(card));
+    cards.set(card, st = { off: false, passes: 0, waits: new Set(), got: new Map(), needs: {}, pending: new Set(), offCard });
+  }
   if (++st.passes > MOST) st.off = true;
   cur = { st, t0: now(), built: 0, share, whole, slow, depth: 0, inBuild: 0, buildT0: 0 };
 }
@@ -72,11 +78,17 @@ export function end(card, made) {
   const st = cards.get(card);
   if (p && watch) watch({ card, ms: now() - p.t0, own: own(p), built: p.built, off: p.st.off, whole: p.whole, made, waits: st ? st.waits.size : 0 });
   if (!made || !st) return null;
-  const waits = [...st.waits]; cards.delete(card);
+  const waits = [...st.waits];
+  if (!st.pending.size) forget(card);   // a speculative pass may still have a need() to resume
   return waits.length ? Promise.all(waits) : null;
 }
 /** The app: this card's making failed or the card is gone. */
-export function forget(card) { cards.delete(card); }
+export function forget(card) {
+  const st = cards.get(card);
+  if (!st) return;
+  cards.delete(card); st.offCard();
+  for (const cancel of st.pending) cancel();
+}
 // tests and the loading measurements watch each pass through this (nothing else does)
 let watch = null;
 export function onPass(fn) { watch = fn; }
@@ -131,18 +143,39 @@ export function need(name, key, start) {
   if (st.got.has(key)) { if (n.last === key) n.last = null; return st.got.get(key); }
   if (n.stop) return undefined;
   if (n.last !== null && st.got.has(n.last)) { n.stop = true; return undefined; }   // (last pass's answer wasn't wanted this pass)
+  if (own(p) > p.slow) { st.off = true; return undefined; }
+  const { signal } = currentJobOptions();
+  if (signal?.aborted) return undefined;
   let c = coming.get(key);
   if (!c) {
-    let promise = null; try { promise = start(); } catch (err) { promise = null; }
+    const controller = new AbortController();
+    let promise;
+    try { promise = withJobOptions({ signal: controller.signal }, start); } catch { return undefined; }
     if (!promise) return undefined;
-    c = { failed: false, value: undefined, done: false }; c.promise = promise.then(v => { c.value = v; c.done = true; coming.delete(key); }, () => { c.failed = true; });
+    c = { controller, users: new Set() };
     coming.set(key, c);
+    const finish = value => {
+      if (coming.get(key) !== c) return;   // abandoned work must not claim a later job with this key
+      coming.delete(key);
+      for (const publish of c.users) publish(value);
+    };
+    Promise.resolve(promise).then(finish, () => finish(undefined));   // fallback on the next pass
   }
-  if (c.failed) { coming.delete(key); return undefined; }
-  // (waiting means running the game's own code up to here again: not worth it for a game where that is the slow part)
-  if (!c.done && own(p) > p.slow) { st.off = true; return undefined; }
-  if (!c.done) { n.last = key; const got = st.got; throw new StillLoading(name, c.promise.then(() => { if (c.done) got.set(key, c.value); })); }
-  st.got.set(key, c.value); return c.value;
+  n.last = key;
+  throw new StillLoading(name, new Promise(resolve => {
+    const leave = () => {
+      c.users.delete(publish); st.pending.delete(cancel);
+      signal?.removeEventListener('abort', cancel);
+      resolve();
+    };
+    const publish = value => { st.got.set(key, value); leave(); };
+    const cancel = () => {
+      leave();
+      if (!c.users.size && coming.get(key) === c) { coming.delete(key); c.controller.abort(); }
+    };
+    c.users.add(publish); st.pending.add(cancel);
+    signal?.addEventListener('abort', cancel, { once: true });
+  }));
 }
 
 /**
@@ -157,11 +190,18 @@ export function later(promise) {
 }
 
 // work put off with after(), done a few milliseconds a frame
-const todo = []; let pumping = false;
+const todo = [], optional = []; let pumping = false;
 function pump() {
-  if (pumping || !todo.length) return;
+  if (pumping || (!todo.length && !optional.length)) return;
   pumping = true;
-  nextFrame().then(() => { pumping = false; const t = now(); while (todo.length && now() - t < SHARE) todo.shift()(); pump(); });
+  nextFrame().then(() => {
+    const t = now();
+    // Start at least one readback even when the frame was interrupted.
+    do { (todo.length ? todo : optional).shift()(); }
+    while ((todo.length || optional.length) && now() - t < SHARE);
+    pumping = false;
+    pump();
+  });
 }
 /**
  * A small piece of main-thread work a builder can put off until after the pass (reading a painted
@@ -171,6 +211,14 @@ function pump() {
  */
 export function after(start) {
   if (!cur) return null;
-  return new Promise(res => { todo.push(() => { let r = null; try { r = start(); } catch (e) { r = null; } res(r); }); pump(); });
+  const { priority } = currentJobOptions();
+  const queue = priority === 'optional' ? optional : todo;
+  return new Promise(res => {
+    queue.push(() => {
+      try { res(priority ? withJobOptions({ priority }, start) : start()); }
+      catch { res(null); }
+    });
+    pump();
+  });
 }
 

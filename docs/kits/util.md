@@ -21,9 +21,9 @@ From `src/gamescroll.d.ts` (`UtilPart`), where every option and field is describ
 
 ## In real games
 
-190 games use it (`node scripts/examples.mjs gs.util` lists them). The shortest:
+187 games use it (`node scripts/examples.mjs gs.util` lists them). The shortest:
 
-`src/games/untangle.js` (Untangle, Casual · Puzzle, 58 lines):
+`src/games/untangle.js` (Untangle, Casual · Puzzle, 61 lines):
 
 ```js
 const { haptic } = gs.device;
@@ -36,12 +36,15 @@ const { rnd } = gs.util;
     do { pts = Array.from({ length: n }, (_, i) => { const a = i / n * Math.PI * 2 + rnd(-.2, .2); return { x: W / 2 + Math.cos(a) * 130, y: (TOP + BO
 ```
 
-`src/games/safe-cracker.js` (Safe Cracker, Casual · Haptics, 61 lines):
+`src/games/steady-hand.js` (Steady Hand, Casual · Motion, 67 lines):
 
 ```js
-const { haptic } = gs.device;
+const { tilt, calibrateTilt, want, haptic } = gs.device;
 const { clamp, rnd } = gs.util;
 // …
-  let ang, combo, idx, time, score, t, grab, lastNum, glow, open, wrong, dead;
-  function newSafe() { combo = [0, 0, 0].map(() => rnd(0, NUMS) | 0); idx = 0; open = 0; }
+      t += dt; R = Math.max(K.radius, 150 - t * 1.2); gt -= dt;
+      if (gt <= 0) { gt = rnd(.8, 2.2); const a = rnd(0, 6.28), f = 100 + t * K.wind; gust = { x: Math.cos(a) * f, y: Math.sin(a) * f }; haptic('tick'
+// …
+      const tl = tilt(); let ax = 0, ay = 0;
+      if (drag && drag.cur) { ax = clamp((drag.cur.x - drag.x) / 60, -1, 1); ay = clamp((drag.cur.y - drag.y) / 60, -1, 1); }
 ```

@@ -40,7 +40,7 @@ players type, and `Bag` for letter tiles with `score()`.
 
 2 games use it (`node scripts/examples.mjs gs.words` lists them). The shortest:
 
-`src/games/word-wheel.js` (Word Wheel, Casual · Words, 105 lines):
+`src/games/word-wheel.js` (Word Wheel, Casual · Words, 114 lines):
 
 ```js
 const { Feel } = gs.effects;
@@ -52,14 +52,14 @@ const { Words } = gs.words;
     let w = null;
     for (let k = 0; k < 40 && !w; k++) { const c = words.random({ length: 6 }); if (c && words.safe(c) && words.from(c, { min: 3, common: true }).leng
 // …
-        letters = shuffle(w.split(''));
+    letters = shuffle(w.split(''));
     all = words.from(w.toLowerCase(), { min: 3, common: true }).filter(x => words.safe(x)).map(x => x.toUpperCase());
 // …
       if (found.includes(w)) { msg = 'Already got it'; ml = 1; sfx(300, .08, 'square', .03); return; }
       if (!words.has(w.toLowerCase()) || !words.safe(w.toLowerCase())) { msg = 'Not a word'; ml = .8; flash = .3; haptic('warning'); sfx(150, .15, 'sq
 ```
 
-`src/games/word-ladder.js` (Word Ladder, Casual · Words, 121 lines):
+`src/games/word-ladder.js` (Word Ladder, Casual · Words, 261 lines):
 
 ```js
 const { Feel } = gs.effects;
@@ -74,6 +74,9 @@ const { Words } = gs.words;
     for (let tries = 0; tries < 60; tries++) {
       const s = words.random({ length: 4 }); if (!s || !graph.has(s)) continue;
 // …
+      for (let d = 1; d <= want && q.length; d++) { const nq = []; for (const w of q) for (const n of neighbours(w)) if (!dist.has(n)) { dist.set(n, d
+      if (q.length) { start = s.toUpperCase(); target = q[Math.random() * q.length | 0].toUpperCase(); par = want; steps = [start]; slot = -1; return;
+// …
     const n = w.slice(0, slot) + ch + w.slice(slot + 1);
-    if (!words.has(n.toLowerCase()) || !words.safe(n.toLowerCase())) { msg = `${n} isn't a word`; ml = 1; haptic('warning'); sfx(150, .12, 'square', .
+    if (!words.has(n.toLowerCase()) || !words.safe(n.toLowerCase())) { msg = text('invalid', { word: n }); ml = 1; haptic('warning'); sfx(150, .12, 's
 ```

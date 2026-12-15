@@ -14,22 +14,36 @@ import assert from 'node:assert/strict';
   assert.equal(await C.coreReady, true, 'the WebAssembly measure starts in Node'); await F.thinReady;
   const X = C.core();
 
-  // ---- the sums that must match JavaScript's own to the bit: atan2 (fdlibm, as V8 has it), hypot (V8's), and lumps' hash (ToInt32)
+  // ---- compare against the exact JavaScript used when Wasm isn't available. Some hosts
+  // contract the multiply and add in atan2, so track the native result independently.
+  const { sculptAtan2, sculptHypot2, sculptHypot3, SCULPT_MATH } = await import('../../src/kit/models/sculpt-math.js');
+  assert.ok(F.stamp().includes(SCULPT_MATH), 'a different reference invalidates saved meshes');
+  assert.equal(sculptAtan2(10609.509128104968, 49510.01265651526), .21109759523282262, 'separate rounding of the final multiply and add');
   {
     let s = 12345; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
     const v = () => { const k = rnd(); return k < .04 ? 0 : k < .06 ? -0 : (rnd() - .5) * 10 ** (rnd() * 36 - 18); };
-    let bad = 0;
+    let bad = 0, nativeAngles = 0, nativeLengths = 0;
+    const compare = (a, b, c) => {
+      const angle = X.atan2_(a, b), h2 = X.hypot2_(a, b), h3 = X.hypot3_(a, b, c);
+      if (!Object.is(angle, sculptAtan2(a, b))) bad++;
+      if (!Object.is(h2, sculptHypot2(a, b)) || !Object.is(h3, sculptHypot3(a, b, c))) bad++;
+      if (!Object.is(angle, Math.atan2(a, b))) nativeAngles++;
+      if (!Object.is(h2, Math.hypot(a, b)) || !Object.is(h3, Math.hypot(a, b, c))) nativeLengths++;
+    };
     for (let i = 0; i < 300000; i++) {
       const a = v(), b = v(), c = v();
-      if (!Object.is(X.atan2_(a, b), Math.atan2(a, b))) bad++;
-      if (!Object.is(X.hypot2_(a, b), Math.hypot(a, b)) || !Object.is(X.hypot3_(a, b, c), Math.hypot(a, b, c))) bad++;
+      compare(a, b, c);
       const q = 10 ** (rnd() * 24 - 2), x = (rnd() - .5) * q, y = (rnd() - .5) * q, z = (rnd() - .5) * q;
       if (!Object.is(X.lumps(x, y, z), F.lumps(x, y, z))) bad++;
     }
     for (const [a, b, c] of [[NaN, 1, 2], [Infinity, NaN, 0], [-Infinity, 2, 3], [1e308, 1e308, 1e308], [5e-324, 0, -0], [2 ** 62, 2 ** 63, -(2 ** 64)]]) {
-      if (!Object.is(X.atan2_(a, b), Math.atan2(a, b)) || !Object.is(X.hypot3_(a, b, c), Math.hypot(a, b, c)) || !Object.is(X.lumps(a, b, c), F.lumps(a, b, c))) bad++;
+      compare(a, b, c);
+      if (!Object.is(X.lumps(a, b, c), F.lumps(a, b, c))) bad++;
     }
-    assert.equal(bad, 0, 'atan2, hypot and lumps are JavaScript\'s to the last bit');
+    console.log('host math differences over seeded inputs: atan2', nativeAngles, 'hypot', nativeLengths);
+    const edges = [NaN, Infinity, -Infinity, 0, -0, 5e-324, -5e-324, .4375, .6875, 1, 1.1875, 2.4375, 2 ** -27, 2 ** -60, 2 ** 60, 2 ** 61, 2 ** 66, Number.MAX_VALUE];
+    for (const a of edges) for (const b of edges) for (const c of edges) { compare(a, b, c); compare(-a, -b, -c); }
+    assert.equal(bad, 0, 'atan2, hypot and lumps agree between the JavaScript and Wasm sculptors to the last bit');
   }
 
   const same = (a, b, path = '') => {

@@ -10,7 +10,7 @@
 //   --app builds the ordinary app instead, to see the checks fail where the web version differs.
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync, existsSync, statSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, existsSync, statSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { createRequire } from 'node:module';
@@ -25,6 +25,9 @@ const NEXTGEN = 'frost-line', BOARD = 'tower-four', PHONE = 'ant-trail';
 execFileSync('node', ['scripts/build-games.mjs', GAMES], { cwd: ROOT, stdio: 'inherit' });
 execFileSync('npx', ['vite', 'build', '--outDir', APP, '--emptyOutDir', '--logLevel', 'error'], { cwd: ROOT, stdio: 'inherit',
   env: { ...process.env, VITE_WEB: APP_BUILD ? '' : '1', VITE_GAMES_URL: HOST, VITE_CATALOGUE_KEY: '', VITE_HEARTS_URL: '' } });
+const cast = readdirSync(join(APP, 'assets')).filter(f => /^cast-.*\.bin$/.test(f));
+if (APP_BUILD !== (cast.length > 0)) throw new Error(`Unexpected opening cast in ${APP_BUILD ? 'app' : 'web'} build: ${cast.length} files`);
+console.log(`PASS opening cast packaging (${cast.length} files)`);
 
 const inside = (root, url) => {
   const f = resolve(root, '.' + decodeURIComponent(url.split('?')[0]));

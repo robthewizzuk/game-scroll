@@ -21,9 +21,9 @@
 // (own-voice.js) lets the mic hear the player while the game's own voice plays. Groove hears the beat of music in the room.
 
 import { lazy } from './lazy.js';
-import { register } from './cleanup.js';
+import { passLifetime, register } from './cleanup.js';
 import { ML_VERSION } from './vision-files.js';
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { phonePlugin, unsubscribe } from './phone-plugins.js';
 import { npuInfo, loadModel, npuMic, npuMicDone, npuListen, yamnetLabels } from './npu.js';
 import { LocalSpeech, localSpeechHere } from './speech.js';
 import { stopTalkOver, echo } from './own-voice.js';
@@ -39,8 +39,7 @@ const mediapipe = async () => {
 const lib = lazy('Sound recognition', async () => (await npuInfo()).available ? { native: true } : mediapipe());
 export const loadHear = () => lib.load();
 
-const native = Capacitor.isNativePlatform();
-const plugin = native && Capacitor.isPluginAvailable('PhoneAI') ? registerPlugin('PhoneAI') : null;
+const plugin = phonePlugin('PhoneAI');
 const live = new Set();
 /** Stops every listener (the app calls this when a round ends or the player leaves). */
 export function stopHearing() { paused = []; for (const l of [...live]) l.stop(); stopTalkOver(); }
@@ -91,11 +90,13 @@ export class Sounds {
     this.want = want ? new Set(want.map(w => w.toLowerCase())) : null;
     this.sure = sure; this.every = every;
     this.ready = false; this.running = false; this.failed = null;
+    this.owner = passLifetime();
+    this.owner?.onRelease(() => { this.stop(); this.task?.close?.(); this.task = null; });
     this.now = new Map(); this.fresh = new Map(); this.top = null; this.wait = 0; this.shape = null;
   }
   /** Starts the mic and the model. Call from a tap. Resolves to this (check .ready / .failed). */
   async start() {
-    if (this.running) return this;
+    if (this.running || (this.owner && !this.owner.alive)) return this;
     this.running = true; live.add(this);
     if (this.L.native && !this.noNative) {
       try {
@@ -118,7 +119,11 @@ export class Sounds {
       this.audio = { stream, ctx, an, buf: new Float32Array(an.fftSize) };
       const { m, files } = this.L;
       this.task ||= await m.AudioClassifier.createFromOptions(files, { baseOptions: { modelAssetPath: ML + 'yamnet.tflite' }, maxResults: 5, scoreThreshold: .05 });
-      if (!this.running) { this.close(); return this; }
+      if (!this.running) {
+        this.close();
+        if (this.owner && !this.owner.alive) { this.task?.close?.(); this.task = null; }
+        return this;
+      }
       this.ready = true;
     } catch (e) {
       this.failed = e; this.running = false; live.delete(this); this.close();
@@ -209,6 +214,8 @@ export class Voice {
     for (const [w, list] of Object.entries(also)) for (const a of list) this.alias.set(norm(a), norm(w));
     this.available = null; this.listening = false; this.heard = [];
     this.counts = new Map(); this.done = new Map(); this.fresh = new Map(); this.want = false;
+    this.owner = passLifetime();
+    this.owner?.onRelease(() => this.stop());
     this.check();
   }
   async check() {
@@ -231,36 +238,54 @@ export class Voice {
   /** Starts listening (call from a tap). Resolves to true if it is. */
   async start() {
     if (this.listening) return true;
-    if (this.available === null) await this.check();
-    if (!this.available) return false;
+    if (this.owner && !this.owner.alive) return false;
+    if (this.want && this.attempt) return this.attempt.started || false;
+    const attempt = this.attempt = {};
     this.want = true; live.add(this);
-    return this.listen();
+    if (this.available === null) await this.check();
+    if (this.attempt !== attempt) return false;
+    if (!this.available) { this.stop(); return false; }
+    return attempt.started = this.listen();
   }
   async listen() {
+    const attempt = this.attempt;
+    if (!attempt || !this.want) return false;
     this.done = new Map();
-    if (this.by === 'model') return this.listenOurs();
+    if (this.by === 'model') return this.listenOurs(attempt);
+    const again = () => {
+      if (this.attempt !== attempt) return;
+      this.listening = false;
+      clearTimeout(this.restart);
+      this.restart = setTimeout(() => { if (this.attempt === attempt && this.want) this.listen(); }, 150);
+    };
     if (plugin) {
-      if (!this.subs) this.subs = await Promise.all([
-        plugin.addListener('speech', e => this.hear(e.text, e.final)),
-        plugin.addListener('speechEnd', () => { this.listening = false; if (this.want) setTimeout(() => this.want && this.listen(), 150); }),
-      ]);
+      this.subs ||= [
+        plugin.addListener('speech', e => { if (this.attempt === attempt) this.hear(e.text, e.final); }),
+        plugin.addListener('speechEnd', again),
+      ];
+      try { await Promise.all(this.subs); }
+      catch { if (this.attempt === attempt) this.stop(); return false; }
+      if (this.attempt !== attempt) return false;
       const r = await plugin.speechStart({ language: this.language, words: [...this.alias.keys()] }).catch(() => ({ started: false }));
-      this.listening = !!r.started; if (!this.listening) this.want = false;
+      if (this.attempt !== attempt) return false;
+      this.listening = !!r.started; if (!this.listening) this.stop();
       return this.listening;
     }
     const rec = webRecognition(this.language);
     if (!rec) { this.want = false; return false; }
-    rec.onresult = e => { for (let i = e.resultIndex; i < e.results.length; i++) this.hear(e.results[i][0].transcript, e.results[i].isFinal); };
-    rec.onend = () => { this.listening = false; this.rec = null; if (this.want) setTimeout(() => this.want && this.listen(), 150); };
+    rec.onresult = e => { if (this.rec === rec) for (let i = e.resultIndex; i < e.results.length; i++) this.hear(e.results[i][0].transcript, e.results[i].isFinal); };
+    rec.onend = () => { if (this.rec === rec) { this.rec = null; again(); } };
     rec.onerror = () => {};
     try { rec.start(); this.rec = rec; this.listening = true; } catch { this.listening = false; }
     return this.listening;
   }
   // ours: the microphone (echo cancelled) into the on-device recogniser
-  async listenOurs() {
+  async listenOurs(attempt) {
     try {
-      this.stream ||= await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    } catch (e) { this.want = false; this.problem = e?.name === 'NotAllowedError' ? 'denied' : 'no microphone'; return false; }
+      const stream = this.stream || await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      if (this.attempt !== attempt) { stream.getTracks().forEach(t => t.stop()); return false; }
+      this.stream = stream;
+    } catch (e) { if (this.attempt === attempt) { this.stop(); this.problem = e?.name === 'NotAllowedError' ? 'denied' : 'no microphone'; } return false; }
     if (!this.want) { this.release(); return false; }
     this.speech ||= new LocalSpeech({
       base: ML, words: [...this.alias.keys(), ...(this.extra || [])], fixes: this.fixes,
@@ -271,6 +296,7 @@ export class Voice {
     });
     this.loading = !this.speech.ready; this.speech.warmup();
     const ok = await this.speech.start(this.stream);
+    if (this.attempt !== attempt) return false;
     if (!ok) { this.release(); this.want = false; return this.listening = false; }
     this.speech.talking(this.botTalking, phoneLike() && !echo.live);
     return this.listening = true;
@@ -329,9 +355,10 @@ export class Voice {
     return true;
   }
   stop() {
+    this.attempt = null; clearTimeout(this.restart);
     this.want = false; this.listening = false; live.delete(this); this.text = ''; this.early = '';
     if (this.by === 'model') { this.release(); return; }
-    if (plugin) plugin.speechStop().catch(() => {});
+    if (this.subs) { unsubscribe(this.subs); this.subs = null; plugin.speechStop().catch(() => {}); }
     if (this.rec) { try { this.rec.abort(); } catch (_) {} this.rec = null; }
   }
 }

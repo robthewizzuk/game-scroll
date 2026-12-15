@@ -14,6 +14,7 @@ const { rng } = gs.math;
 const { Sky, Weather } = gs.sky;
 const { Metro, Gps, Wanted, Interiors, City } = gs.city;
 const { Car } = gs.vehicles;
+const { Regions } = gs.regions;
 const { Boat, Hover } = gs.craft;
 const { Swimmer } = gs.climb;
 const { arm, Pouch, Pickups, Health, DriveBy, Markers, Explosives, Shots, ARSENAL, weaponSound } = gs.combat;
@@ -150,6 +151,7 @@ const JOBS = [
 /** @type {StreetLook} */
 const MAKO_LOOK = {
   bakedNear: false,
+  streamStrands: true,
   look: 'real',
   sex: 'm',
   age: 29,
@@ -176,6 +178,7 @@ const MAKO_LOOK = {
 /** @type {StreetLook} */
 const NADIA_LOOK = {
   bakedNear: false,
+  streamStrands: true,
   look: 'real',
   sex: 'f',
   age: 27,
@@ -437,10 +440,13 @@ function makeRiderMover(world, mesh, { radius = 0.38, height = 1.8, step = 0.35,
 // The feed and the level share the exact same recipes, including the seeds
 // that determine wear and paint. Only the level owns their scene objects.
 /** @satisfies {Record<string, Parameters<typeof prop>>} */
-const PORT_PROPS = {
+const BEACH_PROPS = {
   beachBarrier: ['waterbarrier', { seed: 6 }],
   beachDrum: ['oildrum', { seed: 9 }],
   beachBollard: ['bollard', { seed: 11 }],
+};
+/** @satisfies {Record<string, Parameters<typeof prop>>} */
+const PORT_PROPS = {
   crane: ['crane', { size: 11, seed: 3 }],
   redContainer: ['container', { size: 6.06, colour: '#8b3728', seed: 11 }],
   blueContainer: ['container', { size: 6.06, colour: '#2d5c84', seed: 22 }],
@@ -454,7 +460,7 @@ const PORT_PROPS = {
   bollard2: ['bollard', { seed: 2 }],
   bollard3: ['bollard', { seed: 3 }],
 };
-const openingProps = () => Object.values(PORT_PROPS);
+const openingProps = () => Object.values(BEACH_PROPS);
 
 /** @satisfies {Parameters<typeof vehicle>[]} */
 const RIDES = [
@@ -472,7 +478,7 @@ function prepareOpening() {
   if ('prepare' in vehicle && typeof vehicle.prepare === 'function') vehicle.prepare(RIDES);
   let waiting;
   try {
-    if (City.prepareOpening) City.prepareOpening(looks, ['beach']);
+    if (City.prepareOpening) City.prepareOpening(looks, ['beach'], { lean: true, crowdLod: 1 });
     else human.need(looks);
   } catch (e) {
     if (!e?.kitLoading || e.what !== 'gs.models.human') throw e;
@@ -485,14 +491,13 @@ function prepareOpening() {
   // the port is assembled, before Wanted needs them in the finished city.
   if ('prepareVehicles' in Wanted && typeof Wanted.prepareVehicles === 'function') Wanted.prepareVehicles();
   const props = {};
-  for (const [id, [kind, options]] of Object.entries(PORT_PROPS)) props[id] = prop(kind, options);
+  for (const [id, [kind, options]] of Object.entries(BEACH_PROPS)) props[id] = prop(kind, options);
   const hullTrimMat = material('hull', { colour: '#8f3428', wear: 0.55 });
-  const lockerMat = material('corrugated', { colour: '#4e6372', wear: 0.68 });
   if (waiting) throw waiting;
   // A vehicle can yield for a worker plan or a paint. Finish all five
   // before allocating Metro, so a retry never rebuilds the world for a ride.
   const rides = RIDES.map(([kind, options]) => vehicle(kind, options));
-  return { props, hullTrimMat, lockerMat, rides };
+  return { props, hullTrimMat, rides };
 }
 
 function openingCast() {
@@ -522,7 +527,7 @@ function make(api) {
   let wpWieldMako = {}, wpWieldNadia = {};
   let camRig, gunRig;
   let stripFronts, stripDistrict, personalCars;
-  let yardMirrorReady = false;
+  let yardMirrorReady = false, harbour, harbourWanted = false;
   let decalTargetMeshes = [];
   let fleetNear = 4, fleetReach = 28;
   let worldReady = false;
@@ -635,20 +640,15 @@ function make(api) {
     stripDistrict = strip;
   };
 
-  const buildPortAndBeachProps = ({ props, hullTrimMat, lockerMat }) => {
-    yardPropsGroup = new THREE.Group();
-    yardPropsGroup.name = 'yardProps';
-    v.scene.add(yardPropsGroup);
+  const buildBeach = ({ props, hullTrimMat }) => {
     beachPropsGroup = new THREE.Group();
     beachPropsGroup.name = 'beachProps';
     v.scene.add(beachPropsGroup);
     const shapes = [];
-    const placeProp = (g, x, y, z, rotY = 0, solid = true, targetGroup = yardPropsGroup) => {
+    const placeProp = (g, x, y, z, rotY = 0) => {
       g.position.set(x, y, z);
       g.rotation.y = rotY;
-      targetGroup.add(g);
-      if (solid) addYardStaticCollider(g, shapes);
-      return g;
+      beachPropsGroup.add(g);
     };
 
     const shack = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.4, 3.0), hullTrimMat);
@@ -661,9 +661,34 @@ function make(api) {
     v.decal(shack, [BEACH_LOT.x, BEACH_LOT.y + 1.1, BEACH_LOT.z + 1.52], [0, 0, 1], mark('rust', { size: 0.85 }));
     decalTargetMeshes.push(shack);
 
-    placeProp(props.beachBarrier, BEACH_LOT.x - 6, BEACH_LOT.y, BEACH_LOT.z + 5, 0.1, false, beachPropsGroup);
-    placeProp(props.beachDrum, BEACH_LOT.x - 3.2, BEACH_LOT.y, BEACH_LOT.z + 4.5, 0.3, false, beachPropsGroup);
-    placeProp(props.beachBollard, BEACH_LOT.x + 8, BEACH_LOT.y, BEACH_LOT.z - 6, 0, false, beachPropsGroup);
+    placeProp(props.beachBarrier, BEACH_LOT.x - 6, BEACH_LOT.y, BEACH_LOT.z + 5, 0.1);
+    placeProp(props.beachDrum, BEACH_LOT.x - 3.2, BEACH_LOT.y, BEACH_LOT.z + 4.5, 0.3);
+    placeProp(props.beachBollard, BEACH_LOT.x + 8, BEACH_LOT.y, BEACH_LOT.z - 6, 0);
+    return shapes;
+  };
+
+  // The beach, ground, people, traffic and controls are required for the
+  // first step. The marina is over half a kilometre away. Keep its recipes
+  // and colliders together and build them in pieces on approach.
+  function* buildHarbour() {
+    const props = {};
+    for (const [id, [kind, opts]] of Object.entries(PORT_PROPS)) {
+      props[id] = prop(kind, opts);
+      yield;
+    }
+    const lockerMat = material('corrugated', { colour: '#4e6372', wear: 0.68 });
+    yield;
+    const shapes = [];
+    yardPropsGroup = new THREE.Group();
+    yardPropsGroup.name = 'yardProps';
+    yardPropsGroup.visible = false;
+    const placeProp = (g, x, y, z, rotY = 0, solid = true) => {
+      g.position.set(x, y, z);
+      g.rotation.y = rotY;
+      yardPropsGroup.add(g);
+      if (solid) addYardStaticCollider(g, shapes);
+      return g;
+    };
 
     shapes.push({ box: [60, 0.34, 44], at: { x: YARD_X, y: -0.005, z: YARD_Z } });
     const yardPadGeo = new THREE.PlaneGeometry(60, 44).rotateX(-Math.PI / 2);
@@ -703,9 +728,29 @@ function make(api) {
     v.decal(locker, [YARD_X + 19.08, YARD_Y + 1.4, YARD_Z - 14], [-1, 0, 0], mark('hazard', { sign: 'bolt', word: true, size: 0.62 }));
     v.decal(locker, [YARD_X + 21, YARD_Y + 0.9, YARD_Z - 12.58], [0, 0, 1], mark('scorch', { size: 0.95 }));
     decalTargetMeshes.push(locker);
-    yardPropsGroup.visible = false;
-    return shapes;
-  };
+    v.scene.add(yardPropsGroup);
+    if (metro.paint) {
+      metro.paint.add(yardPadMesh, 'yard');
+      metro.paint.lane(YARD_X - 27, YARD_Z, YARD_X + 27, YARD_Z, { width: 4.5, strength: 0.85 });
+      metro.paint.line(YARD_X - 26, YARD_Z - 18, YARD_X + 26, YARD_Z - 18, { colour: 'yellow', width: 0.16, strength: 0.75 });
+      metro.paint.line(YARD_X - 26, YARD_Z + 18, YARD_X + 26, YARD_Z + 18, { colour: 'yellow', width: 0.16, strength: 0.75 });
+      const drawYardBay = (x, z, w, d, opts, flip = false) => {
+        const hw = w * 0.5, hd = d * 0.5;
+        metro.paint.line(x - hw, z - hd, x - hw, z + hd, opts);
+        metro.paint.line(x + hw, z - hd, x + hw, z + hd, opts);
+        metro.paint.line(x - hw, z + (flip ? hd : -hd), x + hw, z + (flip ? hd : -hd), opts);
+      };
+      drawYardBay(YARD_X - 12, YARD_Z - 11, 3.2, 7.2, { colour: 'yellow', strength: 0.7 });
+      drawYardBay(YARD_X + 2, YARD_Z - 11, 3.2, 7.2, { colour: 'yellow', strength: 0.7 });
+      drawYardBay(YARD_X + 14, YARD_Z + 11, 3.2, 7.2, { colour: 'white', strength: 0.65 }, true);
+      metro.paint.stamp(YARD_X - 19, YARD_Z + 9, 'hatch', { size: 6.5, width: 4.2, colour: 'yellow', dash: 0.6, strength: 0.75 });
+      metro.paint.stamp(YARD_X - 6, YARD_Z + 2, 'oil', { size: 1.9, strength: 0.8 });
+      metro.paint.stamp(YARD_X + 8, YARD_Z - 1, 'skid', { size: 4.2, angle: 0.3, strength: 0.75 });
+      metro.paint.stamp(YARD_X + 14, YARD_Z + 7, 'scorch', { size: 2.1, strength: 0.7 });
+    }
+    world.shapes(shapes, { tag: 'yard', sound: 'metal' });
+    world.queries?.();
+  }
 
   const finishStreetProps = shapes => {
     serviceGroup = new THREE.Group();
@@ -749,25 +794,6 @@ function make(api) {
       }
     }
 
-    if (metro.paint) {
-      metro.paint.add(yardPadMesh, 'yard');
-      metro.paint.lane(YARD_X - 27, YARD_Z, YARD_X + 27, YARD_Z, { width: 4.5, strength: 0.85 });
-      metro.paint.line(YARD_X - 26, YARD_Z - 18, YARD_X + 26, YARD_Z - 18, { colour: 'yellow', width: 0.16, strength: 0.75 });
-      metro.paint.line(YARD_X - 26, YARD_Z + 18, YARD_X + 26, YARD_Z + 18, { colour: 'yellow', width: 0.16, strength: 0.75 });
-      const drawYardBay = (x, z, w, d, opts, flip = false) => {
-        const hw = w * 0.5, hd = d * 0.5;
-        metro.paint.line(x - hw, z - hd, x - hw, z + hd, opts);
-        metro.paint.line(x + hw, z - hd, x + hw, z + hd, opts);
-        metro.paint.line(x - hw, z + (flip ? hd : -hd), x + hw, z + (flip ? hd : -hd), opts);
-      };
-      drawYardBay(YARD_X - 12, YARD_Z - 11, 3.2, 7.2, { colour: 'yellow', strength: 0.7 });
-      drawYardBay(YARD_X + 2, YARD_Z - 11, 3.2, 7.2, { colour: 'yellow', strength: 0.7 });
-      drawYardBay(YARD_X + 14, YARD_Z + 11, 3.2, 7.2, { colour: 'white', strength: 0.65 }, true);
-      metro.paint.stamp(YARD_X - 19, YARD_Z + 9, 'hatch', { size: 6.5, width: 4.2, colour: 'yellow', dash: 0.6, strength: 0.75 });
-      metro.paint.stamp(YARD_X - 6, YARD_Z + 2, 'oil', { size: 1.9, strength: 0.8 });
-      metro.paint.stamp(YARD_X + 8, YARD_Z - 1, 'skid', { size: 4.2, angle: 0.3, strength: 0.75 });
-      metro.paint.stamp(YARD_X + 14, YARD_Z + 7, 'scorch', { size: 2.1, strength: 0.7 });
-    }
     world.shapes(shapes, { tag: 'yard', sound: 'metal' });
   };
 
@@ -808,7 +834,7 @@ function make(api) {
 
   const setupWorld = () => {
     // A model can yield between recipes. Allocate the world and view
-    // only after the sculpts, street materials and dock props are ready.
+    // only after the sculpts, street materials and beach props are ready.
     const physP = typeof physics3DReady === 'function' && !physics3DReady() && typeof loadPhysics3D === 'function' ? loadPhysics3D() : null;
     let port;
     try {
@@ -859,7 +885,7 @@ function make(api) {
     fleetReach = tierIdx === 0 ? 16 : 20;
 
     // The street markings and collision need Metro.
-    const propShapes = buildPortAndBeachProps(port);
+    const propShapes = buildBeach(port);
     metro = new Metro(v, {
       seed: 77,
       districts: DISTRICTS,
@@ -880,6 +906,7 @@ function make(api) {
       people: peopleScale,
       crowd: true,
       lean: true,   // one integrated mesh including clothes, face, hands and hair
+      crowdLod: 1,  // the two levels of street detail this opening actually draws
       full: tierIdx >= 3 ? 2 : 1,   // allow a close walker to react and gesture even on phones
       trees: 'grown',   // (grown trees all the way out, thinning by steps: no tree changing shape as you walk up to it; Rob 11-23)
       paint: true,
@@ -941,6 +968,8 @@ function make(api) {
     scoreMusic = filmScore({ mood: 'tense', key: 'D', seed: 77, vol: 0.85 });
 
     finishStreetProps(propShapes);
+    harbour = new Regions(v, { world, budget: 1.5, workers: true });
+    harbour.part('marina', buildHarbour);
     buildHarbourSkyline();
 
     mako = human(MAKO_LOOK);
@@ -3289,7 +3318,7 @@ function make(api) {
       const makoSpot = placeAtDistrict('Coral Strip');
       metro.prepare(makoSpot);
       // Apply fleet limits before spawning traffic. Refresh the Rapier
-      // index once the yard and the opening districts are both in place.
+      // index once the beach and the opening districts are both in place.
       syncCities(true);
       metro.reset(makoSpot);
       world.queries?.();
@@ -3429,6 +3458,24 @@ function make(api) {
       releaseControls();
     },
 
+    inspect() {
+      const { x, y, z } = activeLead.foot;
+      const { x: rideX, y: rideY } = pad.buttons.RIDE;
+      const figures = [mako, nadia].map(body => ({
+        level: body.lod,
+        bodyVertices: body.lods[body.lod].geometry.attributes.position.count,
+        stripVertices: body.strips?.[0]?.geometry.attributes.position.count || 0,
+        strandVertices: body.strands?.geometry.attributes.position.count || 0,
+      }));
+      return { x, y, z, leads: figures, yaw: camRig.yaw, district: metro.districtAt(x, z)?.name, ride: inCar,
+        rideX, rideY, boarding: !!carTrip,
+        ground: metro.ground(x, z), model: activeLead.body.visible, ready: worldReady, marina: harbour.has('marina') ? 'ready' : harbourWanted ? 'preparing' : 'deferred' };
+    },
+    cancel(id) {
+      if (id == null) { releaseControls(); return; }
+      if (id === lookDragId) lookDragId = null;
+      if (id === mapDrag?.id) mapDrag = null;
+    },
     pause() { releaseControls(); },
 
     resize(w, h) {
@@ -4376,6 +4423,11 @@ function make(api) {
         metroDt = 0;
         if (syncCities()) world.queries?.();
       }
+      if (!harbourWanted && (playerQuery.x - YARD_X) ** 2 + (playerQuery.z - YARD_Z) ** 2 < 500 ** 2) {
+        harbour.want('marina');
+        harbourWanted = true;
+      }
+      if (harbourWanted && !harbour.ready) harbour.update(sdt, playerQuery);
       // Keep the street's door search and GPS off the two physics ticks
       // (3 and 7). Both still run every eight frames while outdoors.
       if (inside.room || wasIndoor || (!inCar && !inBoat && st === 4)) {

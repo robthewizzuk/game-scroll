@@ -64,6 +64,10 @@ and effects. `TopDown` is eight-way walking that slides along walls.
 `cam.update(dt, hero)`, then draw the world between `cam.begin(c)` and `cam.end(c)`; `cam.layer(c,
 .3, drawHills, { repeat: [W, 0] })` for parallax; taps go through `cam.toWorld(x, y)`.
 
+For [framing guides](animation-cues.md), make `new gs.camera2d.FrameGuide(W, H, { score: api.scoreArea(), thumbs })`.
+Its `safe` rectangle stays below the score badge and clear of the controls. Use `guide.frame(subjects)`
+to plan a 2D shot and `guide.draw(c, projected)` to check it.
+
 From [Game kits](../maker-kit.md#game-kits):
 
 **Made levels** (`gs.gen`, rot.js and WaveFunctionCollapse, loaded on first use: call them in `make()` or
@@ -82,14 +86,25 @@ water pick the right edge and corner pieces.
 
 2 games use it (`node scripts/examples.mjs gs.tiles` lists them). The shortest:
 
-`src/games/echo-loop.js` (Echo Loop, Advance · Time loop, 234 lines):
+`src/games/echo-loop.js` (Echo Loop, Advance · Time loop, 288 lines):
 
 ```js
 const { Feel } = gs.effects, { Ready } = gs.rounds, { text, sprite } = gs.pixel, { sounds, sfx } = gs.sound;
 const { haptic } = gs.device, { TileMap } = gs.tiles, { Ghost } = gs.replay, { clamp } = gs.util, { mix } = gs.tick;
+// …
+    room = idx;
+    map = TileMap.fromText(ROOMS[idx], { size: TS, legend: { D: { solid: true }, O: {} } });
+    start = map.find('P')[0]; exit = map.find('E')[0];
+    plates = map.marks.filter(m => /[a-c]/.test(m.ch)).map(m => ({ ...m, on: false }));
+    doors = map.marks.filter(m => /[A-C]/.test(m.ch)).map(m => ({ ...m, open: false, k: 0 }));
+    for (const m of map.marks) map.set(m.tx, m.ty, '.');
+    for (const d of doors) map.set(d.tx, d.ty, 'D');
+// …
+        const nx = cx + dx, ny = cy + dy, k = ny * COLS + nx;
+        if (!map.inside(nx, ny) || map.solid(nx, ny) || prev.has(k)) continue;
 ```
 
-`src/games/critter-quest.js` (Critter Quest, Advance · RPG, 1254 lines):
+`src/games/critter-quest.js` (Critter Quest, Advance · RPG, 1293 lines):
 
 ```js
 const { Camera2D } = gs.camera2d;

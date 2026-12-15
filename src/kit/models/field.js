@@ -11,6 +11,7 @@
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
 import { core, coreReady, fresh, gridNets, gridPart, R as REC, T as KT } from './sculpt-core.js';
 import { source as coreSource } from './sculpt-core-wasm.js';
+import { SCULPT_MATH, sculptAtan2 } from './sculpt-math.js';
 
 const sqrt = Math.sqrt, abs = Math.abs, mx = Math.max, mn = Math.min, PI = Math.PI;
 const cl = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
@@ -205,11 +206,11 @@ const KINDS = {
     // m: how far outside the band's outline (along the wall) a point is
     const m = (x, y, z) => {
       let m = abs(y - ym) - hh;
-      if (th) { const c = L.sec(y), a = Math.atan2(x - c[3], z - c[2]); let da = a - tm; da -= Math.round(da / (2 * PI)) * 2 * PI; m = mx(m, (abs(da) - tw) * sqrt(c[0] * c[1])); }
+      if (th) { const c = L.sec(y), a = sculptAtan2(x - c[3], z - c[2]); let da = a - tm; da -= Math.round(da / (2 * PI)) * 2 * PI; m = mx(m, (abs(da) - tw) * sqrt(c[0] * c[1])); }
       return m;
     };
     // (along its edges, for a row of stitching: metres round from the back, once round being `loop`)
-    const cm = L.sec(ym), loop = 2 * PI * sqrt(cm[0] * mx(cm[1], cm[6])), along = (x, y, z) => { const c = L.sec(y); return (Math.atan2(x - c[3], z - c[2]) + PI) / (2 * PI) * loop; };
+    const cm = L.sec(ym), loop = 2 * PI * sqrt(cm[0] * mx(cm[1], cm[6])), along = (x, y, z) => { const c = L.sec(y); return (sculptAtan2(x - c[3], z - c[2]) + PI) / (2 * PI) * loop; };
     return { d: (x, y, z) => smax(L.wall(L.sec(y), x, z) - o, m(x, y, z), e), m, lo, hi, out: o, along, loop: th ? 0 : loop, e: [KT.BAND, 0, o, ym, hh, e, th ? 1 : 0, tm, tw], L };
   },
   // { patch: Loft, at: [angle, y], size: [w, h], turn, round, out }: a flat piece laid on a loft's wall
@@ -221,7 +222,7 @@ const KINDS = {
       const u = hw * (i / 2 - 1), v = hh * (j / 5 - 1), y = cl(y0 + u * st + v * ct, L.y0, L.y1), c = L.sec(y), p = L.at(t0 + (u * ct - v * st) / sqrt(c[0] * c[1]), y);
       for (let a = 0; a < 3; a++) { lo[a] = mn(lo[a], p[a] - g); hi[a] = mx(hi[a], p[a] + g); }
     }
-    const local = (x, y, z, out) => { const sc = L.sec(y), a = Math.atan2(x - sc[3], z - sc[2]); let da = a - t0; da -= Math.round(da / (2 * PI)) * 2 * PI; const u0 = da * sqrt(sc[0] * sc[1]), v0 = y - y0; out[0] = u0 * ct + v0 * st; out[1] = -u0 * st + v0 * ct; return out; };
+    const local = (x, y, z, out) => { const sc = L.sec(y), a = sculptAtan2(x - sc[3], z - sc[2]); let da = a - t0; da -= Math.round(da / (2 * PI)) * 2 * PI; const u0 = da * sqrt(sc[0] * sc[1]), v0 = y - y0; out[0] = u0 * ct + v0 * st; out[1] = -u0 * st + v0 * ct; return out; };
     const q = [0, 0], m = (x, y, z) => { local(x, y, z, q); const u = abs(q[0]) - hw + r, v = abs(q[1]) - hh + r; return sqrt(mx(u, 0) ** 2 + mx(v, 0) ** 2) + mn(mx(u, v), 0) - r; };
     // (round its outline, for a row of stitching: metres from the bottom left corner, along the bottom first; once round is `loop`.
     // Each side goes by the one it is nearest, so at a corner the two count the same)
@@ -684,4 +685,4 @@ function thinBy(I, P, A, per, weights, keep, error, lock = null) {
 }
 
 /** This file's workings as text (a saved sculpt made by an older version is thrown away: see human-shapes.js). */
-export const stamp = () => [mesh, ready, toCore, nets, thinBy, thickness, Loft, ...Object.values(KINDS)].map(String).join('') + coreSource;
+export const stamp = () => [mesh, ready, toCore, nets, thinBy, thickness, Loft, ...Object.values(KINDS)].map(String).join('') + coreSource + SCULPT_MATH;

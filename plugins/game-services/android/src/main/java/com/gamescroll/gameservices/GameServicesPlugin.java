@@ -1,7 +1,8 @@
 package com.gamescroll.gameservices;
 
 import android.content.Context;
-import com.getcapacitor.JSArray;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -11,13 +12,9 @@ import com.google.android.gms.games.AuthenticationResult;
 import com.google.android.gms.games.GamesSignInClient;
 import com.google.android.gms.games.PlayGames;
 import com.google.android.gms.games.PlayGamesSdk;
-import com.google.android.gms.games.SnapshotsClient;
-import com.google.android.gms.games.snapshot.Snapshot;
-import com.google.android.gms.games.snapshot.SnapshotMetadataChange;
 import com.google.android.gms.tasks.Task;
 import com.google.android.play.core.integrity.IntegrityManagerFactory;
 import com.google.android.play.core.integrity.IntegrityTokenRequest;
-import java.nio.charset.StandardCharsets;
 
 /**
  * Google Play Games Services v2: sign-in, achievements, leaderboards and saved games.
@@ -69,9 +66,25 @@ public class GameServicesPlugin extends Plugin {
             r.put("signedIn", ok);
             if (!ok) { call.resolve(r); return; }
             PlayGames.getPlayersClient(getActivity()).getCurrentPlayer().addOnCompleteListener(p -> {
-                if (p.isSuccessful() && p.getResult() != null) r.put("playerName", p.getResult().getDisplayName());
+                if (p.isSuccessful() && p.getResult() != null) {
+                    r.put("playerName", p.getResult().getDisplayName());
+                    if (call.getBoolean("withAccount", false)) r.put("account", CloudSave.account(p.getResult().getPlayerId()));
+                }
                 call.resolve(r);
             });
+        });
+    }
+
+    // An account switch can occur during the board updates which follow a cloud merge.
+    private void withOwner(PluginCall call, Runnable operation) {
+        String expected = call.getString("account", "");
+        PlayGames.getPlayersClient(getActivity()).getCurrentPlayerId().addOnCompleteListener(task -> {
+            if (!task.isSuccessful() || expected.isEmpty() || !expected.equals(CloudSave.account(task.getResult()))) {
+                call.reject("Play Games account changed", "ACCOUNT_CHANGED");
+                return;
+            }
+            operation.run();
+            call.resolve();
         });
     }
 
@@ -80,18 +93,24 @@ public class GameServicesPlugin extends Plugin {
         if (notReady(call)) return;
         String id = call.getString("id");
         if (id == null) { call.reject("id is required"); return; }
-        PlayGames.getAchievementsClient(getActivity()).unlock(id);
-        call.resolve();
+        withOwner(call, () -> PlayGames.getAchievementsClient(getActivity()).unlock(id));
+    }
+
+    // Capacitor's getLong only returns boxed Long values. Android's JSON reader uses
+    // Integer for an ordinary score, such as a player's first win.
+    static Long leaderboardScore(PluginCall call) {
+        Integer score = call.getInt("score");
+        if (score != null) return score.longValue();
+        return call.getLong("score");
     }
 
     @PluginMethod
     public void submitScore(PluginCall call) {
         if (notReady(call)) return;
         String id = call.getString("leaderboardId");
-        Long score = call.getLong("score");
+        Long score = leaderboardScore(call);
         if (id == null || score == null) { call.reject("leaderboardId and score are required"); return; }
-        PlayGames.getLeaderboardsClient(getActivity()).submitScore(id, score);
-        call.resolve();
+        withOwner(call, () -> PlayGames.getLeaderboardsClient(getActivity()).submitScore(id, score));
     }
 
     @PluginMethod
@@ -110,63 +129,23 @@ public class GameServicesPlugin extends Plugin {
             .addOnFailureListener(e -> call.reject(e.getMessage()));
     }
 
+    // Snapshot IO runs off the UI and bridge threads. The queue also serializes native calls.
+    private final ExecutorService saves = Executors.newSingleThreadExecutor();
+
     @PluginMethod
     public void saveGame(PluginCall call) {
-        if (notReady(call)) return;
-        String name = call.getString("name"), data = call.getString("data");
-        if (name == null || data == null) { call.reject("name and data are required"); return; }
-        String description = call.getString("description", "");
-        SnapshotsClient snaps = PlayGames.getSnapshotsClient(getActivity());
-        // The app merges every copy before saving, so the newest write is always the full picture.
-        snaps.open(name, true, SnapshotsClient.RESOLUTION_POLICY_MOST_RECENTLY_MODIFIED).addOnCompleteListener(t -> {
-            if (!t.isSuccessful() || t.getResult() == null) { call.reject("Could not open the save"); return; }
-            SnapshotsClient.DataOrConflict<Snapshot> doc = t.getResult();
-            Snapshot snap = doc.isConflict() ? doc.getConflict().getSnapshot() : doc.getData();
-            snap.getSnapshotContents().writeBytes(data.getBytes(StandardCharsets.UTF_8));
-            SnapshotMetadataChange meta = new SnapshotMetadataChange.Builder().setDescription(description).build();
-            snaps.commitAndClose(snap, meta).addOnCompleteListener(c -> {
-                if (c.isSuccessful()) call.resolve(); else call.reject("Could not write the save");
-            });
-        });
+        if (!notReady(call)) saves.execute(() -> CloudSave.run(getActivity(), call, true));
     }
 
-    /** Returns { data, all }: when two devices saved at once, `all` holds both copies for the app to merge. */
     @PluginMethod
     public void loadGame(PluginCall call) {
-        if (notReady(call)) return;
-        String name = call.getString("name");
-        if (name == null) { call.reject("name is required"); return; }
-        SnapshotsClient snaps = PlayGames.getSnapshotsClient(getActivity());
-        snaps.open(name, false, SnapshotsClient.RESOLUTION_POLICY_MANUAL).addOnCompleteListener(t -> {
-            JSObject r = new JSObject();
-            JSArray all = new JSArray();
-            if (!t.isSuccessful() || t.getResult() == null) {   // no save yet
-                r.put("data", null); r.put("all", all); call.resolve(r); return;
-            }
-            try {
-                SnapshotsClient.DataOrConflict<Snapshot> doc = t.getResult();
-                if (doc.isConflict()) {
-                    SnapshotsClient.SnapshotConflict conflict = doc.getConflict();
-                    all.put(read(conflict.getSnapshot()));
-                    all.put(read(conflict.getConflictingSnapshot()));
-                    // Keep one copy now; the app writes the merged data on its next save.
-                    snaps.resolveConflict(conflict.getConflictId(), conflict.getSnapshot());
-                } else {
-                    Snapshot snap = doc.getData();
-                    all.put(read(snap));
-                    snaps.discardAndClose(snap);
-                }
-                r.put("data", all.length() > 0 ? all.getString(0) : null);
-                r.put("all", all);
-                call.resolve(r);
-            } catch (Exception e) {
-                call.reject("Could not read the save: " + e.getMessage());
-            }
-        });
+        if (!notReady(call)) saves.execute(() -> CloudSave.run(getActivity(), call, false));
     }
 
-    private static String read(Snapshot snap) throws java.io.IOException {
-        return new String(snap.getSnapshotContents().readFully(), StandardCharsets.UTF_8);
+    @Override
+    protected void handleOnDestroy() {
+        saves.shutdownNow();
+        super.handleOnDestroy();
     }
 
     /**

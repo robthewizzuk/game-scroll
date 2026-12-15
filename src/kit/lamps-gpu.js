@@ -8,9 +8,12 @@
 // 11 its shadow's texel size and the square of a sign's own picture (decals-gpu.js's atlas: a sign that lights with its picture).
 // The loop over a pixel's lamps is three's own (ClusteredLightsNode.setupLights) with those added.
 // Decals share the list and the grid, after the lamps (decals-gpu.js): a pixel lays its decals on before any light.
-import { DataTexture, FloatType, RGBAFormat, RenderTarget, DepthTexture, LessEqualCompare, GreaterEqualCompare, LinearFilter, NodeMaterial, NoBlending, LightsNode, LightingNode, Matrix4, Vector4, RendererUtils, Mesh, PlaneGeometry, OrthographicCamera, AlwaysDepth } from 'three/webgpu';
-import { Fn, Loop, If, Break, int, float, positionGeometry, vec2, vec3, vec4, ivec2, textureLoad, texture, uniform, positionView, normalView, normalViewGeometry, smoothstep, dot, clamp, max, min, mix, normalize, cross, directPointLight, select, roughness, abs, reflect, fract, floor, sin, exp, length, atan, step, sqrt, log2, getDistanceAttenuation, clearcoatRoughness, renderGroup } from 'three/tsl';
+import { DataTexture, FloatType, RGBAFormat, RenderTarget, DepthTexture, LessEqualCompare, GreaterEqualCompare, LinearFilter, NodeMaterial, NoBlending, LightsNode, LightingNode, LightingModel, PhysicalLightingModel, Matrix4, Vector4, RendererUtils, Mesh, PlaneGeometry, OrthographicCamera, AlwaysDepth } from 'three/webgpu';
+import { Fn, Loop, If, Break, int, float, positionGeometry, vec2, vec3, vec4, ivec2, textureLoad, texture, uniform, positionView, normalView, normalViewGeometry, smoothstep, dot, clamp, max, min, mix, normalize, cross, directPointLight, select, roughness, abs, reflect, fract, floor, sin, exp, length, atan, step, sqrt, log2, getDistanceAttenuation, clearcoatRoughness, renderGroup,
+  BRDF_GGX, BRDF_Lambert, F_Schlick, diffuseContribution, specularColor, specularColorBlended, specularF90, positionViewDirection } from 'three/tsl';
 import ClusteredLightsNode from 'three/examples/jsm/tsl/lighting/ClusteredLightsNode.js';
+import { TEXTS } from './texts.js';
+import { formula } from './light-formula.js';
 import { writeDecals, decalPass, pictureAt, PX as PIC_PX } from './decals-gpu.js';
 
 const ROW0 = 4, ROWS = 12;   // (three's rows are 0..3)
@@ -63,10 +66,72 @@ function shapeNode(i, u, v) {
   for (let p = 4; p >= 0; p--) col6 = select(pane.lessThan(p + .5), vec3(...PANES[p]), col6);
   const k7 = box(.1, .9).mul(sm(.12, .2, fract(u.sub(.1).mul(7.5)))).mul(line(v.sub(.3), .015));
   const ks = [k0, k1, k2, k3, k4, k5, null, k7];
-  let out = vec3(1);
-  for (let s = 7; s >= 0; s--) out = select(i.lessThan(s + .5), s === 6 ? col6.mul(k6) : vec3(ks[s]), out);
+  const colour = s => s === 6 ? col6.mul(k6) : vec3(ks[s]);
+  if (import.meta.env?.DEV && KitLampsNode.reference) {
+    let out = vec3(1);
+    for (let s = 7; s >= 0; s--) out = select(i.lessThan(s + .5), colour(s), out);
+    return out;
+  }
+  // A light has only one shape across its footprint. A headlamp
+  // shouldn't have to compute stained glass or a tree's shadow.
+  const out = vec3(1).toVar();
+  let branch;
+  for (let s = 0; s < ks.length; s++) {
+    const test = i.lessThan(s + .5), put = () => { out.assign(colour(s)); };
+    branch = branch ? branch.ElseIf(test, put) : If(test, put);
+  }
   return out;
 }
+// One pure function per renderer. Three can reuse the generated function
+// across all materials. No uniforms, material state or atlas bindings here.
+const lightShape = Fn(([i, u, v]) => shapeNode(i, u, v)).setLayout({
+  name: 'gsLightShape', type: 'vec3',
+  inputs: ['kind', 'x', 'y'].map(name => ({ name, type: 'float' })),
+});
+
+// A sign or tube lights a surface from two different places. For the stock
+// physical model we can request exactly the diffuse response at the closest
+// point and exactly the specular response at the reflection. Reuse the same
+// Three BRDFs for a point light. Other models still own all of direct().
+const standard = m => m.multiScatteringCompensation && m.direct === PhysicalLightingModel.prototype.direct &&
+  !m.clearcoat && !m.sheen && !m.iridescence && !m.anisotropy && !m.retroreflection && !m.diffuseRoughness;
+const incoming = (L, rgb, N) => N.dot(L).clamp().mul(rgb);
+const rayInputs = { ray: 'vec3', lit: 'vec3', n: 'vec3', eye: 'vec3', base: 'vec3', f90: 'float' };
+const reflected = formula('gsReflected', 'vec3', { ...rayInputs, rough: 'float' }, ([L, rgb, N, V, f0, f90, roughness]) => {
+  return incoming(L, rgb, N).mul(BRDF_GGX({ lightDirection: L, normalView: N, viewDirection: V, f0, f90, roughness }));
+});
+const scattered = formula('gsScattered', 'vec3', { ...rayInputs, tint: 'vec3' }, ([L, rgb, N, V, f0, f90, diffuseColor]) => {
+  const dotVH = V.dot(L.add(V).normalize()).clamp();
+  return incoming(L, rgb, N).mul(BRDF_Lambert({ diffuseColor })).mul(F_Schlick({ f0, f90, dotVH }).oneMinus());
+});
+function direct(lm, out, ld, cd, ls, cs) {
+  out.directDiffuse.addAssign(scattered(ld, cd, normalView, positionViewDirection, specularColor, specularF90, diffuseContribution));
+  out.directSpecular.addAssign(reflected(ls, cs, normalView, positionViewDirection, specularColorBlended, specularF90, roughness).mul(lm.multiScatteringCompensation));
+}
+
+// Representative points on a finite tube or rectangular sign. The
+// closest point is used for diffuse light. The mirror point is what a
+// wet road shows. Compute both positions once, also for the image UVs.
+const tubeAt = formula('gsTubeAt', 'vec2', { d: 'vec3', ray: 'vec3', axis: 'vec3', span: 'float' }, ([d, R, a, ha]) => {
+  const near = clamp(dot(d, a).negate(), ha.negate(), ha);
+  const L0 = d.sub(a.mul(ha)), Ld = a.mul(ha.mul(2)), rl = dot(R, Ld);
+  const t = clamp(dot(R, L0).mul(rl).sub(dot(L0, Ld)).div(max(dot(Ld, Ld).sub(rl.mul(rl)), 1e-4)), 0, 1);
+  return vec2(near, t.mul(ha.mul(2)).sub(ha));
+});
+const signAt = formula('gsSignAt', 'vec4', {
+  d: 'vec3', ray: 'vec3', a: 'vec3', ha: 'float', b: 'vec3', hb: 'float', n: 'vec3',
+}, ([d, R, a, ha, b, hb, n]) => {
+  const sa = clamp(dot(d, a).negate(), ha.negate(), ha), sb = clamp(dot(d, b).negate(), hb.negate(), hb);
+  const den = dot(n, R), s = dot(n, d).div(select(abs(den).lessThan(1e-4), float(1e-4), den)), hit = R.mul(max(s, 0)).sub(d);
+  const ma = select(s.greaterThan(0), clamp(dot(hit, a), ha.negate(), ha), sa);
+  const mb = select(s.greaterThan(0), clamp(dot(hit, b), hb.negate(), hb), sb);
+  return vec4(sa, sb, ma, mb);
+});
+const signLod = formula('gsSignLod', 'vec2', { size: 'float', d: 'vec3', s: 'vec3', rough: 'float' }, ([big, nearP, specV, rough]) => {
+  const lodD = clamp(log2(length(nearP).div(big)).add(Math.log2(PIC_PX) - 2), 1, Math.log2(PIC_PX));
+  const lodS = clamp(log2(max(rough.mul(rough), .002).mul(length(specV)).div(big).mul(PIC_PX / 2).add(1)), 0, Math.log2(PIC_PX));
+  return vec2(lodD, lodS);
+});
 
 /**
  * three's clustered lights with the kit's lamps (lamps.js). Also keeps the face light (HDView.faceLight) out of the
@@ -86,6 +151,19 @@ export class KitLampsNode extends ClusteredLightsNode {
   }
   _isClusteredLight(l) { return !l.userData.gsFill && super._isClusteredLight(l); }
   getBuiltinLights() { const a = this._gsBuiltin ||= []; a.length = 0; a.push(...super.getBuiltinLights(), MARK); return a; }   // (and the atlas's stand-in, above)
+  setupLightsNode(builder) {
+    const list = super.setupLightsNode(builder);
+    // Three sorts lights by id. The atlas marker is a shader node, so its id
+    // comes from a different counter than the lights in the scene. The order
+    // modules load used to move this no-op among the lights across launches.
+    // Leave every real light in Three's order and retain the marker for the
+    // observer that invalidates bindings when the atlas changes size.
+    if (TEXTS.liveLights && list[list.length - 1] !== MARK) {
+      const i = list.indexOf(MARK);
+      if (i >= 0) { list.splice(i, 1); list.push(MARK); }
+    }
+    return list;
+  }
   _updateLightsTexture(camera) {
     super._updateLightsTexture(camera);
     const tex = this._lightsTexture, data = tex.image.data, line = tex.image.width * 4, order = this._lightSortOrder, n = order.length;
@@ -107,12 +185,25 @@ export class KitLampsNode extends ClusteredLightsNode {
     }
     writeDecals(this, camera, this.gsScene?.gsView?.gsGrid);
   }
+  setupDirectLight(builder, lightNode, data) {
+    // For the sun, reuse the same two functions already in the shader for
+    // the local lights. Keep Three's own path for extended materials.
+    const { lightingModel: lm, reflectedLight: out } = builder.context;
+    if (standard(lm) && !(import.meta.env?.DEV && KitLampsNode.reference)) {
+      direct(lm, out, data.lightDirection, data.lightColor, data.lightDirection, data.lightColor);
+    } else super.setupDirectLight(builder, lightNode, data);
+  }
   setupLights(builder, lightNodes) {
     this._initGrid(builder.renderer);
     const lightingModel = builder.context.reflectedLight;
     lightingModel.directDiffuse.toStack(); lightingModel.directSpecular.toStack();
     decalPass(this, builder);   // (the decals first: every light, the sun's and the sky's too, lights the marked surface)
     LightsNode.prototype.setupLights.call(this, builder, lightNodes);
+    // BasicLightingModel keeps its light map, environment and decals. Its
+    // direct() is empty, so traversing the grid cannot affect its colour.
+    const old = import.meta.env?.DEV && KitLampsNode.reference;
+    if (!old && builder.context.lightingModel.direct === LightingModel.prototype.direct) return;
+    const fast = !old && standard(builder.context.lightingModel);
     const T = this._lightsTexture, V = this._cameraViewMatrix, rev = !!builder.renderer.reversedDepthBuffer;
     Fn(() => {
       // (the same for every lamp of the pixel: worked out once)
@@ -134,17 +225,14 @@ export class KitLampsNode extends ClusteredLightsNode {
           cut.assign(X.w);
           const A = textureLoad(T, ivec2(li, ROW0 + 5)), a = V.mul(vec4(A.xyz, 0)).xyz, ha = A.w, d = lightVector.toVar();
           If(X.z.lessThan(1.5), () => {
-            const tNear = clamp(dot(d, a).negate(), ha.negate(), ha);
-            const L0 = d.sub(a.mul(ha)), Ld = a.mul(ha.mul(2)), rl = dot(R, Ld);
-            const tR = clamp(dot(R, L0).mul(rl).sub(dot(L0, Ld)).div(max(dot(Ld, Ld).sub(rl.mul(rl)), 1e-4)), 0, 1).mul(ha.mul(2)).sub(ha);
-            lightVector.assign(d.add(a.mul(tNear))); specV.assign(d.add(a.mul(tR)));
+            const t = tubeAt(d, R, a, ha).toVar();
+            lightVector.assign(d.add(a.mul(t.x))); specV.assign(d.add(a.mul(t.y)));
             size.assign(vec3(ha, 0, max(length(specV), .05)));
           }).Else(() => {
             const B = textureLoad(T, ivec2(li, ROW0 + 6)), b = V.mul(vec4(B.xyz, 0)).xyz, hb = B.w, n = cross(a, b);
-            const nearP = d.add(a.mul(clamp(dot(d, a).negate(), ha.negate(), ha))).add(b.mul(clamp(dot(d, b).negate(), hb.negate(), hb)));
-            const den = dot(n, R), s = dot(n, d).div(select(abs(den).lessThan(1e-4), float(1e-4), den)), hit = R.mul(max(s, 0)).sub(d);   // (from the sign's middle)
-            const mirP = d.add(a.mul(clamp(dot(hit, a), ha.negate(), ha))).add(b.mul(clamp(dot(hit, b), hb.negate(), hb)));
-            lightVector.assign(nearP); specV.assign(select(s.greaterThan(0), mirP, nearP));
+            const points = signAt(d, R, a, ha, b, hb, n).toVar();
+            lightVector.assign(d.add(a.mul(points.x)).add(b.mul(points.y)));
+            specV.assign(d.add(a.mul(points.z)).add(b.mul(points.w)));
             size.assign(vec3(ha, hb, max(length(specV), .05)));
             col.mulAssign(smoothstep(0, .06, dot(d.negate(), n)));   // (its front only)
             // a sign that lights with its own picture (a TV, a video wall, a stained window): its colour where each part of
@@ -154,12 +242,9 @@ export class KitLampsNode extends ClusteredLightsNode {
             // by roughness (a wet road shows the picture, a dull floor its colours)
             const cell = textureLoad(T, ivec2(li, ROW0 + 7)).y;
             If(cell.greaterThanEqual(0), () => {
-              const big = max(ha, hb), sa = clamp(dot(d, a).negate(), ha.negate(), ha), sb = clamp(dot(d, b).negate(), hb.negate(), hb);
-              const ma = select(s.greaterThan(0), clamp(dot(hit, a), ha.negate(), ha), sa), mb = select(s.greaterThan(0), clamp(dot(hit, b), hb.negate(), hb), sb);
-              const lodD = clamp(log2(length(nearP).div(big)).add(Math.log2(PIC_PX) - 2), 1, Math.log2(PIC_PX));
-              const lodS = clamp(log2(max(rough.mul(rough), .002).mul(length(specV)).div(big).mul(PIC_PX / 2).add(1)), 0, Math.log2(PIC_PX));
-              picD.assign(pictureAt(cell, vec2(sa.div(ha), sb.div(hb)).mul(.5).add(.5), lodD));
-              picS.assign(pictureAt(cell, vec2(ma.div(ha), mb.div(hb)).mul(.5).add(.5), lodS));
+              const lod = signLod(max(ha, hb), lightVector, specV, rough).toVar(), halfSize = vec2(ha, hb);
+              picD.assign(pictureAt(cell, points.xy.div(halfSize).mul(.5).add(.5), lod.x));
+              picS.assign(pictureAt(cell, points.zw.div(halfSize).mul(.5).add(.5), lod.y));
             });
           });
         });
@@ -177,7 +262,7 @@ export class KitLampsNode extends ClusteredLightsNode {
               If(X.y.greaterThanEqual(0), () => {
                 // (a round lamp's shape fades out towards its picture's edge, where the shape ends and the lamp shines on)
                 const edge = select(spotOffset.lessThan(-.5), sm(0, .08, min(min(uv.x, uv.y), min(uv.x.oneMinus(), uv.y.oneMinus()))), inside);
-                col.mulAssign(mix(vec3(1), shapeNode(X.y, uv.x, uv.y), edge));
+                col.mulAssign(mix(vec3(1), (old ? shapeNode : lightShape)(X.y, uv.x, uv.y), edge));
               });
               If(X.x.greaterThanEqual(0).and(inside.greaterThan(.5)), () => {
                 const cols = ATLAS_U.x, rows = ATLAS_U.y, spx = ATLAS_U.z, h = float(.5).div(spx);
@@ -204,11 +289,17 @@ export class KitLampsNode extends ClusteredLightsNode {
               lm.clearcoat = cc; lm.sheen = sh;
             };
             const toS = specV.normalize(), litS = col.mul(att(specV)).mul(picS);
+            if (fast) {
+              direct(lm, RL, lightVector.normalize(), col.mul(att(lightVector)).mul(picD), toS, litS.mul(spread(rough)));
+              return;
+            }
             go(lightVector.normalize(), col.mul(att(lightVector)).mul(picD), RL.directDiffuse, sink, false, sh);
             go(toS, litS.mul(spread(rough)), sink, RL.directSpecular, false, false);
             if (cc) go(toS, litS.mul(spread(clearcoatRoughness)), sink, sink, true, false);
           }).Else(() => {
-            builder.lightsNode.setupDirectLight(builder, this, directPointLight({ color: col.mul(spotAttenuation), lightVector, cutoffDistance: cut, decayExponent: decay }));
+            const ray = directPointLight({ color: col.mul(spotAttenuation), lightVector, cutoffDistance: cut, decayExponent: decay });
+            if (fast) direct(builder.context.lightingModel, builder.context.reflectedLight, ray.lightDirection, ray.lightColor, ray.lightDirection, ray.lightColor);
+            else builder.lightsNode.setupDirectLight(builder, this, ray);
           });
         });
       });

@@ -217,15 +217,11 @@ More in docs/maker-kit.md: "The open sea and its shore", "Weather that changes t
 
 1 game uses it (`node scripts/examples.mjs gs.outdoors` lists them). The shortest:
 
-`src/games/long-shadow.js` (Long Shadow, village, 4401 lines):
+`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
 
 ```js
 const { HDView, Particles, pbr, rbox, sun, surface, speckle, THREE } = gs.hd;
 const { Land, Water, Wind, looks, groundDetail, horizon, impostor } = gs.outdoors;
-// …
-function bridgeDeck(land) {
-  const top = z => Math.max(land.height(BRIDGE.x - 3, z), land.height(BRIDGE.x, z), land.height(BRIDGE.x + 3, z)), ya = top(BRIDGE.z0), yb = top(BRIDG
-  return z => { const t = clamp((z - BRIDGE.z0) / (BRIDGE.z1 - BRIDGE.z0), 0, 1); return Math.max(lerp(ya, yb, t) + BRIDGE.hump * Math.sin(Math.PI * t
 // …
 // rain, and pushes the bullets; its gusts roll down the valley, so the grass shows one coming
 const AIR = new Wind({ x: 2.5, z: 0, gust: .45, gustSize: 90, sway: .1, grass: .25 });
@@ -241,4 +237,6 @@ function rockMat(tex) { const m = new THREE.MeshStandardMaterial({ vertexColors:
 // …
   // ---- land, with the nests and the village levelled, painted by the ground shader
   const tex = groundDetail();
+  const land = new Land({ kind: shape, size: 640, segments: 128, material: groundMat(tex) });
+  for (const n of Object.values(NESTS)) land.flatten(n.x, n.z, 5, undefined, n === NESTS.tower ? 3.5 : 6);   // (the water tower stands by the railway
 ```

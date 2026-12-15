@@ -6,7 +6,8 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
 import { PitchDetector } from 'pitchy';
 import { store } from '../util.js';
-import { register, onRelease } from './cleanup.js';
+import { register, onRelease, currentOwner } from './cleanup.js';
+import { isolatedClock } from './tick.js';
 
 const native = Capacitor.isNativePlatform();
 
@@ -32,6 +33,13 @@ export const hapticHooks = { pad: null };
 const PAD_FEEL = { tick: [.12, 14], light: [.25, 22], medium: [.45, 32], heavy: [.8, 48], success: [.4, 70], warning: [.55, 80], error: [.75, 120] };
 const STEPS = ['tick', 'light', 'medium', 'heavy'];
 const SCALE = { light: .5, normal: 1, strong: 1.7 };
+// Capacitor can report unsupported hardware by rejecting after the call has returned.
+const noHaptics = () => {};
+// A swipe alone need not activate the page. Browsers can reject even
+// vibrate(0) when an untouched preview leaves the feed.
+function webVibrate(pattern) {
+  try { if (navigator.userActivation?.hasBeenActive !== false) navigator.vibrate?.(pattern); } catch { /* no vibration */ }
+}
 /** The kind of tap to play once the strength setting is applied (one step softer or harder). */
 function shifted(kind) {
   const st = hapticSettings.strength, i = STEPS.indexOf(kind);
@@ -45,12 +53,16 @@ export function haptic(kind = 'light') {
   kind = shifted(kind);
   try {
     if (native) {
-      if (kind === 'tick') return Haptics.selectionChanged();
-      if (kind === 'success' || kind === 'warning' || kind === 'error') return Haptics.notification({ type: { success: NotificationType.Success, warning: NotificationType.Warning, error: NotificationType.Error }[kind] });
-      return Haptics.impact({ style: { light: ImpactStyle.Light, medium: ImpactStyle.Medium, heavy: ImpactStyle.Heavy }[kind] || ImpactStyle.Light });
+      if (kind === 'tick') return Haptics.selectionChanged().catch(noHaptics);
+      if (kind === 'success' || kind === 'warning' || kind === 'error') {
+        const type = { success: NotificationType.Success, warning: NotificationType.Warning, error: NotificationType.Error }[kind];
+        return Haptics.notification({ type }).catch(noHaptics);
+      }
+      const style = { light: ImpactStyle.Light, medium: ImpactStyle.Medium, heavy: ImpactStyle.Heavy }[kind] || ImpactStyle.Light;
+      return Haptics.impact({ style }).catch(noHaptics);
     }
     const v = VIBE[kind] ?? 15, k = SCALE[hapticSettings.strength];
-    navigator.vibrate?.(Array.isArray(v) ? v.map((ms, j) => j % 2 ? ms : Math.round(ms * k)) : Math.round(v * k));
+    webVibrate(Array.isArray(v) ? v.map((ms, j) => j % 2 ? ms : Math.round(ms * k)) : Math.round(v * k));
     if (hapticHooks.pad) { const [st, ms] = PAD_FEEL[kind] || PAD_FEEL.light; hapticHooks.pad(Math.min(1, st * k), ms); }
   } catch { /* no haptics here */ }
 }
@@ -59,24 +71,28 @@ export function haptic(kind = 'light') {
  *  is a quick run of taps, since iOS ignores vibration lengths. */
 // Pending taps of a buzz() pattern, so leaving the game, pausing or turning haptics off stops them.
 const buzzing = new Set();
+function tapAfter(ms, style) {
+  const t = setTimeout(() => {
+    buzzing.delete(t);
+    if (hapticSettings.on) try { Haptics.impact({ style }).catch(noHaptics); } catch { /* none */ }
+  }, ms);
+  buzzing.add(t);
+}
 function stopBuzz() {
   for (const t of buzzing) clearTimeout(t);
   buzzing.clear();
-  if (!native) try { navigator.vibrate?.(0); } catch { /* none */ }
-  if (rich && richPlaying) { richPlaying = false; try { rich.stop(); } catch { /* none */ } }
+  if (!native) webVibrate(0);
+  if (rich && richPlaying) { richPlaying = null; try { rich.stop().catch(noHaptics); } catch { /* none */ } }
 }
 export function buzz(pattern, short = 90, long = 380, gap = 220) {
   let at = 0;
   const style = { light: ImpactStyle.Medium, normal: ImpactStyle.Heavy, strong: ImpactStyle.Heavy }[hapticSettings.strength];
   for (const p of pattern) {
     const d = p ? long : short;
-    if (native && hapticSettings.on) for (let k = 0; k < d; k += 45) {
-      const t = setTimeout(() => { buzzing.delete(t); if (hapticSettings.on) try { Haptics.impact({ style }); } catch { /* none */ } }, at + k);
-      buzzing.add(t);
-    }
+    if (native && hapticSettings.on) for (let k = 0; k < d; k += 45) tapAfter(at + k, style);
     at += d + gap;
   }
-  if (!native && hapticSettings.on) { const seq = []; pattern.forEach((p, i) => { seq.push(p ? long : short); if (i < pattern.length - 1) seq.push(gap); }); try { navigator.vibrate?.(seq); } catch { /* none */ } }
+  if (!native && hapticSettings.on) { const seq = []; pattern.forEach((p, i) => { seq.push(p ? long : short); if (i < pattern.length - 1) seq.push(gap); }); webVibrate(seq); }
   // (a controller: each buzz of the pattern as a rumble of its length)
   if (!native && hapticSettings.on && hapticHooks.pad) {
     let t = 0;
@@ -99,7 +115,7 @@ export function canBuzz() { return hapticSettings.on && (native || typeof naviga
 // (plugins/rich-haptics). Phones without them get the closest thing: quick taps, or plain buzzes.
 // The player's haptics setting applies (off: nothing; light / strong: softer / harder).
 const rich = native && Capacitor.isPluginAvailable('RichHaptics') ? registerPlugin('RichHaptics') : null;
-let richPlaying = false;
+let richPlaying = null;
 const ok01 = v => Math.max(0, Math.min(1, +v || 0));
 /** Ready-made patterns: hapticPattern(name, { len, strength }). */
 export const HAPTICS = Object.freeze({
@@ -132,20 +148,25 @@ export function hapticPattern(events, o = {}) {
   if (!list.length) return 0;
   stopBuzz();
   if (rich) {
-    richPlaying = true;
-    rich.play({ events: list }).then(r => { if (!r?.played && hapticSettings.on) fallbackPattern(list); }, () => fallbackPattern(list));
-    const t = setTimeout(() => { buzzing.delete(t); richPlaying = false; }, end * 1000 + 50); buzzing.add(t);
+    // This pattern can be replaced or paused while the phone decides if it can play.
+    richPlaying = list;
+    const fallback = () => { if (richPlaying === list && hapticSettings.on) fallbackPattern(list); };
+    try { rich.play({ events: list }).then(r => { if (!r?.played) fallback(); }, fallback); }
+    catch { fallback(); }
+    const t = setTimeout(() => { buzzing.delete(t); richPlaying = null; }, end * 1000 + 50); buzzing.add(t);
     return end;
   }
   fallbackPattern(list);
   return end;
 }
 /** Stops a pattern (and any buzz()) still playing. */
-export function stopHaptics() { stopBuzz(); }
+export function stopHaptics() { if (!isolatedClock()) stopBuzz(); }
 function fallbackPattern(list) {
   if (native) {
     // quick taps: one for each tap event, a run of them through each buzz, harder for stronger
-    const tapAt = (ms, s) => { if (s < .08) return; const t = setTimeout(() => { buzzing.delete(t); if (hapticSettings.on) try { Haptics.impact({ style: s > .7 ? ImpactStyle.Heavy : s > .35 ? ImpactStyle.Medium : ImpactStyle.Light }); } catch { /* none */ } }, ms); buzzing.add(t); };
+    const tapAt = (ms, s) => {
+      if (s >= .08) tapAfter(ms, s > .7 ? ImpactStyle.Heavy : s > .35 ? ImpactStyle.Medium : ImpactStyle.Light);
+    };
     for (const e of list) {
       if (!e.len) { tapAt(e.at * 1000, e.strength); continue; }
       for (let q = 0; q < e.len; q += .045) tapAt((e.at + q) * 1000, e.strength + ((e.to ?? e.strength) - e.strength) * (q / e.len));
@@ -161,27 +182,56 @@ function fallbackPattern(list) {
   }
   const seq = []; let wait = 0;
   for (let i = 0; i < n; i++) { const on = Math.round(amp[i] * 20); if (on < 3) { wait += 20; continue; } seq.push(wait, on); wait = 20 - on; }
-  if (seq.length) try { navigator.vibrate(seq); } catch { /* none */ }
+  if (seq.length) webVibrate(seq);
 }
 
 /* ---------- permissions that need a user gesture (iOS motion) ---------- */
-// Games call want('motion') when created; the request fires on the player's next tap (the Play tap).
-const wanted = new Set(); let motionAllowed = null;
-export function want(feature) { wanted.add(feature); }
-async function onGesture() {
-  if (wanted.has('motion') && motionAllowed === null) {
-    try {
-      const req = window.DeviceMotionEvent?.requestPermission, req2 = window.DeviceOrientationEvent?.requestPermission;
-      if (req) { const r = await req(); motionAllowed = r === 'granted'; if (req2) await req2(); } else motionAllowed = true;
-    } catch { motionAllowed = false; }
-    if (motionAllowed) startSensors();
-  }
+// Several previews can exist at once. Remember intent on the card that requested it, never the
+// whole feed. Only the host supplies active() and calls play() (including after a delayed start).
+const wanted = new WeakSet();
+const gates = [window.DeviceMotionEvent, window.DeviceOrientationEvent].filter(t => t?.requestPermission);
+let motionAllowed = gates.length ? null : true;
+export const deviceSession = {
+  active: null,
+  play() {
+    const s = deviceSession.active?.();
+    if (wanted.has(s) || s?.def?.uses?.includes('motion')) need();
+  },
+};
+const card = () => currentOwner() || deviceSession.active?.();
+const inactive = () => deviceSession.active && currentOwner() && currentOwner() !== deviceSession.active();
+export function want(feature) {
+  const s = card();
+  if (feature === 'motion' && s) wanted.add(s);
 }
-// Sensors run only while a game reads them: the first tilt() / onShake() / heading()... switches them
-// on (that reading is still null, as before any sensor event), and they switch off when the app is
-// hidden or the player leaves the game. Tap-only games never wake them.
-let lastNeed = 0;
-function need() { lastNeed = performance.now(); if (motionAllowed && !sensorsOn && !globalThis.document?.hidden) startSensors(); }
+async function onGesture(e) {
+  if (motionAllowed !== null) return;
+  const s = deviceSession.active?.(), target = e.target;
+  if (!s || s.dropped || s.failed || s.paused) return;
+  if (s.state === 'playing') {
+    // A table's AR chip calls want() on pointerdown, in time for this same pointerup.
+    if (target !== s.canvas || !wanted.has(s)) return;
+  } else {
+    if (!s.overlay?.contains(target) && !target?.closest?.('.info-play')) return;
+    if (target?.closest?.('.shop .chip,.ov-rank')) return;
+    if (!wanted.has(s) && !s.def.uses?.includes('motion')) return;
+  }
+  // Call both static methods with their receivers while the gesture is still live. A pending
+  // prompt must not be duplicated, and a late answer must not wake a different card.
+  motionAllowed = false;
+  try {
+    const answers = await Promise.all(gates.map(t => t.requestPermission()));
+    motionAllowed = answers.every(answer => answer === 'granted');
+  } catch { /* denied */ }
+  if (motionAllowed && s === deviceSession.active?.()) need();
+}
+function need() {
+  if (!motionAllowed || globalThis.document?.hidden || inactive()) return false;
+  const s = deviceSession.active?.();
+  if (deviceSession.active && (!s || s.dropped || s.paused || (s.state !== 'playing' && !s.starting))) return false;
+  if (!sensorsOn) startSensors();
+  return true;
+}
 addEventListener('pointerup', onGesture, true);
 
 /* ---------- motion sensors: tilt, shake, compass ---------- */
@@ -198,7 +248,7 @@ function stopSensors() {
   removeEventListener('deviceorientation', onOrient);
   removeEventListener('deviceorientationabsolute', onOrientAbs);
   removeEventListener('devicemotion', onDevMotion);
-  tiltState.ok = false; raw.alpha = null; raw.absT = -1e9; lastAcc = null; headingDeg = null;   // no stale readings when they come back
+  tiltState.ok = false; tiltState.base = null; raw.alpha = null; raw.absT = -1e9; lastAcc = null; headingDeg = null;
 }
 function onOrient(e) {
     if (e.beta == null) return;
@@ -227,48 +277,55 @@ function onDevMotion(e) {
     if (lastAcc) {
       const jerk = Math.abs(a.x - lastAcc.x) + Math.abs(a.y - lastAcc.y) + Math.abs(a.z - lastAcc.z);
       const now = performance.now();
-      if (jerk > 28 && now - lastShake > 250) { lastShake = now; shakeCbs.forEach(cb => cb(jerk)); }
+      if (jerk > 28 && now - lastShake > 250) { lastShake = now; notify(shakeCbs, jerk); }
     }
     lastAcc = { x: a.x, y: a.y, z: a.z };
     if (motionCbs.size) {
       const l = e.acceleration, r = e.rotationRate || {};
       const m = { gx: a.x, gy: a.y, gz: a.z, ax: l?.x ?? null, ay: l?.y ?? null, az: l?.z ?? null, ra: r.alpha || 0, rb: r.beta || 0, rg: r.gamma || 0, dt: (e.interval || 16) > 1 ? (e.interval || 16) / 1000 : e.interval, t: performance.now() };
-      motionCbs.forEach(cb => cb(m));
+      notify(motionCbs, m);
     }
 }
-if (!window.DeviceMotionEvent?.requestPermission) { /* Android/desktop: no prompt needed */ motionAllowed = true; }
 globalThis.document?.addEventListener?.('visibilitychange', () => {
   if (document.hidden) stopSensors();
-  else if (shakeCbs.size || motionCbs.size || performance.now() - lastNeed < 5000) need();
+  else deviceSession.play();
 });
 
 /** Current tilt as {x, y} in -1..1 relative to how the phone was held when play started, or null if no sensor. */
-export function tilt() { need(); return tiltState.ok ? { x: tiltState.x, y: tiltState.y } : null; }
+export function tilt() { return need() && tiltState.ok ? { x: tiltState.x, y: tiltState.y } : null; }
 /** Make the current phone angle the new "flat". Call from a game's reset(). */
-export function calibrateTilt() { tiltState.base = null; }
+export function calibrateTilt() { if (!inactive()) tiltState.base = null; }
 const motionCbs = new Set();
 /**
  * Raw motion readings (kit use: gs.moves turns these into swings, punches and flips). cb gets
  * { gx, gy, gz (m/s² with gravity), ax, ay, az (without gravity, or null), ra, rb, rg (rotation,
  * degrees/s about the phone's z, x and y axes), dt, t }. Returns an unsubscribe function.
  */
-export function onMotion(cb) { want('motion'); motionCbs.add(cb); need(); return untilLeft(() => motionCbs.delete(cb)); }
+export function onMotion(cb) { return subscribe(motionCbs, cb); }
 /** Subscribe to shakes; returns an unsubscribe function. */
-export function onShake(cb) { shakeCbs.add(cb); need(); return untilLeft(() => shakeCbs.delete(cb)); }
-// A subscription made in make() / reset() ends when its card leaves the feed, so a game that never
-// unsubscribes doesn't keep the sensors on (and itself in memory) for the rest of the session.
-function untilLeft(off) { onRelease(off); return off; }
+export function onShake(cb) { return subscribe(shakeCbs, cb); }
+function subscribe(set, cb) {
+  const entry = { owner: card(), cb };
+  const off = () => set.delete(entry);
+  entry.transient = !onRelease(off);
+  set.add(entry); want('motion'); need();
+  return off;
+}
+function notify(set, value) {
+  const s = deviceSession.active?.();
+  if (deviceSession.active && (s?.state !== 'playing' || s.paused || s.dropped)) return;
+  for (const { owner, cb } of set) if (!deviceSession.active || owner === s) cb(value);
+}
 /** Raw phone orientation for AR (src/kit/ar3d.js): { alpha, beta, gamma } in degrees plus the screen
  *  rotation, or null when there is no live gyro reading. abs: true when it's compass-locked (no drift). */
 export function orientation() {
-  need();
-  if (raw.alpha == null || performance.now() - raw.t > 1500) return null;
+  if (!need() || raw.alpha == null || performance.now() - raw.t > 1500) return null;
   return { alpha: raw.alpha, beta: raw.beta, gamma: raw.gamma, abs: raw.abs, screen: (screen.orientation?.angle ?? window.orientation ?? 0) | 0 };
 }
 /** Compass heading in degrees (0 = north), or null. */
-export function heading() { need(); return headingDeg; }
+export function heading() { return need() ? headingDeg : null; }
 /** True when the phone is lying screen-down, false when not, null with no sensor. */
-export function faceDown() { need(); return tiltState.ok ? Math.abs(tiltState.beta) > 120 : null; }
+export function faceDown() { return need() && tiltState.ok ? Math.abs(tiltState.beta) > 120 : null; }
 
 /* ---------- microphone ---------- */
 // Asking for the mic or camera can take a while (the permission prompt). If the game stops it, or the
@@ -288,14 +345,21 @@ const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 
  * Read them every frame. Pitch uses pitchy (the McLeod pitch method). Always offer a touch way to play.
  */
 export function startMic() {
+  if (inactive()) return Promise.resolve(null);
   if (mic) return Promise.resolve(mic);
   if (micAsk) return micAsk;
   const gen = micGen;
   return micAsk = (async () => {
+    let stream, ctx;
+    const close = () => {
+      stream?.getTracks().forEach(t => t.stop());
+      try { ctx?.close()?.catch(() => {}); } catch { /* already closed */ }
+    };
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-      if (gen !== micGen) { stream.getTracks().forEach(t => t.stop()); return null; }   // stopped while asking
-      const ctx = new (window.AudioContext || window.webkitAudioContext)(), src = ctx.createMediaStreamSource(stream), an = ctx.createAnalyser();
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      if (gen !== micGen) { close(); return null; }   // stopped while asking
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = ctx.createMediaStreamSource(stream), an = ctx.createAnalyser();
       an.fftSize = 2048; an.smoothingTimeConstant = 0; src.connect(an);
       const wave = new Float32Array(an.fftSize), spec = new Uint8Array(an.frequencyBinCount), detector = PitchDetector.forFloat32Array(an.fftSize);
       detector.minVolumeDecibels = -45;
@@ -330,38 +394,50 @@ export function startMic() {
         blow() { return live ? hear().blow : 0; },
         whistle() { return live ? hear().whistle : 0; },
         clapped() { if (!live) return false; hear(); if (!claps) return false; claps--; return true; },
-        stop() { if (!live) return; live = false; stream.getTracks().forEach(t => t.stop()); ctx.close(); if (mic === m) mic = null; },
+        stop() { if (!live) return; live = false; close(); if (mic === m) mic = null; },
       };
       return mic = m;
-    } catch { return null; } finally { micAsk = null; }
-  })();
+    } catch { close(); return null; }
+  })().finally(() => { if (gen === micGen) micAsk = null; });
 }
-export function stopMic() { micGen++; mic?.stop(); }
+export function stopMic() { if (!inactive()) { micGen++; micAsk = null; mic?.stop(); } }
 
 /* ---------- camera ---------- */
-let cam = null, camAsk = null, camGen = 0;
+let cam = null, camAsk = null, camGen = 0, opening = null;
 /** Start the back camera. Resolves to { video, stop() } (video is a playing <video>) or null if refused. */
 export function startCamera() {
+  if (inactive()) return Promise.resolve(null);
   if (cam) return Promise.resolve(cam);
   if (camAsk) return camAsk;
   const gen = camGen;
   return camAsk = (async () => {
     let stream = null;
+    const close = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; };
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
-      const video = document.createElement('video'); video.playsInline = true; video.muted = true; video.srcObject = stream; await video.play();
-      if (gen !== camGen) { stream.getTracks().forEach(t => t.stop()); return null; }   // stopped while asking
-      let live = true;
-      const c = { video, stop() { if (!live) return; live = false; stream.getTracks().forEach(t => t.stop()); if (cam === c) cam = null; } };
+      if (gen !== camGen) { close(); return null; }
+      const video = document.createElement('video'); video.playsInline = true; video.muted = true; video.srcObject = stream;
+      // play() may wait indefinitely while hidden. Release the track as soon as the card leaves.
+      const cancelled = new Promise(resolve => { opening = () => { close(); resolve(); }; });
+      await Promise.race([video.play(), cancelled]);
+      if (gen !== camGen) return null;
+      const c = { video, stop() { close(); if (cam === c) cam = null; } };
       return cam = c;
-    } catch { stream?.getTracks().forEach(t => t.stop()); return null; } finally { camAsk = null; }
-  })();
+    } catch { close(); return null; }
+  })().finally(() => { if (gen === camGen) opening = camAsk = null; });
 }
-export function stopCamera() { camGen++; cam?.stop(); }
+export function stopCamera() {
+  if (inactive()) return;
+  camGen++; camAsk = null; opening?.(); opening = null; cam?.stop();
+}
 
-// Round over or the player left: stop the mic, camera, pending buzzes and (unless a game is still
-// subscribed to shakes or moves) the motion sensors. Pausing stops the buzzes.
+// A card can stay in the feed for another play. Its make/reset subscriptions stay with it, idle.
+// Listeners installed during live play outside a make/reset lifetime belong only to this run.
 register('device', {
-  stop() { stopMic(); stopCamera(); stopBuzz(); if (!shakeCbs.size && !motionCbs.size) stopSensors(); },
-  pause() { stopBuzz(); },
+  stop() {
+    stopMic(); stopCamera(); stopBuzz(); stopSensors();
+    for (const set of [shakeCbs, motionCbs]) for (const entry of set) if (entry.transient) set.delete(entry);
+  },
+  pause() { stopBuzz(); stopSensors(); },
+  resume() { deviceSession.play(); },
 });

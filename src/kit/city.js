@@ -54,18 +54,20 @@ import { Sea } from './sea.js';
 import { phoneClass, speed } from './speed.js';
 import { sendUsed } from './gpu.js';
 import { bed, tone, Ears } from './sound.js';
-import { pause, built } from './slices.js';
+import { StillLoading } from './lazy.js';
+import { currentOwner, lifetime } from './cleanup.js';
+import { pause, built, loading } from './slices.js';
 import { rooms, ROOMS } from './city-rooms.js';
 import { Doors, DOOR_DEEP } from './city-doors.js';
 import { Fleet, CITY_CARS, PATROL, prepareTraffic, carKit, parkKit, parkKinds, ParkedGlass, paintOf } from './city-cars.js';
 import { byEdge, laneCar, laneMove, chaseCar, looseCar, meet } from './city-drive.js';
-import { addMoves, lifeStep, ambient, dangers, dodge, react, cower, witness, report, fromCar, promote, demote, fullStep, toRing, gather, hawkersOf, Brollies, carries } from './city-life.js';
+import { addMoves, lifeStep, ambient, dangers, dodge, react, cower, witness, report, fromCar, promote, demote, fullStep, resetPoses, toRing, gather, hawkersOf, Brollies, carries } from './city-life.js';
 import { DRESS_SHAPES, signAtlas, signAtlasSteps, shopLayout, dressBuilding, dressBits, dressShops, dressPlan, kerbs, blades, wires, drain } from './city-dress.js';
 import { districtWares, waresSpots, Wares, WARE_TRAY } from './city-wares.js';
 import { FACADE_SHAPES, facadeKit } from './city-facade.js';
 import { CLUTTER_SHAPES, clutterPlan } from './city-clutter.js';
 import { STREET_SHAPES, streetSigns, streetSignsSteps, hangSigns, signBits, streetHangs } from './city-street.js';
-import { Crowd } from './crowd.js';
+import { Crowd, attachCrowd } from './crowd.js';
 import { GroundPaint } from './ground-paint.js';
 import { Skyline, Standins } from './city-far.js';
 import { memory } from './memory.js';
@@ -74,7 +76,8 @@ import { DECO, NEON, COAST_SHAPES, SAND_COLOUR, WATER_Y, POND_Y, climateOf, tree
 import { wallMarks, wearMarks, WEAR, wallGeometry, wallMat } from './city-walls.js';
 import { facadeSkin } from './city-skin.js';
 import { WetStreet } from './city-wet.js';
-import { human } from './models/human.js';
+import { human, middleHuman, layeredCast, bundledStreet } from './models/human.js';
+import { readStreet } from './models/cast-read.js';
 import { vehicle } from './models/vehicles.js';
 import { tree as modelTree, prepareTree, loadTrees, treesIn } from './models/trees.js';
 import { PLANT_KINDS } from './models/plants.js';
@@ -777,7 +780,7 @@ function buildPaint(plan, dressing = null, wear = 0) {
   const Q0 = new Quads(), W = C('#e4e2da'), Y = C('#e0b22e'), y = .012, sideK = plan.side === 'left' ? -1 : 1, R = rng(plan.seed * 17 + 5), worn = new Color();
   // (on a hillside the paint and the drains lie on the slope)
   const q = plan.hill ? { top: (x0, z0, x1, z1, yy, s, col) => hillTop(Q0, plan, x0, z0, x1, z1, yy, col) } : Q0;
-  const strip = (x0, z0, x1, z1, col) => q.top(Math.min(x0, x1), Math.min(z0, z1), Math.max(x0, x1), Math.max(z0, z1), y, 0, dressing ? worn.copy(col).multiplyScalar(.62 + R() * .38) : col);
+  const strip = (x0, z0, x1, z1, col, height = y) => q.top(Math.min(x0, x1), Math.min(z0, z1), Math.max(x0, x1), Math.max(z0, z1), height, 0, dressing ? worn.copy(col).multiplyScalar(.62 + R() * .38) : col);
   const dashed = (alongX, c, a, b, w, col, on = 3, off = 6) => { for (let s = a + 1; s < b - 1; s += on + off) { const e = Math.min(b - 1, s + on); alongX ? strip(s, c - w / 2, e, c + w / 2, col) : strip(c - w / 2, s, c + w / 2, e, col); } };
   for (const e of plan.edges) {
     const A = plan.nodes[e.a], B = plan.nodes[e.b]; if (e.dx < 0 || e.dz < 0) continue;   // each road once
@@ -786,13 +789,15 @@ function buildPaint(plan, dressing = null, wear = 0) {
     if (e.lanes === 2) { for (const o of [-.16, .16]) alongX ? strip(a, c + o - .06, b, c + o + .06, Y) : strip(c + o - .06, a, c + o + .06, b, Y); for (const o of [-LANE - .2, LANE + .2]) dashed(alongX, c + o, a, b, .12, W); }
     else dashed(alongX, c, a, b, .12, Y, 3, 4);
     for (const o of [-half + .45, half - .45]) alongX ? strip(a, c + o - .06, b, c + o + .06, W) : strip(c + o - .06, a, c + o + .06, b, W);
-    // zebra crossings at both ends, and the stop line just before each, on the side cars arrive on
+    // Paint the crossing and stop bars over the lane lines. Coplanar white and yellow triangles
+    // swapped colour a pixel or a triangle at a time when the drawing centre moved.
+    const over = y + .002;
     for (const [end, dir] of [[a, 1], [b, -1]]) {
-      for (let s = -half + .8; s < half - .8; s += 1.1) alongX ? strip(end + dir * .4, c + s, end + dir * 3.2, c + s + .55, W) : strip(c + s, end + dir * .4, c + s + .55, end + dir * 3.2, W);
+      for (let s = -half + .8; s < half - .8; s += 1.1) alongX ? strip(end + dir * .4, c + s, end + dir * 3.2, c + s + .55, W, over) : strip(c + s, end + dir * .4, c + s + .55, end + dir * 3.2, W, over);
       // cars driving towards this end travel in -dir; their side of the road is to their right
       const tdx = alongX ? -dir : 0, tdz = alongX ? 0 : -dir, rx = -tdz * sideK, rz = tdx * sideK, sl = end + dir * 3.6;
       const o0 = .2, o1 = half - .3;
-      alongX ? strip(sl, c + rz * o0, sl + dir * .45, c + rz * o1, W) : strip(c + rx * o0, sl, c + rx * o1, sl + dir * .45, W);
+      alongX ? strip(sl, c + rz * o0, sl + dir * .45, c + rz * o1, W, over) : strip(c + rx * o0, sl, c + rx * o1, sl + dir * .45, W, over);
     }
   }
   if (dressing) for (const d of dressing.drains) drain(q, d, y - .004);
@@ -1390,12 +1395,73 @@ const folkOf = () => FOLK ||= phoneClass() === 'top' && (speed.desktop || speed.
 /** One of the city's people as a full person (gs.models human), for the wheel of a car taken from the traffic. */
 // (lean: City option lean, the person kept at the middle level of detail with no fade between levels)
 export const cityDriver = (i = 0, lean = false) => { const F = folkOf(), h = human(F[Math.abs(i | 0) % F.length]); if (lean) { h.lod = 1; h.userData.noFade = true; } return h; };
+// Only a card opening with these middle meshes can use the app's table.
+// Start once across make retries. A late answer can never delay or change
+// a crowd that has already started building its own triangles.
+const streetReads = new WeakMap();
+function prepareIndices(crowd) {
+  if (!bundledStreet || !crowd?.lean || crowd.crowdLod !== 1 || !loading() || !currentOwner() ||
+      memory.level >= 2 || globalThis.navigator?.connection?.saveData || typeof AbortController !== 'function' || folkOf().length !== 6) return;
+  const scope = lifetime(currentOwner());
+  if (streetReads.has(scope)) return;
+  const abort = new AbortController(), job = { abort };
+  streetReads.set(scope, job);
+  const off = scope.onRelease(() => abort.abort());
+  readStreet(bundledStreet, abort).then(indices => {
+    if (!abort.signal.aborted && memory.level < 2) job.indices = indices;
+  }).catch(() => {}).finally(off);
+}
+function takeIndices() {
+  if (!currentOwner()) return;
+  const scope = lifetime(currentOwner()), job = streetReads.get(scope);
+  if (!job) return;
+  streetReads.set(scope, null);
+  job.abort.abort();
+  return job.indices;
+}
+// A larger cast can still be loading after all the street people arrive.
+// Bake their poses in that gap. Only the same card can take this crowd on
+// a later make pass. Leaving before the handoff frees the detached group.
+const openingCrowds = new WeakMap();
+function preparedCrowd(card, lean, crowdLod) {
+  const prior = openingCrowds.get(card);
+  if (!prior || prior.lean === lean && prior.crowdLod === crowdLod) return prior;
+  // A different detail setting on retry must neither reuse the wrong
+  // shapes nor keep an unused second cast alive until the next swipe.
+  prior.off(); openingCrowds.delete(card); prior.crowd.dispose();
+}
+export function prepareCityCrowd(lean = false, crowdLod = 0) {
+  const card = currentOwner();
+  if (!card) return;
+  const prior = preparedCrowd(card, lean, crowdLod);
+  if (prior) return prior.crowd;
+  cityFolkNeed();
+  const crowd = buildCrowd(null, lean, crowdLod);
+  const off = lifetime(card).onRelease(() => { openingCrowds.delete(card); crowd.dispose(); });
+  openingCrowds.set(card, { crowd, lean, crowdLod, off });
+  return crowd;
+}
 /** The sculpted people a city's pavements are full of, as one gs.props Crowd (a big city's districts share one: gs.city Metro); its folk and sizes are the figures it was made from (city-life.js promote). */
-export function cityCrowd(view, lean = false) {
+export function cityCrowd(view, lean = false, crowdLod = 0) {
+  const card = currentOwner(), ready = preparedCrowd(card, lean, crowdLod);
+  if (ready) {
+    attachCrowd(ready.crowd, view);
+    ready.off(); openingCrowds.delete(card);
+    return ready.crowd;
+  }
+  return buildCrowd(view, lean, crowdLod);
+}
+function buildCrowd(view, lean, crowdLod) {
   // Crowd uses lods directly. In a lean city, even a promoted twin stays
   // at level 1 (city-life.js leanBody), so none use the extra near mesh.
-  const folk = folkOf().map(o => { const h = human(lean ? { ...o, bakedNear: false } : o); addMoves(h.rig); return h; }), sizes = folk.map(h => h.scale.y || 1);
-  const crowd = new Crowd(view, { of: folk, street: true, moves: ['idle', 'walk', 'run', 'downed', 'sit', 'talk', 'phone', 'cower', 'drive', 'film', 'cheer', 'hawk', 'brolly', 'brollyStand'], far: 140 });
+  const folk = folkOf().map(o => {
+    const h = lean && crowdLod === 1 ? middleHuman(o) : human(lean ? { ...o, bakedNear: false } : o);
+    addMoves(h.rig);
+    return h;
+  }), sizes = folk.map(h => h.scale.y || 1);
+  const indices = lean && crowdLod === 1 ? takeIndices() : null;
+  const crowd = new Crowd(view, { of: folk, street: true, moves: ['idle', 'walk', 'run', 'downed', 'sit', 'talk', 'phone', 'cower', 'drive', 'film', 'cheer', 'hawk', 'brolly', 'brollyStand'], far: 140 }, indices);
+  if (crowdLod === 1) crowd.minLod = 1;
   folk.forEach((h, i) => h.scale.setScalar(sizes[i])); crowd.folk = folk; crowd.sizes = sizes;
   // each member in colours of its own over its figure's clothes and hair (the same seed, the same colours: a person looks the same each time
   // they are seen, in the crowd, at the wheel or close up as a full person), so a dozen sculpted people read as a town of them
@@ -1415,7 +1481,7 @@ export class People {
     this.city = city; this.plan = city.plan; this.max = count; this.list = []; this.R = rng(city.seed * 17 + 3); this.radius = 100;
     this.fulls = new Set(); this.pickT = 0; this.fullMax = null;
     // sculpted people as one crowd on a Next Gen view (City option crowd); figures of boxes elsewhere
-    this.crowd = city.opts.crowd ? city.sharedCrowd || cityCrowd(city.view, city.opts.lean) : null; this.ownCrowd = !!this.crowd && !city.sharedCrowd;
+    this.crowd = city.opts.crowd ? city.sharedCrowd || cityCrowd(city.view, city.opts.lean, city.opts.crowdLod) : null; this.ownCrowd = !!this.crowd && !city.sharedCrowd;
     this.folk = this.crowd?.folk || null; this.sizes = this.crowd?.sizes || null;
     this.members = []; this.spread = 50;
     if (this.crowd) { this.radius = 75; this.spread = 32; }   // (more of them, closer round the player: busy pavements where you are)
@@ -1439,6 +1505,7 @@ export class People {
   }
   reset(focus) {
     for (const p of [...this.fulls]) demote(this, p);
+    if (this.city.opts.farPoses) resetPoses(this);
     this.list.length = 0; if (this.out) this.out.length = 0; this.R = rng(this.city.seed * 17 + 3); for (let i = 0; i < this.max; i++) { const p = this.spawn(focus, 0); if (p) this.list.push(p); }
     if (this.crowd) {
       if (this.ownCrowd) this.crowd.clear(); else for (const m of [...this.members, ...this.hawks]) this.crowd.remove(m);
@@ -1770,7 +1837,7 @@ export class City {
     // (its light in the sky at night: the sky it follows glows over it, and the fill light takes that colour; Next Gen only by default)
     this.glow = glow === false ? null : glow === true || (glow == null && !!view.placeLamps) ? { ...CITY_GLOW } : glow || null;
     this.view = view; this.carMs = 0; this.folkMs = 0; this.lampReach = 70; this.seed = seed; this.sky = sky || null; this.lampsOn = lamps; this.soundOn = sound; this.detail = detail; this.keep = keep == null ? Infinity : +keep;
-    this.opts = { rooms, doors: !!doors, fleet: fleet && traffic > 0, crowd: crowd && people > 0, dress, parked, paint, walls, far: far ? (far === true ? 6000 : +far) : 0, style: typeof style === 'string' ? style : 'downtown', shared, lean: !!lean, trees: trees === 'grown' ? 'grown' : 'plain', wet, signs, weather, brollies: brollies !== false, full, wares: !!wares && !!dress, street: !!street && !!dress, busy: TIER[phoneClass()] ?? .65 };
+    this.opts = { rooms, doors: !!doors, fleet: fleet && traffic > 0, crowd: crowd && people > 0, dress, parked, paint, walls, far: far ? (far === true ? 6000 : +far) : 0, style: typeof style === 'string' ? style : 'downtown', shared, lean: !!lean, crowdLod: over.crowdLod, farPoses: !!over.farPoses, trees: trees === 'grown' ? 'grown' : 'plain', wet, signs, weather, brollies: brollies !== false, full, wares: !!wares && !!dress, street: !!street && !!dress, busy: TIER[phoneClass()] ?? .65 };
     this.sharedCrowd = crowd instanceof Crowd ? crowd : null; this.sharedPaint = paint instanceof GroundPaint ? paint : null;   // (a big city's districts share one of each: gs.city Metro)
     if (this.opts.crowd && !this.sharedCrowd) human.need(folkOf());   // (the city's people are sculpted first, in the background: the app makes the game again once they are)
     this.plan = layout({ seed, blocks, style, side, ...over }); const P = this.plan, S = P.style;
@@ -1941,29 +2008,37 @@ export class City {
   /** How far the blocks are kept built now: keep, less while the phone is short of memory (memory.js). */
   keepNow() { const L = memory.level; return this.keep * (L >= 3 ? .45 : L >= 2 ? .65 : L >= 1 ? .85 : 1); }
   // Prepare cacheable parts on the main thread while the workers sculpt people.
-  // No scene, crowd or simulation is allocated until the cast is available.
+  // A crowd is optional. No world or simulation is made here.
   static prepareTrees(style) { preparePlants([style], true); }
-  static prepareOpening(looks, styles) {
+  static prepareOpening(looks, styles, crowd = null) {
+    prepareIndices(crowd);
     try { human.need(looks); }
     catch (e) {
       if (!e?.kitLoading) throw e;
       // A sliced material can yield before this pass gets to the cast promise.
       // The next pass rejoins outstanding sculpts through human.need.
       e.kitLoading.catch(() => {});
-      City.prepareStreets(styles, true);
+      City.prepareStreets(styles, true, crowd);
       throw e;
     }
-    preparePlants(styles, true);  // a cast already in skips the catch above
+    // A layered cast can finish before the first retry has prepared
+    // traffic and the crowd. Finish those shared recipes before Metro.
+    if (crowd && loading() && layeredCast(looks)) City.prepareStreets(styles, true, crowd);
+    else preparePlants(styles, true);
   }
-  static prepareStreets(styles, starting = false) {
+  static prepareStreets(styles, starting = false, crowd = null) {
     preparePlants(styles, starting);
-    if (memory.level < 2) prepareTraffic(styles);
+    const traffic = memory.level < 2 && prepareTraffic(styles);
     for (const name of styles) {
       const S = STYLES[name];
       if (!S) continue;
       for (const k of Object.keys(S.facades)) chunkMat('f:' + k, S);
       for (const k of ['pave', 'plaza', 'grass', 'plain', 'metal', 'roof', 'tiles', 'shop', 'signs', 'streetsigns']) chunkMat(k, S);
       asphaltMat(S.ground);
+      if (crowd && loading() && memory.level < 2) prepareCityCrowd(!!crowd.lean, crowd.crowdLod);
+      // If this pass keeps running, the workers cannot deliver their
+      // answers and each car will be planned a second time on this thread.
+      if (traffic && loading()) throw new StillLoading('Models', traffic);
       // Metro opens with parked copies of the three commonest cars.
       // Share their cached geometry with the sliced street preparation.
       const fleet = CITY_CARS[name] || CITY_CARS.downtown;
@@ -2716,6 +2791,7 @@ export class City {
   }
   /** Takes the city out of the scene and frees its meshes (the shared textures stay for the next city). */
   dispose() {
+    this.people?._poses?.close();
     if (this.glowSky?.fromCity === this.glow) this.glowSky.fromCity = null;
     if (this.shapesOn) { this.view.fieldShapes(this, false); this.shapesOn = false; }
     this.disposed = true; this._job = null; for (const h of this.sheds || []) h.remove(); this.sheds = [];
