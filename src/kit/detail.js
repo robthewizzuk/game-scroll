@@ -555,50 +555,46 @@ function inputOf(g, o = {}) {
   let stride = 0; const weights = [];
   for (const [name, size, w] of KEEP) {
     const a = g.attributes[name]; if (!kept(a, size)) continue;
-    let k = w; const arr = floatsOf(a);
+    // A slim normal takes three bytes. Expand it into the final float
+    // list in the worker. UVs need their actual range here for weighting.
+    const normalized = name !== 'uv' && a.normalized;
+    let k = w; const arr = normalized ? a.array.slice() : floatsOf(a);
     if (name === 'uv') { let lo = Infinity, hi = -Infinity; const st = Math.max(1, Math.floor(arr.length / 20000)); for (let i = 0; i < arr.length; i += st) { if (arr[i] < lo) lo = arr[i]; if (arr[i] > hi) hi = arr[i]; } k = w / Math.max(1, hi - lo); }
-    parts.push({ array: arr, size: a.itemSize, use: size }); stride += size; for (let i = 0; i < size; i++) weights.push(k);
+    parts.push({ array: arr, size: a.itemSize, use: size, normalized }); stride += size; for (let i = 0; i < size; i++) weights.push(k);
   }
   // A mesh on bones or with blend shapes is drawn moved, not as it is at rest: a straight tube on four bones loses
   // its rings for nothing at rest, and those rings are its bend once posed. So the simplifier is also told where
   // each point goes in two test poses (every bone turned half a radian about its own head, each about an axis of
   // its own; o.heads: the bones' heads at rest, three numbers each) and how far each blend shape moves it, in
   // metres like the mesh: a patch is only drawn coarser where it would hold its shape in those too.
-  for (const d of moved(g, o)) { parts.push({ array: d, size: 3, use: 3 }); stride += 3; weights.push(1, 1, 1); }
-  return { positions: p.array.slice(), index: g.index ? g.index.array.slice() : null, nv, parts, stride, weights, keep: g.userData.gsKeep ? g.userData.gsKeep.slice() : null };
-}
-// how far each point moves in the test poses and blend shapes (lists of x, y, z for each point)
-function moved(g, o) {
-  const out = [], P = g.attributes.position, n = P.count, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, H = o.heads;
-  if (H && si && sw) {
-    const nb = H.length / 3;
-    for (const pose of [0, 1]) {
-      // each bone's turn: Rodrigues' rotation about an axis of its own (the same every build)
-      const R = new Float64Array(nb * 9);
-      for (let b = 0; b < nb; b++) {
-        let ax = Math.sin(b * 1.31 + pose * 2.1), ay = Math.cos(b * 2.07 + pose), az = Math.sin(b * .71 + 1 + pose * 3.3); const l = Math.hypot(ax, ay, az) || 1; ax /= l; ay /= l; az /= l;
-        const c = Math.cos(.5), sn = Math.sin(.5), t = 1 - c, k = b * 9;
-        R[k] = t * ax * ax + c; R[k + 1] = t * ax * ay - sn * az; R[k + 2] = t * ax * az + sn * ay;
-        R[k + 3] = t * ax * ay + sn * az; R[k + 4] = t * ay * ay + c; R[k + 5] = t * ay * az - sn * ax;
-        R[k + 6] = t * ax * az - sn * ay; R[k + 7] = t * ay * az + sn * ax; R[k + 8] = t * az * az + c;
-      }
-      const d = new Float32Array(n * 3);
-      for (let i = 0; i < n; i++) {
-        const x = P.getX(i), y = P.getY(i), z = P.getZ(i); let dx = 0, dy = 0, dz = 0;
-        for (let c = 0; c < 4; c++) {
-          const w = sw.getComponent(i, c), b = si.getComponent(i, c); if (!(w > 0) || b >= nb) continue;
-          const k = b * 9, hx = H[b * 3], hy = H[b * 3 + 1], hz = H[b * 3 + 2], px = x - hx, py = y - hy, pz = z - hz;
-          dx += w * (R[k] * px + R[k + 1] * py + R[k + 2] * pz - px); dy += w * (R[k + 3] * px + R[k + 4] * py + R[k + 5] * pz - py); dz += w * (R[k + 6] * px + R[k + 7] * py + R[k + 8] * pz - pz);
-        }
-        d[i * 3] = dx; d[i * 3 + 1] = dy; d[i * 3 + 2] = dz;
-      }
-      out.push(d);
-    }
+  const si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+  if (o.heads && si && sw) {
+    // On a phone the two attributes usually share eight bytes per point.
+    // Copy that list just once. Never transfer the live mesh's own buffer.
+    const field = (a, array) => ({ array, normalized: a.normalized,
+      stride: a.isInterleavedBufferAttribute ? a.data.stride : a.itemSize, offset: a.offset || 0 });
+    const indices = si.array.slice();
+    parts.push({ heads: o.heads, use: 6, si: field(si, indices), sw: field(sw, sw.array === si.array ? indices : sw.array.slice()) });
+    stride += 6; weights.push(1, 1, 1, 1, 1, 1);
   }
   if (o.morphs) for (const m of (g.morphAttributes.position || []).slice(0, 2)) {
-    const d = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { d[i * 3] = m.getX(i) - (g.morphTargetsRelative ? 0 : P.getX(i)); d[i * 3 + 1] = m.getY(i) - (g.morphTargetsRelative ? 0 : P.getY(i)); d[i * 3 + 2] = m.getZ(i) - (g.morphTargetsRelative ? 0 : P.getZ(i)); }
-    out.push(d);
+    const d = new Float32Array(nv * 3);
+    for (let i = 0; i < nv; i++) { d[i * 3] = m.getX(i) - (g.morphTargetsRelative ? 0 : p.getX(i)); d[i * 3 + 1] = m.getY(i) - (g.morphTargetsRelative ? 0 : p.getY(i)); d[i * 3 + 2] = m.getZ(i) - (g.morphTargetsRelative ? 0 : p.getZ(i)); }
+    parts.push({ array: d, size: 3, use: 3 }); stride += 3; weights.push(1, 1, 1);
+  }
+  return { positions: p.array.slice(), index: g.index ? g.index.array.slice() : null, nv, parts, stride, weights, keep: g.userData.gsKeep ? g.userData.gsKeep.slice() : null };
+}
+
+function inputBuffers(input) {
+  const out = [input.positions.buffer];
+  if (input.index) out.push(input.index.buffer);
+  if (input.keep?.buffer) out.push(input.keep.buffer);
+  for (const part of input.parts) {
+    if (!part.heads) out.push(part.array.buffer);
+    else {
+      out.push(part.si.array.buffer);
+      if (part.sw.array !== part.si.array) out.push(part.sw.array.buffer);
+    }
   }
   return out;
 }
@@ -691,12 +687,10 @@ export function clustersFor(g, o = {}) {
       let d = null;
       if (!workerOff) d = await ask({ op: 'get', key }).catch(() => null);
       if (!d) {
+        // Don't copy the mesh if there's no way to build it off the UI thread.
+        if (workerOff && typeof document !== 'undefined') throw new Error('no worker to build in');
         const input = inputOf(g, o), opts = { maxTris: o.maxTris || 512, group: o.group || 8, sloppy: o.sloppy !== false };
-        const transfer = [input.positions.buffer, ...(input.index ? [input.index.buffer] : []), ...(input.keep ? [input.keep.buffer] : []), ...input.parts.map(a => a.array.buffer)];
-        // (with no worker in a browser it is not built at all: the seconds it takes would freeze the game)
-        if (!workerOff) d = await ask({ op: 'build', key, input, opts }, transfer);
-        else if (typeof document === 'undefined') d = await buildHere(input, opts);
-        else throw new Error('no worker to build in');
+        d = workerOff ? await buildHere(input, opts) : await ask({ op: 'build', key, input, opts }, inputBuffers(input));
       }
       const cl = new Clusters(d); cl.key = key; cl.users = 0;
       mem.set(key, { cl, t: ++clock }); tidy();
@@ -730,10 +724,10 @@ export function levelsFor(g) {
       let d = null;
       if (!workerOff) d = await ask({ op: 'get', key }).catch(() => null);
       if (!d) {
-        const input = inputOf(g), transfer = [input.positions.buffer, ...(input.index ? [input.index.buffer] : []), ...input.parts.map(a => a.array.buffer)];
-        if (!workerOff) d = await ask({ op: 'levels', key, input, opts: {} }, transfer);
-        else if (typeof document === 'undefined') { const B = await import('./detail-build.js'); await B.buildReady; d = B.levelsFrom(input, {}); }
-        else throw new Error('no worker to build in');
+        if (workerOff && typeof document !== 'undefined') throw new Error('no worker to build in');
+        const input = inputOf(g);
+        if (!workerOff) d = await ask({ op: 'levels', key, input, opts: {} }, inputBuffers(input));
+        else { const B = await import('./detail-build.js'); await B.buildReady; d = B.levelsFrom(input, {}); }
       }
       d.key = key;
       if (lmem.size >= 256) lmem.delete(lmem.keys().next().value);

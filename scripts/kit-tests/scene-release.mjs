@@ -1,11 +1,13 @@
 // Two cards share the renderer. Only the departing card can release its
 // draw objects, and moving a board to AR can keep the same view in use.
 import assert from 'node:assert/strict';
-import { BufferGeometry, Float32BufferAttribute, Mesh, PerspectiveCamera, Scene, SkinnedMesh } from 'three';
+import { BufferGeometry, Float32BufferAttribute, Mesh, PerspectiveCamera, Scene, SkinnedMesh, Sprite } from 'three';
+import { reference } from 'three/src/nodes/accessors/ReferenceBaseNode.js';
 import { detachPasses, releaseScene } from '../../src/kit/scene-release.js';
 import { skinPool } from '../../src/kit/skin-gpu.js';
 import { DepthMeter } from '../../src/kit/occlude.js';
 import { HDView, HD } from '../../src/kit/hd3d.js';
+import { Props } from '../../src/kit/props.js';
 
 const a = new HDView(), b = new HDView();
 a._groundPaint = { scene: new Scene() };
@@ -26,7 +28,14 @@ const frame = { scene:a.scene, camera:a.cam, material:{}, object:a.cam };
 const orphan = { usedTimes:1, updateBeforeNodes:[{ gsScene:a.scene }] };
 const retained = { usedTimes:2, updateNodes:[{ light:a.cam }] };
 const other = { usedTimes:1, updateBeforeNodes:[{ scene:b.scene }] };
-const cache = new Map([[0, orphan], [1, retained], [2, other]]);
+const sprite = new Sprite(), stillShown = new Sprite();
+a.scene.add(sprite); b.scene.add(stillShown);
+const centre = () => { const n = reference('center', 'vec2'); n.updateReference({ object:sprite }); return n; };
+const dynamic = centre(), explicit = reference('center', 'vec2', sprite);
+retained.updateNodes.push(dynamic, explicit);
+const departedSprite = { usedTimes:1, updateNodes:[centre()] };
+const otherSprite = { usedTimes:1, updateNodes:[reference('center', 'vec2', stillShown)] };
+const cache = new Map([[0, orphan], [1, retained], [2, other], [3, departedSprite], [4, otherSprite]]);
 r._nodes = { nodeFrame:frame, nodeBuilderCache:cache, has:ro => ro.scene === b.scene, get:() => ({ nodeBuilderState:retained }) };
 const groups = new Map([['stale', {}], ['compute', {}], ['pending', {}]]);
 const bindingData = new Map([[groups.get('compute'), { usedTimes:1 }], [groups.get('stale'), {}]]);
@@ -41,6 +50,7 @@ finish();
 await r.gsCompiling;
 assert.equal(removed.length, 0, 'same view reused before the compiler finished');
 assert.equal(models[0].object3d, a.cam);
+assert.equal(dynamic.reference, sprite, 'cancelling a retirement leaves the shared sprite alone');
 assert.equal(frame.scene, a.scene);
 r.gsBuilding = 0;
 a._retiring = true;
@@ -48,7 +58,11 @@ releaseScene(a, r, models);
 releaseScene(a, r);
 assert.deepEqual(removed, [a.scene, a._groundPaint.scene]);
 assert.equal(draws.size, 1);
-assert.deepEqual([...cache.values()], [retained, other], 'a late build retires without affecting a live shared draw');
+assert(!cache.has(3), 'the sprite centre uniform cannot retain an entire departed view');
+assert(dynamic.reference === null, 'the shared draw releases the last sprite it drew');
+assert(explicit.reference === sprite, 'an explicit material reference is not rebound');
+assert(dynamic.updateReference({ object:stillShown }) === stillShown, 'the next draw rebinds the shared node');
+assert.deepEqual([...cache.values()], [retained, other, otherSprite], 'a late build retires without affecting a live shared draw');
 assert.deepEqual([...groups.keys()], ['compute', 'pending'], 'keep allocated or pending shared groups');
 assert.equal([...draws][0].scene, b.scene);
 assert.equal(lists.size, 1);
@@ -112,6 +126,28 @@ assert.deepEqual(composer.passes, []);
   detachPasses(right, passes);
   assert.deepEqual(calls, [old.geometry, both.geometry]);
   assert.equal(both.geometry.attributes.position, attributes.position);
+
+  // A set made before WebGL starts draws with its original geometry
+  // once, then InstancedMesh2 attaches the private instance list.
+  const renderer = { isWebGLRenderer:true, getContext: () => ({
+    createBuffer: () => ({}), bindBuffer() {}, bufferData() {}, UNSIGNED_INT: 5125,
+  }) };
+  const town = { scene: new Scene(), _drawR: renderer };
+  const source = new BufferGeometry();
+  const set = new Props(town.scene).kind('trees', source, old.material);
+  source.addEventListener('dispose', onDispose);
+  set._renderer = renderer;
+  set.initIndexAttribute();
+  assert.notEqual(set.geometry, source);
+  set.geometry.addEventListener('dispose', onDispose);
+  const neighbour = { scene: new Scene(), _drawR: renderer };
+  neighbour.scene.add(new Mesh(source));
+  detachPasses(neighbour, passes, null, [town]);
+  assert(!calls.includes(source), 'a live prop still owns its first draw');
+  detachPasses(town, passes);
+  assert(calls.includes(set.geometry));
+  assert(calls.includes(source), 'both initial and private vertex arrays are released');
+  assert.equal(set.geometry.attributes.instanceIndex, set.instanceIndex);
 }
 
 import { pyrTex, releasePyramid } from '../../src/kit/props-gpu.js';

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 // whose picture is one spot kept whole where that spot is solid; each point's way out of the shape; the picture's colour carried
 // out past the outline
 {
-  const T = await import('three'), { pictureShape, solidCards, solidPicture, solidify, solidLevels, solidRungs, LEAF_PX } = await import('../../src/kit/models/solid-cards.js');
+  const T = await import('three'), { pictureShape, solidCards, solidPicture, solidify, solidLevels, solidRungs, fitSolidRungs, LEAF_PX } = await import('../../src/kit/models/solid-cards.js');
   // a picture: a disc 20 texels across the middle of 64 (a DataTexture: row 0 is v 0), green where it is solid, see-through round it
   const W = 64, R = 20, px = new Uint8Array(W * W * 4);
   for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) { const d = Math.hypot(x + .5 - 32, y + .5 - 32), a = Math.max(0, Math.min(1, R + .5 - d)), i = (y * W + x) * 4; px[i + 1] = a > 0 ? 200 : 0; px[i + 3] = Math.round(a * 255); }
@@ -86,6 +86,14 @@ import assert from 'node:assert/strict';
   const m0 = pictureShape(tex), m2 = pictureShape(tex, { mip: 2, tol: 2, keep: true });
   assert.ok(m2.cover / m0.cover > .94 && m2.cover / m0.cover < 1.12 && m2.tris < m0.tris, `four times smaller: as much covered (${(m2.cover / m0.cover * 100).toFixed(1)}%), fewer triangles (${m0.tris} -> ${m2.tris})`);
   const R2 = solidRungs(whole);
+  const distances = R2.map(([d]) => d), calls = [];
+  const set = { userData: { gsLeafRungs: { distances, scale: 1 } }, updateLOD(i, d) { calls.push([i, d]); } };
+  const k = 360 / (2 * Math.tan(50 * Math.PI / 360));
+  fitSolidRungs(set, k);
+  fitSolidRungs(set, k * 1.01);
+  assert.deepEqual(calls.splice(0), distances.map((d, i) => [i + 1, d / 2]), 'half-resolution picture uses the same outline error, without jitter');
+  fitSolidRungs(set, k * 4);
+  assert.deepEqual(calls, distances.map((d, i) => [i + 1, d]), 'zoom restores every original distance without moving the thinned copies');
   assert.ok(R2.length === L.length - 1 && R2.every(([d, g], i) => g === L[i + 1].g && d > 0 && (!i || d > R2[i - 1][0])) && solidRungs(card(null)).length === 0, 'rungs for copies: each level at a distance, further off by more');
   // A city stops before its first thinned copy. Don't cut any farther
   // levels until the same tree is requested at a longer range.

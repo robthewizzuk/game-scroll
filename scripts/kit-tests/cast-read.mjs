@@ -34,11 +34,37 @@ try {
   globalThis.fetch = async () => { requests++; return new Response(gzipSync(data)); };
   assert.equal(await readStreet('old.bin'), null);
   const decompress = globalThis.DecompressionStream;
+  const response = globalThis.fetch;
+  try {
+    let flushed = false;
+    globalThis.fetch = async () => new Response(bytes);
+    globalThis.DecompressionStream = class extends TransformStream {
+      constructor() {
+        super({ flush() { flushed = true; return new Promise(() => {}); } });
+      }
+    };
+    await assert.rejects(readCast('decoder', 100, 100), { name: 'AbortError' });
+    assert(flushed, 'all bytes arrived before the decoder stalled');
+    globalThis.fetch = () => new Promise(() => {});
+    await assert.rejects(readCast('silent bridge', 20), { name: 'AbortError' });
+  } finally { globalThis.DecompressionStream = decompress; globalThis.fetch = response; }
   try {
     globalThis.DecompressionStream = undefined;
     assert.equal(await readStreet(file(good)), null);
   } finally { globalThis.DecompressionStream = decompress; }
   assert.equal(requests, 0, 'older manifests and WebViews do not fetch anything');
+  // The optional index can be recomputed. Sculpting the entire opening
+  // cast on a WebView without DecompressionStream can take tens of seconds.
+  try {
+    globalThis.DecompressionStream = undefined;
+    const file = gzipSync(good);
+    globalThis.fetch = async () => new Response(file);
+    assert.deepEqual(new Uint8Array(await readCast('body')), good);
+    file[file.length - 8] ^= 1;
+    await assert.rejects(readCast('bad crc'), /Damaged cast/);
+    file.writeUInt32LE(0xffffffff, file.length - 4);
+    await assert.rejects(readCast('bad size'), /Invalid cast size/);
+  } finally { globalThis.DecompressionStream = decompress; globalThis.fetch = response; }
   assert.deepEqual(await readStreet(file(good)), record);
   data = good.slice();
   data[data.length - 8] ^= 1;

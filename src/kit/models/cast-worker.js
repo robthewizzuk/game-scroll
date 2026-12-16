@@ -1,11 +1,12 @@
 // Lossless bundled cast reader. A piece can have many views of the same
 // backing buffer, plus separate arrays for the expanded hair ribbons.
 import { readPiece } from './cast-read.js';
-import { reducedIndices } from './strand-index.js';
+import { CLOSE_LIMIT, reducedIndices, strandRanges } from './strand-index.js';
 
 self.onmessageerror = () => self.postMessage({ error: 'worker could not read job' });
+self.postMessage({ ready: true });
 self.onmessage = async ({ data: { id, data } }) => {
-  if (typeof DecompressionStream !== 'function' || typeof fetch !== 'function') {
+  if (typeof fetch !== 'function') {
     self.postMessage({ id, error: 'Cast loading unavailable in workers' });
     return;
   }
@@ -17,7 +18,10 @@ self.onmessage = async ({ data: { id, data } }) => {
     const strands = data.points ? r : data.layer ? r.strands : null;
     if (strands) {
       const short = reducedIndices(strands.I, strands.U);
-      if (short !== strands.I) strands.reducedI = short;
+      if (short !== strands.I) {
+        strands.reducedI = short;
+        strands.closeRuns = strandRanges(strands.I, strands.U, CLOSE_LIMIT);
+      }
     }
     const transfer = new Set();
     function collect(value) {

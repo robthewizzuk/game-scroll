@@ -269,6 +269,11 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   so the view's `HD.info.calls`/`tris` add the merged meshes' own counts (`drawn`: the lists' lengths read back every
   4 frames). A `texture()` node's `.value` can be swapped for a new texture without new shaders (the merged pick's depth
   pyramid when the picture's size changes); a new `texture()` node means every shader that read the old one is built again.
+- A WebGPU sprite can keep an entire departed card alive through the centre uniform in a cached shader.
+  Three r187's `ReferenceBaseNode` keeps the last object in `.reference` even when `.object` is null.
+  Drop unused shader states for that scene. For a shared shader clear only that last dynamic sprite.
+  `node scripts/kit-test.mjs scene-release` covers shared draws and cancelled retirement. Run
+  `CHANNEL=chrome node scripts/scene-memory.cjs --short --webgpu --handles --laps=3` against a bundled build.
 - Anything that walks a scene's `gs.props` sets (occlusion `occlude.js`, `hd3d.js` autoCopies, the shadow cache's hash)
   must follow a merged mesh's `userData.gsMergedSets` to the sets in it: the mesh itself has `gsMoved` and no bounds,
   which reads as "moved, everywhere" (no culling, every shadow tile drawn each frame), and the sets' own twins are hidden.
@@ -642,6 +647,14 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   launch made again: run it after touching a key, a version or what goes into a bake.
 - **Kept by size, not by count.** Twenty pieces of people can be 17 MB or 38 MB: a count that suits one game is
   filled by the next, and each play of one throws out part of the other (`outOf` in `models/human.js`).
+- **Finish a failed graphics start.** When `prepareGPU()` cleared its promise on failure, every resumed
+  `bootGame()` retried the same device and the card stayed on Graphics. Keep the settled WebGL choice.
+  A worker can also go silent with a job in flight. Time dispatched work only, and return its memory budget
+  before the local fallback. Let the other workers drain the queue, or one timeout can force every
+  queued texture onto the main thread at once. Run `node scripts/kit-test.mjs startup-fallback`.
+- **An IndexedDB read can finish while the image decoder never does.** Limit the whole batch of cached
+  material decodes. A recipe can repaint a missing layer, and a late bitmap must be closed if its card has
+  already repainted or the cache has been trimmed. Run `node scripts/kit-test.mjs bake-restore`.
 - **What the loading screen waits for goes first in the workers' line.** A big game asks for 70 sounds and 50
   textures in the same pass; in one line, first come first served, the textures waited behind the sounds while
   "Loading…" waited for the textures (`LOW` in `jobs.js`: sounds wait, and never take the last worker).

@@ -1,11 +1,33 @@
+import { gunzipSync, ZipPassThrough } from 'fflate';
 import { unpackPiece, readLayer } from './cast-cache.js';
+
+// Older WebViews can read the installed files but have no stream decoder.
+// The largest packaged layer is 22 MiB. Bound the gzip footer's allocation
+// and check its CRC as DecompressionStream would. gunzipSync alone does not.
+function inflatePiece(buffer) {
+  const footer = new DataView(buffer, buffer.byteLength - 8);
+  const size = footer.getUint32(4, true);
+  if (!size || size > 32 * 1024 * 1024) throw new Error('Invalid cast size');
+  const bytes = gunzipSync(new Uint8Array(buffer));
+  const check = new ZipPassThrough('cast');
+  check.ondata = () => {};
+  check.push(bytes, true);
+  if (bytes.length !== size || (check.crc >>> 0) !== footer.getUint32(0, true)) throw new Error('Damaged cast data');
+  return bytes.buffer;
+}
 
 // A large head can take longer than one timeout even on a healthy stream.
 // Bound idle time and total transfer time separately. Once all bytes have
-// arrived, let gzip finish without triggering a second sculpt.
+// arrived, gzip has its own budget. Aborting fetch alone cannot release a
+// stuck decoder after it has received the entire file.
 export async function readCast(url, idleMs = 1200, limitMs = 5000, abort = new AbortController()) {
   const start = performance.now();
-  let last = start, timer;
+  let last = start, timer, cancel;
+  const { signal } = abort;
+  const reason = () => signal.reason ?? new DOMException('Cast read cancelled', 'AbortError');
+  if (signal.aborted) throw reason();
+  const stopped = new Promise((_, reject) => { cancel = () => reject(reason()); });
+  signal.addEventListener('abort', cancel, { once: true });
   function check() {
     const left = Math.min(last + idleMs, start + limitMs) - performance.now();
     if (left > 0) timer = setTimeout(check, left);
@@ -13,18 +35,26 @@ export async function readCast(url, idleMs = 1200, limitMs = 5000, abort = new A
   }
   check();
   try {
-    const res = await fetch(url, { signal: abort.signal });
-    if (!res.ok || !res.body) throw new Error('Missing cast data');
+    const res = await Promise.race([fetch(url, { signal }), stopped]);
+    if (!res.ok) throw new Error('Missing cast data');
     last = performance.now();
+    if (!res.body?.pipeThrough || typeof TransformStream !== 'function' || typeof DecompressionStream !== 'function') {
+      const buffer = await Promise.race([res.arrayBuffer(), stopped]);
+      return inflatePiece(buffer);
+    }
     const progress = new TransformStream({
       transform(chunk, controller) {
         last = performance.now();
         controller.enqueue(chunk);
       },
-      flush() { clearTimeout(timer); },
+      flush() {
+        clearTimeout(timer);
+        if (!signal.aborted) timer = setTimeout(() => abort.abort(), Math.min(limitMs, 2000));
+      },
     });
-    return await new Response(res.body.pipeThrough(progress).pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-  } finally { clearTimeout(timer); }
+    const body = res.body.pipeThrough(progress).pipeThrough(new DecompressionStream('gzip'), { signal });
+    return await Promise.race([new Response(body).arrayBuffer(), stopped]);
+  } finally { clearTimeout(timer); signal.removeEventListener('abort', cancel); }
 }
 
 // The optional street table is useful only if ready before the crowd.

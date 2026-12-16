@@ -59,18 +59,40 @@ const shared = jobBudget();
 const now = () => typeof performance !== 'undefined' ? performance.now() : Date.now();
 const cancelled = () => Object.assign(Error('Job cancelled'), { name: 'AbortError' });
 
+// These three module workers announce when their imports have run. A
+// WebView that never starts the script should not take a whole sculpt's
+// time to fall back. The first real reply also counts on older workers.
+export function watchStart(w) {
+  if (w.addEventListener) {
+    const timer = setTimeout(() => w.onerror?.({ type: 'timeout' }), 1800);
+    w.addEventListener('message', () => clearTimeout(timer), { once: true });
+  }
+  return w;
+}
+
+// Some WebViews can lose a worker without delivering an error. Start the
+// clock on dispatch, never in the queue. Reuse the normal failure path so
+// we give the slot and its bytes back and the caller builds locally. Leave
+// longer for large sculpts and for a bundled head's 5 s file read.
+export function watchJob(w, kind) {
+  const ms = /^(vehicle|surface|recipe|slim|foliage|wares)$/.test(kind) ? 3500 : kind === 'head' ? 7500 : 20000;
+  return setTimeout(() => w.onerror?.({ type: 'timeout' }), ms);
+}
+
 // A pool of up to most() workers. A running job has a dedicated worker until it settles. Its
 // caller owns cancellation, so keyed builders can keep the worker until the last subscriber goes.
 export function pool(start, most, after = 4000, budget = shared) {
   const idle = [], waiting = new Map(), queue = [], slow = [];
   const stats = { started: 0, done: 0, failed: 0, cancelled: 0, workers: 0, waitMs: 0, runMs: 0, bytes: 0 };
   let off = typeof Worker !== 'function', seq = 0, rest = 0, lows = 0, keepUntil = 0, keepMost = 0;
+  let limit = Infinity;
   function stop(w) {
     w.onmessage = w.onerror = w.onmessageerror = null;
     w.terminate?.();
     stats.workers--;
   }
   function letGo() {
+    limit = Infinity;
     const keep = now() < keepUntil ? Math.min(keepMost, idle.length) : 0;
     for (const w of idle.splice(keep)) stop(w);
     if (keep) rest = setTimeout(letGo, keepUntil - now() + 10);
@@ -78,6 +100,7 @@ export function pool(start, most, after = 4000, budget = shared) {
   function finish(q, error, result) {
     q.signal?.removeEventListener('abort', q.cancel);
     if (q.w) {
+      clearTimeout(q.timer);
       waiting.delete(q.id);
       if (q.low) lows--;
       budget.give(q);
@@ -100,11 +123,14 @@ export function pool(start, most, after = 4000, budget = shared) {
     };
     // A transfer can fail at either end. A messageerror has no usable job
     // id, but a worker has at most one outstanding request.
-    w.onmessageerror = w.onerror = () => {
+    w.onmessageerror = w.onerror = event => {
       if (!w.onerror) return;
-      off = true;
       const i = idle.indexOf(w); if (i >= 0) idle.splice(i, 1);
       stop(w);
+      // A slow job says nothing about its neighbours. Drain on the
+      // survivors without starting replacements in a busy WebView.
+      if (event?.type === 'timeout' && stats.workers) limit = stats.workers;
+      else off = true;
       for (const q of waiting.values()) if (q.w === w) finish(q, new Error('worker'));
       pump();
     };
@@ -115,8 +141,9 @@ export function pool(start, most, after = 4000, budget = shared) {
     while ((queue.length || slow.length) && !off) {
       const list = queue.length ? queue : slow, q = list[0];
       if (q.signal?.aborted) { list.shift(); finish(q, cancelled()); continue; }
-      if (q.low && lows >= Math.max(1, most() - 1)) break;
-      if (!idle.length && stats.workers >= most()) break;
+      const slots = Math.min(limit, most());
+      if (q.low && lows >= Math.max(1, slots - 1)) break;
+      if (!idle.length && stats.workers >= slots) break;
       if (!budget.take(q, pump)) break;
       let w;
       try { w = idle.pop() || worker(); }
@@ -125,6 +152,7 @@ export function pool(start, most, after = 4000, budget = shared) {
       q.w = w; q.id = ++seq; waiting.set(q.id, q);
       if (q.low) lows++;
       q.start = now(); stats.waitMs += q.start - q.queued; stats.bytes += q.bytes;
+      q.timer = watchJob(w, q.kind);
       try { w.postMessage({ id: q.id, kind: q.kind, data: q.data }, q.transfer); }
       catch (e) { idle.push(w); finish(q, e); }
     }
@@ -165,7 +193,7 @@ export function pool(start, most, after = 4000, budget = shared) {
     },
   };
 }
-const work = pool(() => new Worker(new URL('./job-worker.js', import.meta.url), { type: 'module' }), MOST);
+const work = pool(() => watchStart(new Worker(new URL('./job-worker.js', import.meta.url), { type: 'module' })), MOST);
 // path maps have a worker of their own: it carries the path-finding engine, which the others don't need
 const maps = pool(() => new Worker(new URL('./nav-worker.js', import.meta.url), { type: 'module' }), () => 1);
 // and so does the barcode reader (gs.vision's Scanner): it carries ZXing

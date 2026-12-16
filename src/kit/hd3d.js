@@ -76,7 +76,7 @@ import { ShadowTiles, TILES } from './shadow-tiles.js';
 import { LampPool, lampLightAt } from './lamps.js';
 import { binCapsules } from './sunmask.js';
 import { Caustic } from './caustics.js';
-import { SOLID_LEAVES, solidLevels, LEAF_PX } from './models/solid-cards.js';
+import { SOLID_LEAVES, solidLevels, fitSolidRungs, LEAF_PX } from './models/solid-cards.js';
 import { OCC_BIT, occludeFrame, hideNow, showAll, copiesHidden, occlusionNow, depthBack, occludeDrop, DepthMeter } from './occlude.js';
 import { DetailMesh, retireDetail, DETAIL, clustersFor, clustersNow, canCluster, partsOf, cutTwin, cutUpdate, headsOf, drawnOf, levelsFor, levelGeometry, frame as detailFrame, tick as detailTick, stats as detailStats, drawnTris } from './detail.js';
 import { ownOnDraw } from './cleanup.js';
@@ -6058,7 +6058,9 @@ function autoCopies(v, ph, now, quiet) {
   eachShown(v.scene, o => {
     const ms = o.userData.gsMergedSets; if (ms) { for (const s of ms) if (!C.map.has(s) && copyable(s)) copiesAsk(C, s); return; }   // (sets drawn together, props-merge.js)
     const set = o.isInstancedMesh2 ? o : o.userData.gsTwin;   // (on WebGPU a set is itself hidden and its twins draw)
-    if (set?.isInstancedMesh2 && !C.map.has(set) && copyable(set)) copiesAsk(C, set);
+    if (!set?.isInstancedMesh2) return;   // particles and fluid mark their own twins with a boolean
+    if (set.userData.gsLeafRungs) { fitSolidRungs(set, K); return; }
+    if (!C.map.has(set) && copyable(set)) copiesAsk(C, set);
   });
 }
 function copiesAsk(C, o) {

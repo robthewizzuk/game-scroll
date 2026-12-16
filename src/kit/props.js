@@ -22,6 +22,7 @@
 
 import { timed } from './prof.js';
 import { sceneEdited } from './scene-list.js';
+import { copySource } from './scene-release.js';
 import { Vector3, Box3, Color, Matrix4, Quaternion, BufferGeometry, BufferAttribute, Float32BufferAttribute } from 'three';
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
 import { mergeVertices, mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -38,7 +39,6 @@ export const simplifyReady = MeshoptSimplifier.ready.then(() => { canSimplify = 
 // different list sizes. A list of 6 replacing a neighbour's list of 73 made that whole draw fail.
 // Give each set/level its own attribute table on WebGL. The vertex data stays shared, and WebGPU
 // keeps the original geometry (and its cached detail levels) without making an extra object.
-const copySource = new WeakMap();
 function copyView(source) {
   const g = new BufferGeometry();
   copySource.set(g, source);

@@ -582,3 +582,15 @@ export function solidRungs(g, { h = 720, fov = 50, before = Infinity } = {}) {
   extendLevels(g, state, k, before);
   return state.out.slice(1).map(v => [v.err * k / LEAF_PX, v.g]).filter(([d]) => d < before);
 }
+
+// The city builds these distances once for the reference picture above.
+// Only the leaf outline changes here. Keep every branch, the number of
+// leaves and the later, hand-placed distances where the canopy thins.
+const referenceK = 720 / (2 * Math.tan(50 * Math.PI / 360));
+export function fitSolidRungs(set, k) {
+  const r = set.userData.gsLeafRungs;
+  const scale = k > 0 ? Math.min(1, k / referenceK) : 1;
+  if (Math.abs(scale - r.scale) <= r.scale * .03) return;
+  r.scale = scale;
+  for (let i = 0; i < r.distances.length; i++) set.updateLOD(i + 1, r.distances[i] * scale);
+}

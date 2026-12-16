@@ -50,7 +50,7 @@ A real face's hair (`human-groom.js`, styles `long`, a woman's `short` (a bob), 
 
 Games that set `person.lod` directly and never call `person.see()` can pass `bakedNear: false` to `human()` to skip building the extra WebGPU mesh. All three regular levels remain available.
 
-The bundled app can keep a realistic character's WebGPU hair in a separate local file. Use `streamStrands: true` on the same look in `openingCast()` and `human()`, as Solis Bay does for its two leads. WebGL reads the head and its hair strips. WebGPU reads the individual strands too, before the first playable frame, so a camera cut needs no further cast files. The app can reuse an older complete sculpt. `human.ready()` and standalone model tools always load the full head.
+The bundled app can keep a realistic character's WebGPU hair in a separate local file. Use `streamStrands: true` on the same look in `openingCast()` and `human()`, as Solis Bay does for its two leads. WebGL reads the head and its hair strips. WebGPU normally reads the individual strands before the first playable frame. Call `person.see(camera, height)` so the renderer can thin the hair at a distance and restore it for close shots. Under serious memory pressure WebGPU can keep the strips for the rest of that card. A camera cut needs no further cast files. The app can reuse an older complete sculpt. `human.ready()` and standalone model tools always load the full head.
 
 The [cast file format](../../src/kit/models/cast-cache.js) stores one sample for each pair of ribbon corners.
 It predicts the tangent by normalising the vector between neighbouring points on that strand.
