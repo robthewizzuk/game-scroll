@@ -7,7 +7,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sha256, validCatalogue, validGameId } from '../../src/catalogue.js';
-import { APP_ORIGINS, checkCatalogue, onPublication, readPublished, releaseCatalogue, verifyGame } from '../lib/release-catalogue.mjs';
+import { APP_ORIGINS, checkCatalogue, onPublication, readPublished, releaseCatalogue, verifyFiles, verifyGame } from '../lib/release-catalogue.mjs';
 import { checkReader, firstPlayable, playStatus, projectStatus, readerOrigin } from '../release-status.mjs';
 
 const pub = generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
@@ -71,12 +71,79 @@ try {
   calls.length = 0;
   await verifyGame(signedReader, game);
   assert.equal(calls.length, 1);
+
+  // Reproduce a rate limit partway through publication without making live
+  // requests or sleeping. The queue must finish every file at its full hash.
+  const games = Array.from({ length: 259 }, (_, i) => ({ ...game, file: 'games/game-' + i + '.js' }));
+  const start = Date.UTC(2026, 11, 15);
+  let time = start;
+  const clock = { now: () => time, sleep: async ms => { time += ms; } };
+  const requests = [];
+  const reply = (status = 200, after) => new Response('abc', { status, headers: {
+    'Access-Control-Allow-Origin': '*', ...(after && { 'Retry-After': after }),
+  } });
+  let respond = () => reply();
+  globalThis.fetch = async url => {
+    requests.push({ file: url.pathname.slice(1), time });
+    return respond(requests.length);
+  };
+  const resume = start + 115000;
+  respond = n => n === 100 ? reply(429, '60') : n === 101 ? reply(429, new Date(resume).toUTCString()) : reply();
+  await verifyFiles(signedReader, games, clock);
+  assert.deepEqual(requests.map(r => r.file), [...games.slice(0, 100), games[99], ...games.slice(99)].map(g => g.file));
+  assert.equal(requests[100].time - requests[99].time, 60000);
+  assert.equal(requests[101].time, resume);
+  const gaps = requests.slice(1).map((r, i) => r.time - requests[i].time);
+  assert(gaps.slice(0, 99).every(ms => ms === 125), 'pace public GETs even before the first 429');
+  assert(gaps.slice(101, 117).every(ms => ms === 500), 'restart slowly after a 429');
+  assert(gaps.slice(117).every(ms => ms === 250), 'maintain the reduced rate after recovery');
+  assert(time - start < 6 * 60 * 1000);
+  // A permanent per-request slowdown after consecutive limits used to
+  // exhaust the six minutes before even one Origin per game had been read.
+  requests.length = 0;
+  const limitedAt = time;
+  respond = n => n <= 2 ? reply(429, '60') :
+    new Response('abc', { headers: { 'Access-Control-Allow-Origin': '*', Vary: 'Origin' } });
+  await verifyFiles(signedReader, games, clock);
+  assert.equal(requests.length, 2 + games.length * Object.keys(APP_ORIGINS).length);
+  assert(time - limitedAt < 6 * 60 * 1000);
+  requests.length = 0;
+  respond = n => n === 1 ? reply(429) : n === 2 ? reply(429, 'invalid') : reply();
+  await verifyFiles(unsigned, [game], clock);
+  assert.equal(requests.length, 3);
+  assert(requests[2].time - requests[1].time > requests[1].time - requests[0].time, 'increase backoff without a valid header');
+  requests.length = 0;
+  respond = () => reply(429);
+  await assert.rejects(verifyFiles(signedReader, games, { ...clock, once: true }), /429/);
+  assert.equal(requests.length, 1);
+  requests.length = 0;
+  await assert.rejects(verifyFiles(signedReader, games, clock), /429/);
+  assert.equal(requests.length, 5, 'repeated rate limits must stop publication');
+  for (const [response, error] of [
+    [reply(429, '99999999'), /429/], [reply(403), /403/], [new Response('abc'), /CORS/],
+    [new Response('wrong', { headers: { 'Access-Control-Allow-Origin': '*' } }), /does not match/],
+  ]) {
+    requests.length = 0;
+    respond = () => response;
+    await assert.rejects(verifyFiles(signedReader, games, clock), error);
+    assert.equal(requests.length, 1, 'fail closed on ' + error);
+  }
+  requests.length = 0;
+  respond = () => reply(429, '100');
+  await assert.rejects(verifyFiles(signedReader, games, clock), /429/);
+  assert.equal(requests.length, 4, 'do not exceed the overall preflight budget or shorten Retry-After');
 } finally { globalThis.fetch = originalFetch; }
 let retries = 0;
 assert.equal(await onPublication(() => { if (++retries < 3) throw Error('not ready'); return 1; }, 3, 0), 1);
 retries = 0;
 await assert.rejects(onPublication(() => { retries++; throw Error('unavailable'); }, 3, 0), /unavailable/);
 assert.equal(retries, 3);
+for (const failure of [{ mismatch: true }, { status: 429, retryAfter: '120' }]) {
+  retries = 0;
+  const error = Object.assign(Error('publication failed'), failure);
+  await assert.rejects(onPublication(() => { retries++; throw error; }, 3, 0), /publication failed/);
+  assert.equal(retries, 1, 'a hash mismatch or exhausted wait budget stops the live check');
+}
 
 // Compiled AAPT2 dumps. A proto APK from an AAB names the resource, while
 // binary APKs use the numeric resource ID. A different meta-data tag cannot
