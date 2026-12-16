@@ -72,8 +72,9 @@ Both Solis Bay leads together use 21.23 MB of WebGPU joint and weight buffers, d
 from 56.63 MB. Fitting a collar copies the sculpt's positions only on contact, saving
 another 23.68 MB of CPU arrays for those two outfits. WebGL uses just the hair strips.
 
-When `person.see()` keeps at most one eighth of the strands, it can skip indexing the ribbons
-the WebGPU shader would give zero width. A twin close to the camera keeps the full list.
+When `person.see()` keeps up to one eighth or one quarter of the strands, WebGPU uses the
+smallest index list that includes every visible ribbon. The shader still uses the exact
+share for each person. A twin closer to the camera can use the full list at the same time.
 Run `CHANNEL=chrome node scripts/detail-test.cjs --page strands --webgpu` to compare both twins
 at rest and in motion. Adding even an empty triangle can change a few pixels on Apple GPUs.
 The test measures that effect and also requires exact pixels with the skipped triangles
