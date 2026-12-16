@@ -391,18 +391,25 @@ function fullLimit(L) {
   return Math.round((L.fullMax ?? (big ? FULL.big : FULL[k] ?? 2)) * (L.fullK ?? 1));
 }
 
+// Keep a margin on both sides, including room for a walker to step
+// into view before the next pick. Off-centre projections stay unculled.
+function beyondPicture(C, dx, dy, dz, margin) {
+  if (!C?.isPerspectiveCamera || C.view?.enabled || C.filmOffset) return false;
+  const e = C.matrixWorld.elements;
+  const back = dx * e[8] + dy * e[9] + dz * e[10];
+  const side = Math.abs(dx * e[0] + dy * e[1] + dz * e[2]);
+  return back > margin || (side - margin) * C.projectionMatrix.elements[0] > margin - back;
+}
+
 // Leave a four metre margin beyond the picture on both sides. Use the
 // camera at the last draw to choose work, then check again before rendering
 // with the final camera, including cuts and changes of aspect ratio.
 function outside(L, C, p) {
   const focus = L.city.focus;
-  if (!focus || !C?.isPerspectiveCamera || C.view?.enabled || C.filmOffset) return false;
+  if (!focus || !C?.isPerspectiveCamera) return false;
   const e = C.matrixWorld.elements, dx = p.x - e[12], dz = p.z - e[14];
   if (dx * dx + dz * dz <= DEMOTE * DEMOTE || (p.x - focus.x) ** 2 + (p.z - focus.z) ** 2 <= DEMOTE * DEMOTE) return false;
-  const dy = p.full.body.position.y + 1 - e[13];
-  const back = dx * e[8] + dy * e[9] + dz * e[10];
-  const side = Math.abs(dx * e[0] + dy * e[1] + dz * e[2]);
-  return back > 4 || (side - 4) * C.projectionMatrix.elements[0] > 4 - back;
+  return beyondPicture(C, dx, p.full.body.position.y + 1 - e[13], dz, 4);
 }
 
 function finishWalk(p) {
@@ -453,9 +460,23 @@ export function fullStep(L, dt) {
   if ((L.pickT -= dt) <= 0 && cam) {
     L.pickT = .3;
     const max = fullLimit(L), reach = PROMOTE * Math.max(1, Math.sqrt(max / 3)), drop = reach + DEMOTE - PROMOTE;
-    for (const p of [...L.fulls]) if (!p.full.react.busy && p.down <= 0 && (Math.hypot(p.x - cx, p.z - cz) > drop || L.fulls.size > max)) demote(L, p);
-    const near = L.list.filter(p => !p.full && p.down <= 0 && Math.abs(p.x - cx) < reach && Math.abs(p.z - cz) < reach).sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz));
-    for (const p of near) { if (L.fulls.size >= max || Math.hypot(p.x - cx, p.z - cz) > reach) break; promote(L, p); }
+    for (const p of L.fulls) if (!p.full.react.busy && p.down <= 0 && (Math.hypot(p.x - cx, p.z - cz) > drop || L.fulls.size > max)) demote(L, p);
+    if (L.fulls.size < max) {
+      const near = L._nearFull ||= [];
+      for (const p of L.list) {
+        if (p.full || p.down > 0) continue;
+        const dx = p.x - cx, dz = p.z - cz;
+        if (dx * dx + dz * dz > reach * reach) continue;
+        // A lean city may only have one full walker. Keep the crowd's
+        // animated copy off camera. Reactions still promote directly.
+        if (L.city.opts?.lean && beyondPicture(C, dx, L.yOf(p) + 1 - cam.y, dz, 1.5)) continue;
+        near.push(p);
+      }
+      const distance2 = p => (p.x - cx) ** 2 + (p.z - cz) ** 2;
+      if (near.length > 1) near.sort((a, b) => distance2(a) - distance2(b));
+      for (const p of near) { if (L.fulls.size >= max) break; promote(L, p); }
+      near.length = 0;
+    }
   }
   const jobs = L._poses, batch = jobs && dt > 0 && L.fulls.size > 3 ? jobs.queue : null;
   if (batch) batch.length = 0;
