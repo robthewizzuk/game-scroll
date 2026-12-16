@@ -11,6 +11,8 @@ const count = m => (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1);
 function make(api) {
   const K = gs.tweak('Feel', {
     pace: [5.4, 3, 8, 'running speed'],
+    tapSlop: [9, 5, 16, 'how far a tap can drift before it becomes a drag'],
+    follow: [12, 6, 24, 'how quickly the camera settles'],
     slash: [.31, .24, .5, 'seconds for a light swing'],
     reach: [2.55, 2, 3.5, 'sword reach in metres'],
     roll: [9, 6, 13, 'dodge speed'],
@@ -22,7 +24,9 @@ function make(api) {
   const world = new gs.physics3d.World3D({ gravity: 0 });
   const v = new HDView({ bg: '#877456', fog: .035, env: .48, amb: .65, fov: 53 });
   const scenery = buildWorld(v);
-  const figures = Array.from({ length: 10 }, (_, i) => makeKnight(v, i));
+  const shapes = new Map();
+  const figures = Array.from({ length: 10 }, (_, i) => makeKnight(v, i, shapes));
+  shapes.clear(); // the finished rigs own their merged buffers
   const sparks = new Particles(v, { max: 280, additive: true });
   const choir = makeChoir(), { sound } = choir;
   const music = gs.sound.score({mood:'dark',key:'D',seed:524,vol:.77});
@@ -30,7 +34,8 @@ function make(api) {
   const stick = new Stick({ floating:true, r:29, color:gold });
   const blade=new Button({r:22}), evade=new Button({r:18}), flask=new Button({r:15});
   const shield=new Button({r:17}), strong=new Button({r:17}), spell=new Button({r:16});
-  const controls=[blade,evade,flask,shield,strong,spell,stick];
+  const buttons=[blade,evade,flask,shield,strong,spell];
+  const controls=[...buttons,stick];
   // A tapered strip following the actual blade, including overhead blows.
   // One persistent vertex buffer per fighter, no per-frame geometry creation.
   function ribbon(color) {
@@ -97,21 +102,42 @@ function make(api) {
   let skill,turn,recovery,title,ttl,firstFrame,guardTime,charge,heavy,hitGrace,magic,cast;
   let book,run,kind,room,section,step,foes,auto,manual,clock,wounds,echo;
   let options,caption,sub,previous,level,breaking,held,ambient,guardBuffer,arrival;
+  let pending,walkReady,camTime;
   const campaign=()=>kind==='story';
   const hpMax=()=>100+(mask&1 ? 25 : 0)+run.stats[0]*14+(found(5)?12:0);
   const spMax=()=>100+run.stats[1]*9;
+  const rollCost=()=>found(7) ? 15 : 20;
+  const runeTime=()=>14-run.stats[3]*.7-(found(8)?2:0);
   const timeText=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
   const roomKey=()=>zone*32+room;
   const travel=()=>campaign() && zone>=1 && zone<=3 && room>0;
   const low=()=>gs.hd.HD.tier<2;
+  function placeStick() { stick.place(43,H-(zone ? 48 : 100),[0,0,W*.54,H]); }
   function layout(w,h) {
-    W=w; H=h; stick.place(43,H-48,[0,0,W*.54,H]);
+    if(W!==w || H!==h) { release(); camTime=-1; }
+    W=w; H=h; placeStick();
     blade.place(W-33,H-45); evade.place(W-83,H-30); shield.place(W-80,H-75);
     strong.place(W-29,H-94); flask.place(24,H-110); spell.place(68,H-110);
   }
   function release() {
     keys.clear(); for(const b of controls) b.release();
-    dodge=attack=heal=charge=guardTime=guardBuffer=cast=0; auto=null;
+    dodge=attack=heal=charge=guardTime=guardBuffer=cast=0; auto=pending=null;
+  }
+  function cancel(id) {
+    if(id==null) { release(); return; }
+    if(pending?.id===id) pending=null;
+    stick.cancel(id);
+    // Drop a cancelled charge without disturbing the other thumb.
+    for(const b of buttons) if(b.isDown) {
+      b.cancel(id);
+      if(b.isDown) continue;
+      if(b===strong) charge=0;
+      if(b===blade) attack=0;
+      if(b===shield) guardTime=guardBuffer=0;
+      if(b===evade) dodge=0;
+      if(b===flask) heal=0;
+      if(b===spell) cast=0;
+    }
   }
   function actor(id,body,x,z,hp,scale=1) {
     const rig=figures[id];
@@ -124,6 +150,7 @@ function make(api) {
   function announce(text,seconds=1.45) { title=text; ttl=seconds; }
   function stage(name,length=0,verse=-1) {
     mode=name; duration=length; elapsed=0; line=verse;
+    pending=null; camTime=-1;
     if(line>=0 && !firstFrame) choir.speak(line);
     if(mode!=='play') release();
     v.cut();
@@ -181,12 +208,14 @@ function make(api) {
   function enter(i,node=0,lord=false) {
     release(); resetArts(); sparks.clear();
     zone=i; room=node; boss=lord; section=node>18 ? node-19 : Math.max(0,Math.floor((node-1)/6));
+    placeStick();
+    urn.position.set(room%2 ? 3 : -3,0,1);
     step=node>18 ? 7 : node ? (node-1)%6+1 : 0;
     skill=null; turn=0; recovery=.55; ttl=breaking=echo=manual=held=0;
     stamina=spMax(); fatigue=chainTime=riposte=drinking=hitGrace=0; chain=0;
-    heavy=false; magic=0; foes=[]; arrival=0; foe=null;
+    heavy=false; magic=0; foes=[]; arrival=0; foe=null; walkReady=true;
     for(const f of figures) f.root.visible=false;
-    for(const b of bodies) b.place(0,1,-32).setVel(0,0,0);
+    for(let n=0;n<bodies.length;n++) bodies[n].place(n*2,1,-32).setVel(0,0,0);
     const old=hero;
     hero=actor(0,playerBody,0,4,hpMax()); tonics=campaign() ? 3 : 2;
     if(campaign() && node && old) { hero.hp=old.hp; tonics=run.tonics; }
@@ -218,7 +247,7 @@ function make(api) {
       if((section>0 && step!==2) || step===7) foe.art=['','roots','frost','eruption'][zone];
       if(node===18 && !firstFrame) choir.prepare(i);
     }
-    announce(step===7 ? 'Whisper vault' : zones[i][section]);
+    announce(roadName());
   }
   function enterRoad(i,node) {
     run.tonics=tonics; sound('gate');
@@ -290,7 +319,8 @@ function make(api) {
       ['Guard','Tap Guard just before contact to parry.','Hold to block. Roll through magic circles.'],
       ['Counters','Break posture or time a roll to earn a finisher.','Tap an enemy to switch targets.'],
       ['Bells','Bosses grant healing, frost and fire powers.','Use the rune button to cast unlocked powers.'],
-      ['The roads','Walk to beacons or tap their labels. Find vaults','off the second path. Recover essence where you fell.'],
+      ['The roads','Walk onward or tap a route. Tap Back to return.','Look for a vault on the second path of each district.'],
+      ['Shrines','Tap Shrine to heal and set a checkpoint.','If you fall, recover your essence where you fell.'],
       ['Records','Campaign: '+(book.storyBest ? timeText(book.storyBest.time) : '—')+'    Rush: '+(book.rush ? timeText(book.rush.time) : '—'),
        'Flawless victories: '+(book.perfect||0)+'    Endings: '+count(book.endings||0)+'/2']
     ];
@@ -312,9 +342,15 @@ function make(api) {
     a.run+=(Math.min(1,Math.hypot(x,z)/4)-a.run)*k;
   }
   function sync(a) {
-    const p=a.body.pos, k=Math.min(1,7.5/(Math.hypot(p.x,p.z)||1));
+    const p=a.body.pos, radius=Math.hypot(p.x,p.z), k=radius>7.5 ? 7.5/radius : 1;
     a.px=a.x; a.pz=a.z; a.x=p.x*k; a.z=zone ? p.z*k : Math.max(-2,p.z*k);
-    if (a.x!==p.x || a.z!==p.z) a.body.place(a.x,1,a.z);
+    if(a.x===p.x && a.z===p.z) return;
+    // Keep the sideways slide at the rim without storing speed into the
+    // wall. Reversing the stick should take effect on the next tick.
+    const vel=a.body.vel;
+    const out=k<1 ? Math.max(0,(vel.x*p.x+vel.z*p.z)/(radius*radius)) : 0;
+    const vz=vel.z-out*p.z;
+    a.body.place(a.x,1,a.z).setVel(vel.x-out*p.x,0,a.z>p.z*k ? Math.max(0,vz) : vz);
   }
   // The first point is the lock-on marker. Satellite circles share its clock,
   // so even crossing two circles on the same beat only costs one hit.
@@ -577,11 +613,11 @@ function make(api) {
     if(!boss) {
       const value=step>=6 ? 50 : 25;
       run.essence+=value; announce('+'+value+' essence');
-      foe.rig.root.visible=false; foe.body.place(0,1,-32).setVel(0,0,0);
+      foe.rig.root.visible=false; foe.body.place(bodies.indexOf(foe.body)*2,1,-32).setVel(0,0,0);
       foes.splice(foes.indexOf(foe),1);
       focus(foes[0]||null);
       if(!foe) {
-        blade.release(); charge=0; strong.release(); hero.swing=0;
+        blade.release(); charge=0; strong.release(); hero.swing=0; walkReady=false;
         run.clear[roomKey()]=true; sound('seal');
         if(step===7 && !found(section*3+zone)) {
           run.vaults=(run.vaults||0)|bit(section*3+zone);
@@ -654,7 +690,7 @@ function make(api) {
     const harm=damage*K.damage*(run.armour===2 ? .8 : 1)*(1+.12*run.cycle);
     hero.hp=Math.max(0,hero.hp-Math.round(harm)); wounds++; hitGrace=.45;
     hero.hurt=1; drinking=hero.swing=charge=0;
-    hero.body.push(-12*Math.sin(angle),0,-12*Math.cos(angle));
+    hero.body.push(12*Math.sin(angle),0,12*Math.cos(angle));
     juice.shake(4).freeze(.06).flash('#f32124',.34,.24); sound('hurt'); gs.device.haptic('heavy');
     if(!hero.hp) endFight(false);
   }
@@ -696,22 +732,23 @@ function make(api) {
   }
   function rune() {
     if(!mask || magic>0) return;
-    magic=14-run.stats[3]*.7-(found(8)?2:0); echo=.65; sound('cast');
+    magic=runeTime(); echo=.65; sound('cast');
     burst(hero.x,.5,hero.z,blue,35,7);
     if(mask&1) hero.hp=Math.min(hero.max,hero.hp+25+run.stats[3]*3);
     if(foe && (mask&2)) stun(foe,1.5);
     if(foe && (mask&4)) harm(58+run.stats[3]*7,25);
   }
   function player(dt,d,angle) {
-    const k=keys.axis();
-    let x=stick.active ? stick.x : k.x, z=stick.active ? stick.y : k.y;
-    if(x||z) auto=null;
-    if(auto) { x=auto.x-hero.x; z=auto.z-hero.z; }
-    const mag=Math.hypot(x,z), moving=mag>.08, dir=moving ? Math.atan2(x,z) : hero.yaw;
+    const k=stick.active ? stick : keys.axis();
+    let x=k.x, z=k.y, mag=Math.hypot(x,z);
+    if(mag>.08) auto=null;
+    else if(!foe) walkReady=true;
+    if(auto) { x=auto.x-hero.x; z=auto.z-hero.z; mag=Math.hypot(x,z); }
+    const moving=mag>.08, dir=moving ? Math.atan2(x,z) : hero.yaw;
     if(blade.pressed()) attack=.19;
     if(evade.pressed()) dodge=.2;
     if(flask.pressed()) heal=.2;
-    if(spell.pressed()) cast=1;
+    if(spell.pressed()) cast=.2;
     if(shield.pressed()) guardBuffer=.18;
     guardBuffer-=dt;
     const block=guardBuffer>0 || shield.isDown || keys.held('f');
@@ -725,9 +762,9 @@ function make(api) {
         hero.hp=Math.min(hero.max,hero.hp+(found(9)?80:60)); sound('heal'); burst(hero.x,.4,hero.z,[.6,3,1],32);
       }
     }
-    if(!hero.roll && drinking<=0 && dodge>0 && stamina>=20 && (!hero.swing || hero.swing>.4)) {
+    if(!hero.roll && drinking<=0 && dodge>0 && stamina>=rollCost() && (!hero.swing || hero.swing>.4)) {
       hero.roll=.001; hero.swing=charge=0; hero.yaw=moving ? dir : angle+Math.PI;
-      stamina-=found(7)?15:20; fatigue=.32; dodge=0; sound('roll');
+      stamina-=rollCost(); fatigue=.32; dodge=0; sound('roll');
     }
     guardTime=block && !hero.roll && !hero.swing && drinking<=0 ? guardTime+dt : 0;
     if(hero.roll) {
@@ -738,7 +775,7 @@ function make(api) {
     } else {
       if(!hero.swing && drinking<=0 && !guardTime && zone) {
         if(heal>0 && tonics && hero.hp<hero.max) { tonics--; drinking=.45; heal=charge=0; }
-        else if(cast) { rune(); cast=0; if(mode!=='play') return; }
+        else if(cast>0) { rune(); cast=0; if(mode!=='play') return; }
         else if(hold && stamina>=27) {
           if(!charge) sound('charge');
           charge=Math.min(1,charge+dt*1.3);
@@ -753,7 +790,7 @@ function make(api) {
       }
       const lock=foe && !foe.hidden && (hero.swing || guardTime || charge || d<4);
       hero.yaw+=gs.math.angleDiff(hero.yaw,lock ? angle : dir)*Math.min(1,dt*(lock ? 34 : 20));
-      const speed=K.pace*artStride()*Math.min(1,mag)*(hero.swing || guardTime || charge ? .43 : drinking>0 ? .25 : 1);
+      const speed=moving ? K.pace*artStride()*Math.min(1,mag)*(hero.swing || guardTime || charge ? .43 : drinking>0 ? .25 : 1) : 0;
       let lunge=0;
       if(hero.swing) {
         if(foe && hero.swing<.46 && d>1.5) lunge=riposte>0 ? 15 : 8;
@@ -766,7 +803,8 @@ function make(api) {
       }
       move(hero,Math.sin(dir)*speed+Math.sin(angle)*lunge,Math.cos(dir)*speed+Math.cos(angle)*lunge,dt);
     }
-    attack-=dt; dodge-=dt; heal-=dt;
+    attack-=dt; dodge-=dt; heal-=dt; cast-=dt;
+    return walkReady && k.y<-.25 && !hero.roll && !hero.swing;
   }
   function ring(inner, outer, color, arc = Math.PI * 2) {
     const mesh = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 60, 1, -Math.PI/2 - arc/2, arc),
@@ -789,8 +827,24 @@ function make(api) {
       run.pots[roomKey()]=true; run.essence+=12; announce('+12 essence'); save();
     }
   }
-  // Exit beacons are both walkable triggers and tap-to-walk destinations.
+  // Only the open road straight ahead is a walk-through exit. The return
+  // beacon sits inside the fighting area, so crossing it must never travel.
   const markers=[{x:0,z:-6},{x:5.45,z:-1},{x:-2,z:-1}];
+  function roadName() {
+    return step===7 ? 'Whisper vault' : zones[zone][section]+'   ·   '+room+' / 18';
+  }
+  function routeX(i) { return W*(i===0 ? .5 : i===1 ? .82 : .18); }
+  function hudTop() { return api.scoreArea().bottom+10; }
+  function routeY(top) { return top+27; }
+  function retreatY(top) { return top+22; }
+  function canRetreat() { return campaign() && run.checkpoint[0] && elapsed>.55; }
+  function nearby() {
+    for(let i=0;i<markers.length;i++) {
+      const p=markers[i];
+      if(Math.hypot(hero.x-p.x,hero.z-p.z)<1.6 && marker(i)) return i;
+    }
+    return -1;
+  }
   function marker(i) {
     if(!travel() || foes.length) return '';
     if(i===0) return step===7 ? 'Rejoin road' : room===18 ? (mask&bit(zone) ? 'Abbey' : 'Face lord') : 'Onward';
@@ -818,21 +872,19 @@ function make(api) {
     if(!i || i>3 || (mask&bit(i) && !campaign())) return;
     enterRoad(i,campaign()?1:0);
   }
-  function journeyStep() {
+  function journeyStep(forward) {
     const g=run.grave;
     if(g && g.key===roomKey() && Math.hypot(hero.x-g.x,hero.z-g.z)<1.55) {
       run.grave=null; run.essence+=g.value; sound('seal'); announce(g.value+' essence recovered'); save();
     }
-    if(!zone) {
+    if(!zone && forward) {
       for(let i=1;i<=3;i++) if(Math.hypot(hero.x-(i-2)*4,hero.z+3)<1.65) { gate(i); return; }
-    } else if(travel() && !foes.length) {
-      for(let i=0;i<3;i++) {
-        const p=markers[i], dist=Math.hypot(hero.x-p.x,hero.z-p.z);
-        if(dist<1.18 && marker(i) && (auto===p || (!auto && (stick.mag>.25 || keys.axis().x || keys.axis().y)))) {
-          if(i && step===4) { hero.body.place(0,1,1).setVel(0,0,0); sync(hero); hero.run=0; }
-          travelTo(i); return;
-        }
-      }
+    } else if(travel() && !foes.length && !hero.roll && !hero.swing && drinking<=0) {
+      const p=auto || (forward && room<18 ? markers[0] : null);
+      if(!p || Math.hypot(hero.x-p.x,hero.z-p.z)>=1.18) return;
+      // Coming out of a conversation or a rest leaves you where you stopped.
+      hero.body.setVel(0,0,0); hero.run=0;
+      travelTo(markers.indexOf(p));
     }
   }
   function enemies(dt) {
@@ -881,14 +933,14 @@ function make(api) {
       if(!other.hidden && Math.hypot(other.x-hero.x,other.z-hero.z)+.8<Math.hypot(foe.x-hero.x,foe.z-hero.z)) focus(other);
     }
     const dx=foe ? foe.x-hero.x : 0,dz=foe ? foe.z-hero.z : -1;
-    player(dt,Math.hypot(dx,dz),Math.atan2(dx,dz));
+    const forward=player(dt,Math.hypot(dx,dz),Math.atan2(dx,dz));
     if(mode!=='play') return;
     if(foe) enemies(dt);
     if(mode!=='play') return;
     world.step(dt); sync(hero);
     for(const a of foes) sync(a);
     if(hero.run>.6 && !hero.roll && (ambient-=dt)<=0) { sound('step',zone); ambient=.32; }
-    journeyStep();
+    journeyStep(forward);
   }
   function pose(a,index,alpha) {
     const p=a.rig.root.position;
@@ -900,7 +952,53 @@ function make(api) {
     if(mode==='play') cuts[index].draw(a,index ? '#ff7340' : riposte>0 || run.weapon===2 ? frost : gold);
     return p;
   }
+  const eye=new THREE.Vector3(), look=new THREE.Vector3(), aim=new THREE.Vector3();
+  const sx=Math.sin(.18), cx=Math.cos(.18), sy=Math.sin(.49), cy=Math.cos(.49);
+  const field=Math.tan(v.cam.fov*Math.PI/360);
+  // Frame the whole fight, including a second guard regardless of lock-on.
+  // Fit the head, feet and shoulders in camera space. A diagonal across
+  // the arena needs room for the player closest to the lens on a phone.
+  function frameFight(p,hudY) {
+    let left=p.x,right=p.x,near=p.z,far=p.z,height=1.05;
+    for(const a of foes) if(!a.hidden) {
+      const q=a.rig.root.position;
+      left=Math.min(left,q.x); right=Math.max(right,q.x);
+      far=Math.min(far,q.z); near=Math.max(near,q.z);
+      height=Math.max(height,a.scale);
+    }
+    look.set((left+right)*.5,height,(near+far)*.5);
+    // Bias the foreground fighter away from the thumb controls. Limit the
+    // sideways correction as the two pass each other at the same depth.
+    const dx=p.x-look.x,dz=p.z-look.z,across=dx*cx-dz*sx;
+    const shift=across*clamp((dx*sx+dz*cx)/Math.max(2,Math.abs(across)),-.65,.65);
+    look.x+=shift*cx; look.z-=shift*sx;
+    const side=field*.9*W/H, top=field*Math.max(.3,1-2*(hudY+37)/H), bottom=field*Math.max(.3,1-156/H);
+    let distance=7.25;
+    for(let i=-1;i<foes.length;i++) {
+      const a=i<0 ? hero : foes[i];
+      if(a.hidden) continue;
+      const q=a.rig.root.position, x=q.x-look.x, z=q.z-look.z;
+      const along=x*sx+z*cx, depth=along*cy, head=a.scale*2.06-height;
+      distance=Math.max(distance,
+        depth+head*sy+(Math.abs(x*cx-z*sx)+.52*a.scale)/side,
+        depth+head*sy+(head*cy-along*sy)/top,
+        depth-height*sy+(height*cy+along*sy)/bottom);
+    }
+    eye.set(look.x+distance*sx*cy,height+distance*sy,look.z+distance*cx*cy);
+  }
+  function follow(p,alpha,hudY) {
+    if(foe) frameFight(p,hudY);
+    else {
+      eye.set(p.x*.84,3.85,p.z+6.25);
+      look.set(p.x*.84,1.05,p.z-2);
+    }
+    // Only a scene cut snaps. Let the lens settle after the last hit.
+    const now=t+alpha/60, k=camTime<0 ? 1 : gs.juice.approach(0,1,K.follow,Math.max(0,now-camTime));
+    camTime=now;
+    v.cam.position.lerp(eye,k); aim.lerp(look,k); v.cam.lookAt(aim);
+  }
   function draw(c,alpha=1) {
+    const top=hudTop();
     const dawn=mode==='dawn' && elapsed>=1.25;
     const weather=clamp(.34+.65*Math.sin(clock*.041+zone*2),0,1);
     scenery(dawn ? 0 : zone,mask,t,step,dawn ? 0 : clock/240,dawn ? 0 : weather);
@@ -925,8 +1023,8 @@ function make(api) {
       }
     }
     drawArts(t);
-    lockRing.visible=foes.length>1;
-    if(lockRing.visible) lockRing.position.set(foe.x,.085,foe.z);
+    lockRing.visible=mode==='play' && !!foe && (foes.length>1 || Math.hypot(foe.x-hero.x,foe.z-hero.z)>8);
+    if(lockRing.visible) { lockRing.position.copy(foe.rig.root.position); lockRing.position.y=.085; }
     pulse.visible=echo>0;
     if(pulse.visible) { pulse.position.set(p.x,.12,p.z); pulse.scale.setScalar((.66-echo)*10); pulse.material.opacity=echo*1.5; }
     for(let i=0;i<4;i++) {
@@ -934,7 +1032,7 @@ function make(api) {
       b.visible=i===3 ? m?.key===roomKey() : !!marker(i);
       if(b.visible) { b.position.set(m.x,1+.15*Math.sin(t*3+i),m.z); b.rotation.y=t*1.7; }
     }
-    urn.visible=travel() && !breaking; urn.position.set(room%2 ? 3 : -3,0,1);
+    urn.visible=travel() && !breaking;
     if(step===4) figures[9].pose(t,0,0,0,0,0,0,0);
     const u=duration ? elapsed/duration : 0, portrait=Math.max(1,H/W);
     if((mode==='intro'||mode==='phase') && foe) {
@@ -951,51 +1049,49 @@ function make(api) {
       v.cam.position.set(-3+u,1.6,2.25); v.cam.lookAt(-2,1.17,-1);
     } else if(!zone || dawn) {
       const intro=mode==='intro' ? 1-u : 0;
-      v.cam.position.set(p.x*.37,3.2+intro*2,Math.max(8,10.7*portrait+p.z*.32)+intro*2);
-      v.cam.lookAt(p.x*.4,1,0);
-    } else if(!foe) {
-      v.cam.position.set(p.x*.64,3.85,p.z+6.1); v.cam.lookAt(p.x*.7,1.05,p.z-2.25);
-    } else {
-      const q=foe.rig.root.position;
-      const x=(p.x+q.x)*.5,z=(p.z+q.z)*.5;
-      const spread=Math.max(0,Math.abs(p.x-q.x)*portrait-3,Math.abs(p.z-q.z)-3);
-      v.cam.position.set(x+1.55,4.6+spread*.5,z+5.95+spread*.73);
-      v.cam.lookAt(x,1.08,z);
-    }
+      v.cam.position.set(p.x*.54,3.2+intro*2,Math.max(8,10.7*portrait+p.z*.32)+intro*2);
+      v.cam.lookAt(p.x*.54,1,0);
+    } else follow(p,alpha,top);
     juice.begin(c); v.render(c,W,H); juice.end(c,W,H);
     if(zone && arrival<.22 && mode==='play') {
       c.fillStyle='rgba(14,10,23,'+(.7*(1-arrival/.22))+')'; c.fillRect(0,0,W,H);
     }
-    hud(c);
+    hud(c,top);
   }
-  function hud(c) {
+  function hud(c,top) {
     c.save();
-    const mid=W/2, top=api.scoreArea().bottom+10;
-    function label(str,x,y,size=11,color=gold,serif=false) {
+    const mid=W/2;
+    function label(str,x,y,size=11,color=gold,serif=false,shadow=true) {
       c.textAlign='center'; c.textBaseline='middle'; c.fillStyle=color;
       c.font=(serif ? 'bold '+size+'px Georgia, serif' : '600 '+size+'px Rubik, sans-serif');
-      c.shadowColor='#000'; c.shadowBlur=3; c.shadowOffsetY=1;
-      c.fillText(str,x,y,W-18); c.shadowBlur=c.shadowOffsetY=0;
+      if(shadow) { c.shadowColor='#000'; c.shadowBlur=3; c.shadowOffsetY=1; }
+      c.fillText(str,x,y,W-18);
+      if(shadow) c.shadowBlur=c.shadowOffsetY=0;
     }
     function bar(x,y,w,h,f,color) {
       c.fillStyle='#130f19dc'; c.fillRect(x-2,y-2,w+4,h+4);
       c.fillStyle=color; c.fillRect(x,y,w*f,h);
       c.fillStyle='#ffffff70'; c.fillRect(x,y,w*f,1);
     }
-    function button(x,y,r,b,text,col) {
+    function button(x,y,r,b,text,col,progress=0) {
       c.beginPath(); c.arc(x,y,b.isDown ? r-2 : r,0,Math.PI*2);
       c.fillStyle=b.isDown ? '#866444ea' : '#100e18bd'; c.fill();
       c.strokeStyle=col; c.lineWidth=1; c.stroke();
-      label(text,x,y,10,col);
+      if(progress>0) {
+        c.beginPath(); c.arc(x,y,r+1,-Math.PI/2,(Math.min(1,progress)*2-.5)*Math.PI);
+        c.lineWidth=2.25; c.stroke();
+      }
+      label(text,x,y,10,col,false,false);
     }
     function plaque(x,y,w,a,b='',size=12,color=gold) {
-      c.fillStyle='#100e18e8'; c.fillRect(x-w/2,y-13,w,b ? 33 : 26);
+      const touched=pending && Math.abs(pending.x-x)<w/2 && pending.y>=y-13 && pending.y<=y+(b ? 20 : 13);
+      c.fillStyle=touched ? '#61452bf5' : '#100e18e8'; c.fillRect(x-w/2,y-13,w,b ? 33 : 26);
       c.fillStyle=color; c.fillRect(x-w/2,y-13,w,.8);
-      label(a,x,y-(b ? 3 : 0),size,color,true);
-      if(b) label(b,x,y+11,9,'#fff');
+      label(a,x,y-(b ? 3 : 0),size,color,true,false);
+      if(b) label(b,x,y+11,9,'#fff',false,false);
     }
     if(mode==='menu') {
-      const {y,h,w}=rows();
+      const {y,h,w}=rows(top);
       c.fillStyle=kind ? '#07061299' : '#09061542'; c.fillRect(0,0,W,H);
       label(caption,mid,top+12,23,gold,true);
       label(sub,mid,top+34,10,'#fff');
@@ -1007,13 +1103,17 @@ function make(api) {
     } else if(mode!=='play') {
       c.fillStyle='#090812ea'; c.fillRect(0,0,W,top+10); c.fillRect(0,H-65,W,65);
       const heading=mode==='intro' ? zone ? lords[zone] : lands[0] :
-        mode==='fallen' ? campaign() ? 'Return to the shrine' : 'Your watch ends' :
+        mode==='fallen' ? campaign() ? 'You fell' : 'Your watch ends' :
         mode==='reward' ? zone===5 ? 'The thread is severed' : 'Bell awakened' :
         mode==='phase' ? ['','The hart unbound','Winter’s mirror','Molten heart',foe.phase===2 ? 'Total eclipse' : 'The silent choir','The last thread'][zone] :
         mode==='talk' ? 'The Keeper' : kind==='daily' ? 'Daily duel won' : run.weaver ? 'Voices restored' : 'Dawn over Vesper';
       label(heading,mid,H-46,17,gold,true);
       label(line>=0 ? verses[line] : zone===5 ? 'The true dawn is within reach' : gifts[zone],mid,H-25,11,'#fff');
-      label(mode==='dawn' ? timeText(clock)+(wounds ? '' : '  ·  Flawless') : mode==='fallen' ? campaign() ? 'Tap here to retreat to the abbey' : '' : 'Tap to skip',mid,H-9,9,gold);
+      if(mode==='fallen' && campaign()) {
+        const [z,r]=run.checkpoint;
+        label('Returning to '+(r ? zones[z][Math.floor((r-1)/6)] : lands[z]),mid,H-9,10);
+        if(canRetreat()) plaque(mid,retreatY(top),132,'Retreat to Abbey');
+      } else if(mode!=='fallen') label(mode==='dawn' ? timeText(clock)+(wounds ? '' : '  ·  Flawless') : 'Tap to skip',mid,H-9,9);
     } else if(!zone) {
       label(lands[0],mid,top,17,gold,true);
       label('Choose a gate   ·   '+count(mask)+' / 3 bells',mid,top+18,11,'#fff');
@@ -1027,7 +1127,7 @@ function make(api) {
         const x=mid+(i-2)*W/3, done=mask&bit(i);
         plaque(x,H-36,W/3-5,lands[i],done ? 'Awakened' : gifts[i],12,done ? '#aaa' : ['','#ffa893',frost,'#ffbf61'][i]);
       }
-      if(stick.active) stick.draw(c);
+      stick.draw(c);
     } else {
       bar(12,13,86,6,hero.hp/hero.max,'#e24644');
       bar(12,23,78,3,stamina/spMax(),'#71dca0');
@@ -1045,83 +1145,120 @@ function make(api) {
         if(warning) label(warning.span-warning.age<K.grace ? warning.parry ? 'PARRY / ROLL' : 'ROLL!' : warning.next.toUpperCase(),mid,top+34,12,'#fff1bb');
         else if(ttl>0) label(title,mid,top+34,11,frost);
       } else {
-        label(ttl>0 ? title : (step===7 ? 'Whisper vault' : zones[zone][section])+'   ·   '+(step===7 ? 'Cave' : room+' / 18'),mid,top,13,gold,true);
+        label(ttl>0 ? title : roadName(),mid,top,13,gold,true);
         for(let i=0;i<3;i++) {
-          const text=marker(i);
-          if(text) plaque(mid+[0,1,-1][i]*W*.32,top+27,W*.30,text,'',11,i ? frost : gold);
+          const text=marker(i), active=auto===markers[i];
+          if(text) {
+            plaque(routeX(i),routeY(top),W*.30,text,'',11,active ? '#fff' : i ? frost : gold);
+            if(active) { c.fillStyle=i ? frost : gold; c.fillRect(routeX(i)-W*.15,routeY(top)+11,W*.30,2); }
+          }
         }
-        if(step===4) label('Rest to set a checkpoint',mid,top+54,10,'#fff');
+        if(!auto) {
+          const i=nearby();
+          if(i>=0) {
+            const action=step===4 && i ? i===1 ? 'rest' : 'talk' : i===2 ? 'return' : 'travel';
+            label('Tap '+marker(i)+' to '+action,mid,top+54,10,'#fff');
+          } else if(step===4) label('Tap Shrine to set a checkpoint',mid,top+54,10,'#fff');
+        }
       }
       if(gs.controls.onScreen()) {
-        stick.draw(c,{alpha:.5});
-        button(W-33,H-45,22,blade,riposte>0||foe?.stun>0 ? 'Finish' : 'Slash',riposte>0 ? frost : gold);
-        button(W-83,H-30,18,evade,'Roll',stamina<20 ? '#a09890' : frost);
-        button(W-80,H-75,17,shield,'Guard',guardTime ? frost : gold);
-        button(W-29,H-94,17,strong,charge ? Math.round(charge*100)+'%' : 'Heavy',charge===1 ? frost : gold);
-        button(24,H-110,15,flask,drinking>0 ? '…' : 'HP '+tonics,tonics ? '#9cffa7' : '#aaa');
-        if(mask) button(68,H-110,16,spell,magic>0 ? Math.ceil(magic) : 'Rune',magic>0 ? '#aaa' : frost);
+        stick.draw(c,{alpha:stick.active ? .6 : .36});
+        const finish=riposte>0||foe?.stun>0;
+        button(W-33,H-45,22,blade,finish ? 'Finish' : 'Slash',finish ? frost : gold,heavy ? 0 : hero.swing);
+        button(W-83,H-30,18,evade,'Roll',stamina<rollCost() && !hero.roll ? '#a09890' : frost,hero.roll);
+        button(W-80,H-75,17,shield,'Guard',guardTime ? frost : gold,guardTime ? 1-guardTime/.22 : 0);
+        button(W-29,H-94,17,strong,charge ? Math.round(charge*100)+'%' : 'Heavy',charge===1 ? frost : gold,charge || (heavy ? hero.swing : 0));
+        button(24,H-110,15,flask,drinking>0 ? '…' : 'HP '+tonics,tonics ? '#9cffa7' : '#aaa',drinking/.45);
+        if(mask) button(68,H-110,16,spell,magic>0 ? Math.ceil(magic) : 'Rune',magic>0 ? '#aaa' : frost,magic>0 ? 1-magic/runeTime() : 0);
       }
     }
     c.restore();
   }
-  function rows() {
-    const h=Math.min(43,(H-86)/options.length);
+  function rows(top=hudTop()) {
+    const h=Math.min(43,(H-top-52)/options.length);
     return {h,w:Math.min(W-26,275),y:H-h*options.length+h*.43-6};
   }
-  function down(x,y,id) {
+  // Menus, gates and routes commit on a tap, never on the start of a drag.
+  // On the left a drag from a plaque can still become a movement gesture.
+  function down(x,y,id=0) {
+    const tap=go=>{ if(!pending) pending={x,y,id,go}; };
     if(mode==='menu') {
       const row=rows(), i=Math.floor((y-row.y)/row.h+.44);
-      if(Math.abs(x-W/2)<row.w/2 && options[i]) options[i][2]();
+      if(Math.abs(x-W/2)<row.w/2 && options[i]) tap(options[i][2]);
       return;
     }
-    if(mode==='fallen' && campaign() && elapsed>.55 && y>H-66) {
-      choir.stop(); enterRoad(0,0); return;
+    if(mode==='fallen') {
+      if(canRetreat() && Math.abs(x-W/2)<66 && Math.abs(y-retreatY(hudTop()))<14)
+        tap(()=>{ choir.stop(); enterRoad(0,0); });
+      return;
     }
-    if(mode!=='play') { if(mode!=='fallen' && mode!=='dawn') advance(); return; }
+    if(mode!=='play') { if(mode!=='dawn') tap(advance); return; }
     if(!zone) {
-      if(campaign() && y<38 && x<99) { camp(); return; }
-      if(campaign() && Math.abs(x-W/2)<76) {
-        if(mask===7 && Math.abs(y-H+98)<17) { enterRoad(4,0); return; }
-        if(run.secrets===7 && !run.weaver && Math.abs(y-H+133)<17) { enterRoad(5,0); return; }
+      if(campaign() && Math.abs(y-19)<16 && Math.abs(x-48)<45) { tap(camp); return; }
+      if(campaign() && Math.abs(x-W/2)<69) {
+        if(mask===7 && Math.abs(y-H+98)<15) { tap(()=>enterRoad(4,0)); return; }
+        if(run.secrets===7 && !run.weaver && Math.abs(y-H+133)<15) { tap(()=>enterRoad(5,0)); return; }
       }
-      if(y>H-60) { gate(1+Math.floor(x*3/W)); return; }
+      if(Math.abs(y-H+33)<19) { tap(()=>gate(1+Math.floor(x*3/W))); return; }
       for(let i=1;i<=3;i++) {
         const [sx,sy]=v.toScreen((i-2)*4,1.6,-3);
-        if(Math.abs(x-sx)<H*.072 && Math.abs(y-sy)<H*.11) { gate(i); return; }
+        if(Math.abs(x-sx)<H*.072 && Math.abs(y-sy)<H*.11) { tap(()=>gate(i)); return; }
       }
     } else {
-      if(!foe && Math.abs(y-api.scoreArea().bottom-37)<20) {
+      if(!foe && Math.abs(y-routeY(hudTop()))<16) {
         const i=x<W/3 ? 2 : x>W*2/3 ? 1 : 0;
-        if(marker(i)) { auto=markers[i]; return; }
+        if(marker(i) && Math.abs(x-routeX(i))<=W*.15+2) { tap(()=>{ auto=markers[i]; }); return; }
       }
-      for(const control of [blade,evade,shield,strong,flask,spell]) if(control.down(x,y,id)) return;
-      for(const a of foes) if(!a.hidden) {
-        const [sx,sy]=v.toScreen(a.x,a.scale,a.z);
-        if(Math.hypot(x-sx,y-sy)<28) { focus(a); manual=4; return; }
+      for(const b of buttons) if((b!==spell || mask) && b.down(x,y,id)) { auto=null; return; }
+      if(foes.length===2 && !foes[1].hidden) {
+        let target=null,nearest=28;
+        for(const a of foes) {
+          const [sx,sy]=v.toScreen(a.x,a.scale,a.z), d=Math.hypot(x-sx,y-sy);
+          if(d<nearest) { target=a; nearest=d; }
+        }
+        if(target) { tap(()=>{ if(foes.includes(target)) { focus(target); manual=4; } }); return; }
       }
     }
-    auto=null; stick.down(x,y,id);
+    auto=null;
+    if(stick.down(x,y,id)) walkReady=!foe;
   }
   return {
-    reset, update, draw, resize:layout, down,
+    reset, update, draw, resize:layout, down, cancel,
     pause() { release(); choir.stop(); music.pause(); if(campaign() && mode==='play') save(); },
     resume() { music.resume(); },
-    move(x,y,pr,id) { stick.move(x,y,pr,id); },
-    up(x,y,id) { for(const control of controls) control.up(x,y,id); },
+    move(x,y,pr,id=0) {
+      if(pending?.id===id && Math.hypot(x-pending.x,y-pending.y)>K.tapSlop) {
+        if(mode==='play' && stick.down(pending.x,pending.y,id)) auto=null;
+        pending=null;
+      }
+      stick.move(x,y,pr,id);
+    },
+    up(x,y,id=0) {
+      for(const control of controls) control.up(x,y,id);
+      if(pending?.id===id) {
+        const p=pending; pending=null;
+        if(Math.hypot(x-p.x,y-p.y)<=K.tapSlop) p.go();
+      }
+    },
     key(k,pressed) {
       if(pressed && !keys.held(k)) {
-        if(mode==='menu') { options[Number(k)-1]?.[2](); return; }
-        if(mode!=='play') { if(mode!=='fallen' && mode!=='dawn') advance(); return; }
-        if(!zone && /^[123]$/.test(k)) gate(Number(k));
+        if(mode==='menu') options[Number(k)-1]?.[2]();
+        else if(mode!=='play') { if(mode!=='fallen' && mode!=='dawn') advance(); }
+        else if(!zone && /^[123]$/.test(k)) gate(Number(k));
         else if(!zone && k==='4' && mask===7) enterRoad(4,0);
         else if(!zone && k==='5' && run.secrets===7 && !run.weaver) enterRoad(5,0);
         else if(!zone && campaign() && k==='e') camp();
-        else if(k==='Shift'||k==='k') dodge=.2;
+        else if(!foe && /^[123]$/.test(k)) {
+          const i=k==='1' ? 2 : k==='2' ? 0 : 1;
+          if(marker(i)) auto=markers[i];
+        }
+        else if(!foe && k==='e') { const i=nearby(); if(i>=0) auto=markers[i]; }
+        else if(k==='Shift'||k==='k') { auto=null; dodge=.2; }
         else if(k==='h'||k==='l') heal=.2;
         else if(k==='f') guardBuffer=.18;
-        else if(k==='r') cast=1;
+        else if(k==='r') cast=.2;
         else if(k===' '||k==='j') attack=.2;
-        else if(k==='q' && foes.length===2) { focus(foes[0]===foe ? foes[1] : foes[0]); manual=4; }
+        else if(k==='q' && foes.length===2 && !foes[1].hidden) { focus(foes[0]===foe ? foes[1] : foes[0]); manual=4; }
       }
       keys.key(k,pressed);
     }
@@ -1266,7 +1403,7 @@ function makeChoir() {
 
 // A suit of articulated plates. Bake overlapping inlays by joint, then swap
 // only the blade and the colours on the player's existing buffers at a shrine.
-function makeKnight(v, kind) {
+function makeKnight(v, kind, shapes) {
   const boss = (kind > 0 && kind < 5) || kind === 8;
   const house = kind >= 8 ? kind - 3 : kind > 4 ? kind - 4 : kind;
   const hero = kind === 0, cantor = kind === 9;
@@ -1308,19 +1445,30 @@ function makeKnight(v, kind) {
   }
   let parts = new THREE.Group();
   function plate(g, col, x, y, z, w, h, d, turn = 0, pitch = 0) {
-    const c = new THREE.Color(col), a = new Float32Array(g.attributes.position.count * 3);
-    for (let i = 0; i < a.length; i += 3) c.toArray(a, i);
-    g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    if (!g.attributes.color) {
+      const c = new THREE.Color(col), a = new Float32Array(g.attributes.position.count * 3);
+      for (let i = 0; i < a.length; i += 3) c.toArray(a, i);
+      g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    }
     const m = new THREE.Mesh(g, metal);
     m.position.set(x, y, z); m.scale.set(w, h, d); m.rotation.set(pitch, 0, turn);
     parts.add(m);
   }
+  // Reuse each painted piece while building the cast. merge() copies the
+  // attributes, so changing the hero's armour cannot recolour another rig.
   function band(col, x, y, z, w, h, d, taper = 1, turn = 0, pitch = 0) {
-    plate(new THREE.CylinderGeometry(taper, 1, 1, 10), col, x, y, z, w, h, d, turn, pitch);
+    const key=taper+col;
+    if (!shapes.has(key)) shapes.set(key,new THREE.CylinderGeometry(taper, 1, 1, 10));
+    plate(shapes.get(key), col, x, y, z, w, h, d, turn, pitch);
   }
-  const facets = new THREE.OctahedronGeometry(1);
   function gem(col, x, y, z, w, h, d, turn = 0, pitch = 0) {
-    plate(facets.clone(), col, x, y, z, w, h, d, turn, pitch);
+    if (!shapes.has(col)) {
+      const g=new THREE.OctahedronGeometry(1);
+      // Flat facets have distinct normals. Index once to skip welding every gem.
+      g.setIndex(Array.from({length:g.attributes.position.count},(_,i)=>i));
+      shapes.set(col,g);
+    }
+    plate(shapes.get(col), col, x, y, z, w, h, d, turn, pitch);
   }
   function bake(parent, x, y, z) {
     const m = new THREE.Mesh(gs.props.merge(parts).geometry, metal);
@@ -1634,6 +1782,8 @@ function makeKnight(v, kind) {
     metal.emissive.setRGB(hurt*.94 + wind*.414, hurt*.19 + wind*.046, hurt*.071);
     eye.emissiveIntensity = 3 + 5*wind + guard*2 + phase*(1.4+.66*breath);
     const length = !hero && !boss && !cantor ? .703 : 1.087;
+    const cloth = attr.array;
+    let at = 0;
     for (let j=0; j<=rows; j++) {
       const f=j/rows, lift=f*f, wave=t*7-f*6;
       const billow = Math.sin(wave), curl = Math.cos(wave);
@@ -1642,8 +1792,9 @@ function makeKnight(v, kind) {
       const z = -.203 - f*(.257 + .477*run) + f*.071*billow;
       for (let i=0; i<=cols; i++) {
         const u=(i-6)/6;
-        attr.setXYZ(j*(cols+1)+i, x+u*(.243+f*.167), y+lift*(.102*Math.abs(u)+.055*u*billow),
-          z-folds[i]+u*f*.055*curl);
+        cloth[at++] = x+u*(.243+f*.167);
+        cloth[at++] = y+lift*(.102*Math.abs(u)+.055*u*billow);
+        cloth[at++] = z-folds[i]+u*f*.055*curl;
       }
     }
     attr.needsUpdate=true;
@@ -1763,7 +1914,12 @@ function buildWorld(v) {
     }
     for (const c of [col,h,r]) speckle(c,512,6000,'#2b1927',1.9,.42);
   }, { strength: 1.45 });
-  const trail = new T.Mesh(new T.PlaneGeometry(25,25),pbr('#ffffff',{tex:pavingTrail,rough:.84,metal:.09}));
+  // A long diagonal fight can reveal the edges of the road. Extend its
+  // two triangles, keeping the paving centred at its original scale.
+  const ground = new T.PlaneGeometry(40,40);
+  const roadUV = ground.attributes.uv;
+  for (let i=0; i<roadUV.count; i++) roadUV.setXY(i, roadUV.getX(i)*1.6-.3, roadUV.getY(i)*1.6-.3);
+  const trail = new T.Mesh(ground,pbr('#ffffff',{tex:pavingTrail,rough:.84,metal:.09}));
   trail.rotation.x = -Math.PI/2; trail.receiveShadow = true; v.scene.add(trail);
   v.reflect(floor,trail);
 
@@ -1798,7 +1954,7 @@ function buildWorld(v) {
   }
   greens.receiveShadow=true; v.scene.add(greens);
 
-  const box = new T.BoxGeometry(), rock = new T.DodecahedronGeometry(1);
+  const box = new T.BoxGeometry(), rock = new T.DodecahedronGeometry(1), grove = new T.IcosahedronGeometry(1);
   const needle = new T.OctahedronGeometry(1), post = new T.CylinderGeometry(.8, 1, 1, 8);
   const wall = pbr('#ffffff', { rough: .84 }), metal = pbr('#ffffff', { rough: .3, metal: .7 });
   const fire = new T.MeshBasicMaterial({ color: new T.Color(3, 3, 3) });
@@ -1823,6 +1979,7 @@ function buildWorld(v) {
   for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) + 1) / 2, uv.getY(i) / 3.5);
 
   // Instanced backdrops are layered with one landmark per trail segment.
+  const stamp = new T.Object3D(), paint = new T.Color();
   function batch(add) {
     const group = new T.Group(), batches = new Map();
     v.scene.add(group);
@@ -1830,15 +1987,16 @@ function buildWorld(v) {
     const place = (geo, mat, tint, x, y, z, w, height, d, roll = 0, yaw = 0) => {
       const key = geo.id + '-' + mat.id;
       if (!batches.has(key)) batches.set(key, { geo, mat, pieces: [] });
-      const obj = new T.Object3D();
-      obj.position.set(x, y, z); obj.scale.set(w, height, d);
-      obj.rotation.set(0, yaw, roll, 'YXZ'); obj.updateMatrix();
-      batches.get(key).pieces.push([obj.matrix, new T.Color(tint)]);
+      batches.get(key).pieces.push([tint, x, y, z, w, height, d, roll, yaw]);
     };
     add(place, group);
     for (const { geo, mat, pieces } of batches.values()) {
       const mesh = new T.InstancedMesh(geo, mat, pieces.length);
-      pieces.forEach(([matrix, color], i) => { mesh.setMatrixAt(i, matrix); mesh.setColorAt(i, color); });
+      pieces.forEach(([tint, x, y, z, w, height, d, roll, yaw], i) => {
+        stamp.position.set(x, y, z); stamp.scale.set(w, height, d);
+        stamp.rotation.set(0, yaw, roll, 'YXZ'); stamp.updateMatrix();
+        mesh.setMatrixAt(i, stamp.matrix); mesh.setColorAt(i, paint.set(tint));
+      });
       mesh.castShadow = mat !== fire && geo !== needle;
       mesh.receiveShadow = mat !== fire;
       group.add(mesh);
@@ -1866,14 +2024,16 @@ function buildWorld(v) {
       const a = rand() * tau, r = rand.range(10.8, 17);
       const x = sin(a) * r, z = cos(a) * r;
       if ((z > 0 && Math.abs(x) < 11.8) || (z<0 && Math.abs(x)<3.4 && zone!==6)) continue;
-      place(rock, wall, dusk, x, -.7, z, 2.6, rand.range(1, 2.8), 2, a);
+      // Rustwood has hundreds of distant crowns. Use the same lighter
+      // shape for their stones so they still share one draw and shadow pass.
+      place(zone===1 ? grove : rock, wall, dusk, x, -.7, z, 2.6, rand.range(1, 2.8), 2, a);
       if (zone === 1) {
         const h = rand.range(4, 10), lean = rand.range(-.27, .27);
         place(post, wall, '#431c29', x, h / 2, z, .32, h, .38, lean);
         for (const side of [-1, 1]) {
           place(post, wall, '#56202a', x + side - h * lean * .27, h * .7, z, .14, 3, .15, -side * .85);
           for (let j = 0; j < 3; j++)
-            place(rock, wall, rand.pick(['#871333', '#d52929', '#f35c1d']), x + side * j, h - j * .48, z, 2.2, 1.4, 2.4, lean);
+            place(grove, wall, rand.pick(['#871333', '#d52929', '#f35c1d']), x + side * j, h - j * .48, z, 2.2, 1.4, 2.4, lean);
         }
       } else if (zone===6) {
         const top = rand.range(5,11);

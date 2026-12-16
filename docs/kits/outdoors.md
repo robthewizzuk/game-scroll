@@ -217,7 +217,7 @@ More in docs/maker-kit.md: "The open sea and its shore", "Weather that changes t
 
 2 games use it (`node scripts/examples.mjs gs.outdoors` lists them). The shortest:
 
-`src/games/vesperfall.js` (Vesperfall, Next Gen · Action RPG, 2080 lines):
+`src/games/vesperfall.js` (Vesperfall, Next Gen · Action RPG, 2240 lines):
 
 ```js
   light.step = .8;
@@ -230,7 +230,7 @@ More in docs/maker-kit.md: "The open sea and its shore", "Weather that changes t
     wind.update(dt);
 ```
 
-`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
+`src/games/long-shadow.js` (Long Shadow, village, 5514 lines):
 
 ```js
 const { HDView, Particles, pbr, rbox, sun, surface, speckle, THREE } = gs.hd;

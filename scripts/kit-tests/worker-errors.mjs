@@ -30,6 +30,7 @@ globalThis.self = {
   },
 };
 await import('../../src/kit/job-worker.js');
+assert.deepEqual(replies.shift(), { ready: true });
 const data = { hd: new Uint8ClampedArray(16), rd: new Uint8ClampedArray(16), size: 2, strength: 1 };
 await self.onmessage({ data: { id: 1, kind: 'surface', data } });
 assert.deepEqual(replies.shift(), { id: 1, error: 'could not transfer' });

@@ -2,6 +2,10 @@
 // shaders and any draws from other cards. End only this view's references.
 import { PerspectiveCamera, Scene } from 'three';
 
+// A prop created without a renderer draws once before InstancedMesh2
+// switches to its private geometry (props.js). WebGL binds both IDs.
+export const copySource = new WeakMap();
+
 // WebGLBindingStates is an ID-indexed table. Its vertex arrays keep the
 // positions, colours and indices alive even after the geometry itself is
 // collected. On leaving a scene release just these bindings. A neighbour
@@ -14,20 +18,22 @@ function releaseVertexArrays(view, quad, live) {
   const callbacks = quad?._mesh?.geometry?._listeners?.dispose;
   if (!callbacks?.length) return;
   const seen = new Set();
-  for (const v of live) if (v !== view && v._drawR === view._drawR) {
-    v.scene.traverse(o => { if (o.geometry) seen.add(o.geometry); });
-  }
-  view.scene.traverse(o => {
-    const g = o.geometry;
-    if (!g?.isBufferGeometry || seen.has(g)) return;
-    seen.add(g);
+  const release = g => {
     for (const off of callbacks) if (g.hasEventListener('dispose', off)) {
       const { attributes, index } = g;
       g.attributes = {}; g.index = null;
       try { off.call(g, { type: 'dispose', target: g }); }
       finally { g.attributes = attributes; g.index = index; }
     }
+  };
+  const collect = (v, leaving) => v.scene.traverse(o => {
+    for (let g = o.geometry; g?.isBufferGeometry && !seen.has(g); g = copySource.get(g)) {
+      seen.add(g);
+      if (leaving) release(g);
+    }
   });
+  for (const v of live) if (v !== view && v._drawR === view._drawR) collect(v, false);
+  collect(view, true);
 }
 
 // WebGL. EffectComposer may resize a disabled pass before the next view
@@ -90,10 +96,20 @@ export function releaseScene(view, r, modelRefs = []) {
     // A mesh can change material mid-build. In r187 a builder that
     // finishes after its RenderObject was deleted can put that entry
     // back in the cache with usedTimes=1. Evict only unreferenced
-    // shaders whose lights or passes still point to the outgoing scene.
-    const attached = n => ours(n.gsScene) || ours(n.scene) || inScene(n.light);
+    // shaders still pointing to the outgoing scene. A sprite's centre
+    // uniform (ReferenceBaseNode) also remembers the last object drawn
+    // in .reference, which can keep the entire view via its parent.
+    const attached = n => ours(n.gsScene) || ours(n.scene) || inScene(n.light) ||
+      (n.reference?.isObject3D && inScene(n.reference));
     for (const [key, state] of nodes?.nodeBuilderCache || []) {
-      if (!liveShaders.has(state) && (state.updateBeforeNodes?.some(attached) || state.updateNodes?.some(attached))) nodes.nodeBuilderCache.delete(key);
+      if (liveShaders.has(state)) {
+        // A live shader can also have drawn the outgoing sprite last.
+        // Only a dynamic reference is rebound by NodeFrame on every draw.
+        for (const n of state.updateNodes || []) {
+          if (n.object === null && n.property === 'center' && n.reference?.isSprite && inScene(n.reference)) n.reference = null;
+        }
+      } else if (state.updateBeforeNodes?.some(attached) || state.updateNodes?.some(attached) ||
+        state.updateAfterNodes?.some(attached)) nodes.nodeBuilderCache.delete(key);
     }
     // A disposed screen pass no longer has a RenderObject, but its last
     // draw list points back through the shader to this view's scene. The

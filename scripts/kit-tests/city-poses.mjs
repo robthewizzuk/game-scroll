@@ -70,6 +70,28 @@ function rules({ people }) {
   });
 }
 const elapsed = f => f.body.rig.samples.reduce((a, b) => a + b, 0);
+
+// One detailed passer-by on a phone. The closest person is behind the
+// camera, the next is off to the side and the third is in the picture.
+{
+  const s = street(true, 1), { city, people, view } = s;
+  city.opts.lean = true;
+  const [behind, side, front] = people.list;
+  Object.assign(behind, { x: 0, z: 2 });
+  Object.assign(side, { x: 4, z: 0 });
+  Object.assign(front, { x: 0, z: -5 });
+  tick(s);
+  assert.equal(people.fulls.size, 1);
+  assert.ok(front.full && !behind.full && !side.full);
+  assert.equal(people.members[0].hide, false, 'the other walkers remain in the crowd');
+  front.z = -15;
+  view.cam.lookAt(0, 1, 10); view.cam.updateMatrixWorld();
+  people.pickT = 0;
+  tick(s);
+  assert.ok(behind.full && !front.full, 'after turning, the new foreground walker gets the slot');
+  release(s.card);
+}
+
 const normal = street(false), test = street(true), phone = street(true, 3);
 const { card, city, view, people } = test;
 assert.ok(!normal.people._poses && !phone.people._poses);

@@ -8,10 +8,11 @@
 //   --prof file   a CPU profile of the last launch's main thread (file-<id>.cpuprofile: open it in Chrome's
 //                 Performance panel, or the list of its heaviest functions printed here)
 // Env: OUT=<folder> measures another build (one made before a change, say), PORT another port (4196).
-// The headless browser has no graphics chip, and drawing in software takes the processor from the workers: the
+// CHANNEL=chrome opts into the installed browser's GPU. The default headless browser draws in software, so the
 // seconds here are several times a phone's and move between runs, so compare the launches of one run and the
 // counts (what was made again), and the main thread's own time before and after a change; not seconds with a phone.
 const { chromium } = require('playwright');
+const { localGPU } = require('./lib/check-browser.cjs');
 const path = require('path'), fs = require('fs'), os = require('os');
 (async () => {
   const args = process.argv.slice(2), opt = n => { const i = args.indexOf(n); return i >= 0 ? args.splice(i, 2)[1] : null; }, flag = n => { const i = args.indexOf(n); if (i >= 0) args.splice(i, 1); return i >= 0; };
@@ -24,7 +25,10 @@ const path = require('path'), fs = require('fs'), os = require('os');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-second-'));
     for (let k = 1; k <= runs; k++) {
       const ctx = await chromium.launchPersistentContext(dir, {
-        args: gpu ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--use-angle=vulkan', '--enable-features=Vulkan'] : [], env: gpu ? { ...process.env, VK_ICD_FILENAMES: icd } : process.env,
+        ...localGPU({
+          args: gpu ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--use-angle=vulkan', '--enable-features=Vulkan'] : [],
+          env: gpu ? { ...process.env, VK_ICD_FILENAMES: icd } : process.env,
+        }),
         viewport: { width: 390, height: 664 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true,
       });
       const p = ctx.pages()[0] || await ctx.newPage(), errs = [];
@@ -38,6 +42,7 @@ const path = require('path'), fs = require('fs'), os = require('os');
       try {
         await p.goto(`http://localhost:${port}/`); await p.waitForFunction(() => window.__gs, null, { timeout: 60000 });
         if (gpu) await p.evaluate(async () => { while (!window.__gpu) await new Promise(r => setTimeout(r, 50)); window.__gpu.pick('webgpu'); await window.__gpu.ready(); });
+        else if (process.env.CHANNEL) await p.evaluate(() => __gs.setGpuPick('webgl'));
         await p.evaluate(id => __gs.only(id, true, true), id);   // (asleep: the game is made on Play, as a player meets it)
         await p.waitForFunction(() => __gs.active && !__gs.active.loading, null, { timeout: 300000 });
         await p.waitForTimeout(1000);

@@ -9,7 +9,7 @@ import { join, resolve, sep } from 'node:path';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { chromium, devices } = require('playwright');
+const { launchChromium, devices } = require('./lib/check-browser.cjs');
 const { jobs, pool } = require('./lib/pool.cjs');
 const argv = process.argv.slice(2), n = jobs(argv);
 const ROOT = resolve(import.meta.dirname, '..'), tmp = mkdtempSync(join(tmpdir(), 'gs-stream-'));
@@ -42,7 +42,7 @@ execFileSync('npx', ['vite', 'build', '--outDir', APP, '--emptyOutDir', '--logLe
 
 // one browser per worker (each with its own GPU process)
 const open = async () => {
-  const b = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
+  const b = await launchChromium(['--use-gl=swiftshader', '--enable-unsafe-swiftshader']);
   const p = await (await b.newContext({ ...devices['iPhone 13'], deviceScaleFactor: 1 })).newPage();
   const w = { b, p, errs: [] };
   p.on('pageerror', e => w.errs.push(e.message));

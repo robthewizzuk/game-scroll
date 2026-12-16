@@ -8,14 +8,14 @@
 // Fails a game that a trick wins (reaches the goal), or that scores while left alone. A trick that gets
 // past half the goal is a warning: a player will find it. Rhythm and aiming games where blind input
 // shouldn't score at all pass easily; a game that pays for any touch doesn't. (scripts/check.mjs runs it.)
-const { chromium, devices } = require('playwright');
+const { launchChromium, devices } = require('./lib/check-browser.cjs');
 const { jobs, pool } = require('./lib/pool.cjs');
 (async () => {
   const argv = process.argv.slice(2), n = jobs(argv), json = argv.includes('--json');
   const ids0 = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--jobs');
   const { server, url } = await require('./lib/serve.cjs').preview();   // (a free port: checks run side by side)
   const open = async () => {
-    const b = await chromium.launch();
+    const b = await launchChromium();
     const ctx = await b.newContext({ ...devices['iPhone 13'], deviceScaleFactor: 1 });
     const p = await ctx.newPage(), w = { b, p, errs: [] };
     p.on('pageerror', e => w.errs.push(e.message));

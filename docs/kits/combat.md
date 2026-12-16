@@ -177,29 +177,7 @@ From [Vehicles made in code](../maker-kit.md#vehicles-made-in-code):
 
 2 games use it (`node scripts/examples.mjs gs.combat` lists them). The shortest:
 
-`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
-
-```js
-const { Sky, Weather } = gs.sky;
-const { Gun, Health, Explosives } = gs.combat;
-// …
-  if (!WD) human.need(castFor(regionFor(chapterFor(api.load({})))));
-  const gun = new Gun({ damage: 100, rate: KN.fireRate, mag: 5, reload: KN.reload, spread: 0, bloom: 0, recoil: .03, sideways: .3, recover: 3, auto: f
-  const me = new Health({ max: 100, regen: 14, delay: 4 });
-// …
-    const d = dirOf(look.yaw + sy, look.pitch + sp + BORE, tmpB).clone();
-    const s = gun.pull({ x: eye.x, y: eye.y, z: eye.z }, d, true); gun.pull(eye, d, false);
-// …
-  function hurtMe(n, from) {
-    me.hurt(n); const e = WD.v.cam.position, rel = angDiff(Math.atan2(-(from.x - e.x), -(from.z - e.z)), look.yaw);
-// …
-  }
-  function drumHit(b) { if (b.gone) return; boom.light(b, true); }
-  const boom = new Explosives({ fuse: .2, radius: 7, damage: 100 });
-  boom.on('boom', (e, b) => {
-```
-
-`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 5498 lines):
 
 ```js
 const { Swimmer } = gs.climb;
@@ -221,4 +199,26 @@ const { arm, Pouch, Pickups, Health, DriveBy, Markers, Explosives, Shots, ARSENA
 // …
     });
     driveBy = new DriveBy(activeCarMesh, { seat: seatName, open: !!activeCarProfile.bike });
+```
+
+`src/games/long-shadow.js` (Long Shadow, village, 5514 lines):
+
+```js
+const { Sky, Weather } = gs.sky;
+const { Gun, Health, Explosives } = gs.combat;
+// …
+  if (!WD) human.need(castFor(regionFor(chapterFor(api.load({})))));
+  const gun = new Gun({ damage: 100, rate: KN.fireRate, mag: 5, reload: KN.reload, spread: 0, bloom: 0, recoil: .03, sideways: .3, recover: 3, auto: f
+  const me = new Health({ max: 100, regen: 14, delay: 4 });
+// …
+    const d = dirOf(look.yaw + sy, look.pitch + sp + BORE, tmpB).clone();
+    const s = gun.pull({ x: eye.x, y: eye.y, z: eye.z }, d, true); gun.pull(eye, d, false);
+// …
+  function hurtMe(n, from) {
+    me.hurt(n); const e = WD.v.cam.position, rel = angDiff(Math.atan2(-(from.x - e.x), -(from.z - e.z)), look.yaw);
+// …
+  }
+  function drumHit(b) { if (b.gone) return; boom.light(b, true); }
+  const boom = new Explosives({ fuse: .2, radius: 7, damage: 100 });
+  boom.on('boom', (e, b) => {
 ```

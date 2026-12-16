@@ -53,10 +53,21 @@ mission, and in Parcel Dash it drives to a delivery and checks the score.
   Each interrupted pass has a fresh game instance. Shared recipes can survive a retry,
   while a partially constructed game, a physics world and a scene belong to their owners.
   Workers can finish material details while the first covered frames compile the shaders.
+  The model, cast and general workers announce when their scripts load. If no reply comes
+  within 1.8 seconds, the app falls back to the same builders on the main thread. Once a
+  worker starts, each dispatched job gets time appropriate to its work.
+- A failed WebGPU start settles on WebGL. The adapter probes have 1.8 seconds each and
+  renderer initialisation has 3 seconds. A late renderer is disposed. These limits apply
+  to creating the device, separate from compiling the scene's visible shaders.
+- Cached material images have a shared 900 ms decode budget. Missing layers are painted
+  from their recipes. Under serious memory pressure the app skips that warm-up and the
+  two Solis Bay leads can use hair strips even on WebGPU, through restarts of that card.
+  A later visit can restore the full hair.
 - Solis Bay can read about 210 KiB of bundled triangle indices for its six street figures
   on Play. WebGL and WebGPU reuse the same vertices and build the poses as usual. The card
   never waits for this file. It simplifies locally on a slow or invalid read, with a different
-  cast, in development or when Data Saver is on. The web edition omits the file.
+  cast or in development. After Play, Data Saver allows cast files already installed with
+  the native app. It still prevents speculative reads and cast downloads on the web.
 - A covered frame that has queued visible draws can wait for the queue to drain. A skipped
   redraw never counts as a stable frame. The normal first-start checks still require five draws,
   three timely gaps, textures and visible shaders. The test rejects a timeout or unfinished work.
@@ -93,11 +104,20 @@ host can let go of a scene and reports JS heap, backing stores and live graphics
 separately. The handle counts include the shared renderer. They are not device memory
 measurements. [Ownership and cleanup](resource-lifetime.md) explains cancellation.
 
-An intermediate diagnostic on this Mac reported about 1,119 MiB of browser backing storage
-after the first ten-card circuit and retained about another 225 MiB per circuit. The host now
-releases the game's closure, view render objects and dependent bindings. It also limits retained
-cast and skin data and trims under pressure. In a subsequent ten-card circuit repeated twice
-on WebGPU the readings were 289 and 297 MiB, then 219 MiB after a simulated memory warning.
-WebGL reported 263, 265 and 268 MiB over three circuits, then 189 MiB. No released HD view
-remained reachable in either run. Use the same device, routes, browser and build when comparing
-future changes. Recheck real WebViews without forced collection for launch and memory decisions.
+On 16 December 2026, the ten-card route in local Chrome gave the following backing store
+readings in MiB. Growth is the difference between the first and last laps, before the warning.
+
+| Build | Laps | First | Last | Growth | After memory warning |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| WebGL on `62d38c5c` | 4 | 279.10 | 376.27 | 97.17 | 295.51 |
+| WebGL with prop and tree cleanup | 4 | 245.20 | 246.10 | 0.90 | 165.27 |
+| WebGPU with sprite cleanup | 3 | 271.10 | 272.42 | 1.32 | 192.49 |
+
+All three runs released every HD view. On WebGL, geometry bindings and shadow materials
+can still retain large arrays without keeping the view itself. A prop first drawn before
+its private instance list exists can leave bindings under two geometry IDs. Check both,
+including when another active card uses the original geometry. Long Shadow's cutout
+material also needs to release the shadow pass's reference to the tree atlas.
+
+Run the full route to catch these cases. The short route only exercises Solis Bay and a
+2D card. Repeat on real WebViews without forced collection for launch and memory decisions.

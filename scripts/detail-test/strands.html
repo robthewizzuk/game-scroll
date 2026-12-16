@@ -34,20 +34,18 @@ function difference(a, b) {
 // prefix, then check every channel exactly with matching triangle order
 // on each side of the change. Zero the rejected triangles in place for
 // the original, or move them to the end for the compact drawing order.
-function controls(T, full) {
+function controls(T, full, limit, shared) {
   const ids = full.index.array, uv = full.attributes.uv;
   const zero = ids.slice(), grouped = new ids.constructor(ids.length);
   let lo = 0, hi = ids.length;
   for (let i = 0; i < ids.length; i += 6) {
-    if (uv.getX(ids[i]) <= .125) {
+    if (uv.getX(ids[i]) <= limit) {
       for (let j = i; j < i + 6; j++) grouped[lo++] = ids[j];
     } else {
       zero.fill(0, i, i + 6);
       for (let j = i + 5; j >= i; j--) grouped[--hi] = ids[j];
     }
   }
-  const prefix = new ids.constructor(ids.length + 3 * 32);
-  prefix.set(ids, 3 * 32);
   function mesh(index) {
     const g = new T.BufferGeometry();
     for (const [key, a] of Object.entries(full.attributes)) g.setAttribute(key, a);
@@ -55,10 +53,14 @@ function controls(T, full) {
     g.boundingSphere = full.boundingSphere;
     return g;
   }
+  const lists = { zero: mesh(zero), grouped: mesh(grouped), count: lo };
+  if (shared) return { ...shared, ...lists };
+  const prefix = new ids.constructor(ids.length + 3 * 32);
+  prefix.set(ids, 3 * 32);
   const wide = mesh(ids);
   wide.setIndex(full.index);
   wide.setAttribute('skinIndex', new T.BufferAttribute(new Uint16Array(full.attributes.skinIndex.array), 4));
-  return { zero: mesh(zero), grouped: mesh(grouped), prefix: mesh(prefix), wide };
+  return { ...lists, prefix: mesh(prefix), wide };
 }
 // Allow at most one pixel in a thousand to change, and a sum below
 // 0.001 code values per RGB channel. Also compare with the measured
@@ -126,9 +128,13 @@ try {
   }
 
   point(0);
-  const control = controls(T, full);
+  // Build independent references for each list. The shader still uses
+  // the exact cap, even between the two index cutoffs.
+  const control = controls(T, full, .125), near = controls(T, full, .25, control);
+  check('Two distinct reduced lists', 0 < control.count && control.count < near.count && near.count < full.index.count);
   info.indices = { full: full.index.count };
-  for (const cap of [.0625, .125, .125001]) {
+  for (const cap of [.0625, .125, .125001, .25, .250001]) {
+    const list = cap <= .125 ? control : cap <= .25 ? near : null;
     show(false, cap, 1);
     check('Both twins restore the full list at ' + cap, [left, right].every(a => a.strands.geometry === full));
     const expected = await steady();
@@ -145,15 +151,15 @@ try {
     show(true, cap, 1);
     const selected = left.strands.geometry;
     info.indices[cap] = selected.index.count;
-    check('Only the capped twin can change at ' + cap, right.strands.geometry === full &&
-      (cap > .125 ? selected === full : selected.index.count > 0 && selected.index.count < full.index.count));
+    check('Only the capped twin changes list at ' + cap, right.strands.geometry === full &&
+      (list ? selected.index.count === list.count : selected === full));
     const reduced = await steady(), delta = difference(expected, reduced);
     if (cap === .125) out.reduced = canvas.toDataURL();
-    if (cap > .125) check('No change above cutoff', !delta.channels, JSON.stringify(delta));
+    if (!list) check('No change above cutoff', !delta.channels, JSON.stringify(delta));
     else {
-      left.strands.geometry = control.zero;
+      left.strands.geometry = list.zero;
       const zero = difference(expected, await steady());
-      left.strands.geometry = control.grouped;
+      left.strands.geometry = list.grouped;
       const grouped = difference(reduced, await steady());
       check('Zeroed and regrouped controls at ' + cap, !zero.channels && !grouped.channels, JSON.stringify({ zero, grouped }));
       left.strands.geometry = control.prefix;
@@ -293,7 +299,7 @@ try {
     old.dispose();
   }
   v.free();
-  for (const geometry of Object.values(control)) geometry.dispose();
+  for (const geometry of [control.zero, control.grouped, near.zero, near.grouped, control.wide, control.prefix]) geometry.dispose();
   window.result = { out, info, checks };
 } catch (e) { window.result = { error: String(e?.stack || e) }; }
 </script>

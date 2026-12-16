@@ -8,7 +8,7 @@
 // shows them as warnings, except "goal not reached" on thinking games (a tag with Puzzle, Word, Logic,
 // Memory, Strategy...), which is only a note. It fails on errors, on a goal reached by doing nothing, and (--strict) on
 // a goal the bot never reached.
-const { chromium, devices } = require('playwright');
+const { launchChromium, devices } = require('./lib/check-browser.cjs');
 const { jobs, pool } = require('./lib/pool.cjs');
 (async () => {
   const argv = process.argv.slice(2), n = jobs(argv), strict = argv.includes('--strict');
@@ -16,7 +16,7 @@ const { jobs, pool } = require('./lib/pool.cjs');
   const ids0 = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--budget' && argv[i - 1] !== '--jobs');
   const { server, url } = await require('./lib/serve.cjs').preview();   // (a free port: checks run side by side)
   const open = async () => {
-    const b = await chromium.launch();
+    const b = await launchChromium();
     const ctx = await b.newContext({ ...devices['iPhone 13'], deviceScaleFactor: 1 });
     const p = await ctx.newPage(), w = { b, p, errs: [] };
     p.on('pageerror', e => w.errs.push(e.message));

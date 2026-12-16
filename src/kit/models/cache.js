@@ -7,7 +7,7 @@
 // memory is fine again.
 // Kit use only (games can't reach storage; they just ask gs.models for a material).
 import { cacheStore } from '../cache-store.js';
-import { onMemory } from '../memory.js';
+import { memory, onMemory } from '../memory.js';
 
 const DB = 'gs-bakes', STORE = 'bakes', KEEP = 64;
 // (lossless: saved at WebP's quality 1, which Chrome writes without loss, the same bytes back as were painted. They were saved
@@ -16,21 +16,45 @@ const DB = 'gs-bakes', STORE = 'bakes', KEEP = 64;
 // key, so it was built again. FORMAT 2 marks the lossless ones; an older entry is painted again once.)
 const FORMAT = 2;
 const mem = new Map();   // key -> { w, h, layers: { name: ImageBitmap } }
-const saved = new Set(); // the keys in the database, so a bake painted again isn't saved twice
-let dropped = false;
+let saved = new Set(); // the keys in the database, so a bake painted again isn't saved twice
+let dropped = false, generation = 0;
 const { open, tx } = cacheStore(DB, [STORE]);
 
 /** Reads the saved bakes into memory (the 3D parts wait for this while loading; never rejects). */
 export async function warm() {
+  if (memory.level >= 2) { dropped = true; return; }
+  const visit = generation;
   const db = await open(); if (!db) return;
-  let all = await tx(db, 'readonly', s => s.getAll()); if (!all) return;
+  let all = await tx(db, 'readonly', s => s.getAll()); if (!all || visit !== generation) return;
+  all = all.filter(e => e && typeof e.key === 'string');
   all.sort((a, b) => b.t - a.t);
   const old = all.filter(e => e.f !== FORMAT); if (old.length) { tx(db, 'readwrite', s => { for (const e of old) s.delete(e.key); }); all = all.filter(e => e.f === FORMAT); }
-  await Promise.all(all.slice(0, KEEP).map(async e => {
-    saved.add(e.key); if (mem.has(e.key)) return;
-    try { const layers = {}; for (const [k, blob] of Object.entries(e.layers)) layers[k] = await createImageBitmap(blob); mem.set(e.key, { w: e.w, h: e.h, layers }); } catch (err) { /* a bad entry is just made again */ }
-  }));
+  if (!all.length) return;
   if (all.length > KEEP) tx(db, 'readwrite', s => { for (const e of all.slice(KEEP)) s.delete(e.key); });
+  // A successful DB read can still leave Play waiting on a stalled image
+  // decoder. One deadline for the entire batch. The normal recipe paints
+  // any miss, and a late answer cannot replace that paint or undo a trim.
+  const pending = new Set();
+  let timer, finished = false;
+  const decode = async e => {
+    if (mem.has(e.key) || !e.layers?.col || !e.layers.h || !e.layers.r) return;
+    const layers = {};
+    try {
+      for (const [k, blob] of Object.entries(e.layers)) {
+        const b = await createImageBitmap(blob);
+        if (finished || visit !== generation || mem.has(e.key) || b.width !== e.w || b.height !== e.h) {
+          b.close?.(); return;
+        }
+        pending.add(b); layers[k] = b;
+      }
+      for (const b of Object.values(layers)) pending.delete(b);
+      mem.set(e.key, { w: e.w, h: e.h, layers }); saved.add(e.key);
+    } catch { /* a bad entry is just made again */ }
+  };
+  await Promise.race([Promise.all(all.slice(0, KEEP).map(decode)), new Promise(r => { timer = setTimeout(r, 900); })]);
+  finished = true; clearTimeout(timer);
+  for (const b of pending) b.close?.();
+  pending.clear();
 }
 /** The saved pictures for key ({ w, h, layers }), or null. */
 export const get = key => mem.get(key) || null;
@@ -39,21 +63,27 @@ export function put(key, canvases) {
   const first = Object.values(canvases)[0]; if (!first) return;
   mem.set(key, { w: first.width, h: first.height, layers: canvases });
   if (saved.has(key)) return; saved.add(key);
+  const batch = saved;
   (async () => {
     const db = await open(); if (!db) return;
     const layers = {};
     for (const [k, c] of Object.entries(canvases)) {
       const blob = await new Promise(r => { try { c.toBlob(r, 'image/webp', 1); } catch (e) { r(null); } });
-      if (!blob) return; layers[k] = blob;
+      if (!blob || batch !== saved) return; layers[k] = blob;
     }
     tx(db, 'readwrite', s => s.put({ key, w: first.width, h: first.height, t: Date.now(), f: FORMAT, layers }, key));
   })();
 }
 /** Forgets every saved bake (Settings › clear cache, tests). */
-export async function clear() { mem.clear(); saved.clear(); const db = await open(); if (db) await tx(db, 'readwrite', s => s.clear()); }
+export async function clear() {
+  generation++; mem.clear();
+  saved = new Set();   // outstanding encoders belong to the previous cache
+  const db = await open(); if (db) await tx(db, 'readwrite', s => s.clear());
+}
 
 /** Lets go of the pictures read back from storage (they stay saved). Returns how many bakes. */
 export function drop() {
+  generation++;
   let n = 0;
   for (const [k, e] of mem) {
     const L = Object.values(e.layers);

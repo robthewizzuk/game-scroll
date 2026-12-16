@@ -5,6 +5,7 @@ import { gnmReady } from './human-gnm.js';
 import { paintLook, paintShared, sharedBuffers } from './human-paint.js';
 
 self.onmessageerror = () => self.postMessage({ error: 'worker could not read sculpt request' });
+self.postMessage({ ready: true });
 self.onmessage = async e => {
   const { id, job } = e.data;
   try {

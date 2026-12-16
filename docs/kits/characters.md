@@ -183,17 +183,7 @@ More in docs/maker-kit.md: "Skinned people, faces and lip sync", "Action and adv
 
 2 games use it (`node scripts/examples.mjs gs.characters` lists them). The shortest:
 
-`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
-
-```js
-const { World3D } = gs.physics3d;
-const { Solid } = gs.characters;
-// …
-  }
-  const solidOf = m => m.userData.solid ||= new Solid(m, { world: phys });
-```
-
-`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 5498 lines):
 
 ```js
 const { World3D, loadPhysics3D, physics3DReady } = gs.physics3d;
@@ -204,4 +194,14 @@ const { Reactions } = gs.characters;
 // …
       if (!prevDriver.react) {
         prevDriver.react = new Reactions(prevDriver, { world: false, ground: (x, z) => metro.ground(x, z), rest: 2.2 });
+```
+
+`src/games/long-shadow.js` (Long Shadow, village, 5514 lines):
+
+```js
+const { World3D } = gs.physics3d;
+const { Solid } = gs.characters;
+// …
+  }
+  const solidOf = m => m.userData.solid ||= new Solid(m, { world: phys });
 ```

@@ -39,3 +39,10 @@ start(lean);
 assert.equal(signals.length, 2, 'a new visit can read again');
 release(card);
 assert(signals[1].aborted);
+// In an installed app this is a local file even with a remote catalogue.
+net.saveData = true;
+globalThis.androidBridge = {};
+start(lean);
+assert.equal(signals.length, 3, 'Data Saver still permits an installed street table on Play');
+release(card);
+assert(signals[2].aborted);

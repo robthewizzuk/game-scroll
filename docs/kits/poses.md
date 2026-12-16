@@ -198,7 +198,7 @@ More in docs/maker-kit.md: "Action and adventure kits", "Vehicles made in code".
 
 1 game uses it (`node scripts/examples.mjs gs.poses` lists them). The shortest:
 
-`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
+`src/games/long-shadow.js` (Long Shadow, village, 5514 lines):
 
 ```js
 const { human, vehicle } = gs.models;

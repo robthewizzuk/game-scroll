@@ -16,7 +16,8 @@ import { cacheStore } from '../cache-store.js';
 import { AdditiveBlending, MeshBasicMaterial, MeshPhysicalMaterial, Bone, BufferAttribute, BufferGeometry, ClampToEdgeWrapping, Color, DataTexture, Group, InterleavedBuffer, InterleavedBufferAttribute, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, Object3D, Quaternion, Raycaster, RGBAFormat, RepeatWrapping, SRGBColorSpace, Skeleton, SkinnedMesh, Sphere, UnsignedByteType, Vector3 } from 'three';
 import { lumps } from './field.js';
 import { CACHE_BYTES, cachePut } from '../cache-budget.js';
-import { pool } from '../jobs.js';
+import { Capacitor } from '@capacitor/core';
+import { pool, watchJob, watchStart } from '../jobs.js';
 import { readPiece } from './cast-read.js';
 import { splitHead } from './cast-cache.js';
 import { castRetention } from './cast-retention.js';
@@ -161,7 +162,7 @@ function trimPieces(db) {
 }
 // the workers: up to four, started when there is sculpting to do and let go a few seconds after
 const idle = [], waiting = new Map(), queue = [];
-let workers = 0, off = typeof Worker !== 'function', jobId = 0, rest = 0;
+let workers = 0, off = typeof Worker !== 'function', jobId = 0, rest = 0, workerLimit = Infinity;
 const MOST = () => Math.max(1, Math.min(4, (typeof navigator !== 'undefined' && navigator.hardwareConcurrency || 4) - 2));
 const heavy = { trunk: 14, head: 4, shared: 3, paint: 3, collar: 2, hat: 2, pack: 2, gear: 2, armour: 2, hand: 1 };
 // A real head with grown hair also builds the strips and strands. That can take
@@ -179,35 +180,40 @@ function pump() {
   clearTimeout(rest);
   while (queue.length && !off) {
     let w = idle.pop();
-    if (!w && workers < MOST()) {
+    if (!w && workers < Math.min(workerLimit, MOST())) {
       try {
-        w = new Worker(new URL('./human-worker.js', import.meta.url), { type: 'module' }); workers++;
+        w = watchStart(new Worker(new URL('./human-worker.js', import.meta.url), { type: 'module' })); workers++;
         w.onmessage = e => {
           if (e.data?.id == null && e.data?.error) return w.onmessageerror?.();
           const q = waiting.get(e.data?.id);
           if (!q || q.w !== w) return;
-          waiting.delete(e.data.id); idle.push(w);
+          clearTimeout(q.timer); waiting.delete(e.data.id); idle.push(w);
           if (e.data.p) q.res(e.data.p); else q.rej(new Error(e.data.error));
           pump();
         };
-        // a worker that won't start (or dies): its job, and everything after, is sculpted here instead
-        w.onmessageerror = w.onerror = () => {
+        // As in jobs.js, let the remaining workers finish a slow batch.
+        w.onmessageerror = w.onerror = event => {
           if (!w.onerror) return;
-          off = true;
           const i = idle.indexOf(w); if (i >= 0) idle.splice(i, 1);
           stopWorker(w);
-          for (const [id, q] of waiting) if (q.w === w) { waiting.delete(id); q.rej(new Error('worker')); }
+          if (event?.type === 'timeout' && workers) workerLimit = workers;
+          else off = true;
+          for (const [id, q] of waiting) if (q.w === w) { clearTimeout(q.timer); waiting.delete(id); q.rej(new Error('worker')); }
           pump();
         };
       } catch (e) { off = true; break; }
     }
     if (!w) break;
     const q = queue.shift(), id = ++jobId; q.w = w; waiting.set(id, q);
+    q.timer = watchJob(w, 'sculpt');
     try { w.postMessage({ id, job: { kind: q.job.kind, a: q.job.a, skipStrands: q.job.skipStrands } }); }
-    catch (e) { waiting.delete(id); idle.push(w); q.rej(e); }
+    catch (e) { clearTimeout(q.timer); waiting.delete(id); idle.push(w); q.rej(e); }
   }
   if (off) for (const q of queue.splice(0)) q.rej(new Error('worker'));
-  if (!queue.length && !waiting.size) rest = setTimeout(() => { for (const w of idle.splice(0)) stopWorker(w); }, 4000);
+  if (!queue.length && !waiting.size) rest = setTimeout(() => {
+    for (const w of idle.splice(0)) stopWorker(w);
+    workerLimit = Infinity;
+  }, 4000);
 }
 let scheduled = false;
 const inWorker = job => new Promise((res, rej) => {
@@ -236,14 +242,18 @@ function load(job) { return requestPiece(job, null); }
 // to the same worker that handles every other model.
 const bundled = typeof __GS_CAST__ === 'object' ? __GS_CAST__ : null;
 export const bundledStreet = bundled?.[':street'];
+// The native app reads these assets from its installed webDir even when
+// the game file came from the stream. Save Data still blocks speculative
+// work in the feed and any cast download from a web server.
+export const canReadCast = () => !globalThis.navigator?.connection?.saveData || Capacitor.isNativePlatform();
 // Solis Bay's two lead heads carry the largest strand layers. Read
 // those off the main thread while it paints the streets and bakes the
 // crowd. The small pieces stay on the usual path. The job pool starts
 // workers lazily, shares the device budget and retires idle readers.
-const heads = pool(() => new Worker(new URL('./cast-worker.js', import.meta.url), { type: 'module' }), () => Math.min(2, MOST()));
+const heads = pool(() => watchStart(new Worker(new URL('./cast-worker.js', import.meta.url), { type: 'module' })), () => Math.min(2, MOST()));
 async function bundledPiece(job) {
   const key = job.full || job.key, hash = hashOf(key), file = bundled?.[hash];
-  if (!file || typeof DecompressionStream !== 'function' || navigator.connection?.saveData) return null;
+  if (!file || !canReadCast()) return null;
   try {
     const layer = bundled[hash + ':strands'];
     // A WebGL play may already have supplied this exact base. Upgrade by
@@ -293,22 +303,29 @@ function tidy() {
   go([...made].filter(([k, e]) => !e.p.face && !e.p.iris && !residency.inUse(k)), HELD);
   go([...made].filter(e => e[1].p.face), 24);
 }
-// Only a confirmed WebGL app uses the strips alone. An undecided or
-// recovering GPU, an explicit human.ready(), and standalone model tools
-// all receive full geometry. The preference can change before a new Play.
-const stripsOnly = () => GPU_AT_PLAY.on && !webgpu() && !gpuMending() &&
-  (gpuPick() === 'webgl' || !globalThis.navigator?.gpu || !gpuPending());
+// A phone short of memory can use the same hair strips on WebGPU. Keep
+// that decision through retries and resets of this card, even if the OS
+// clears its warning. A later visit can upgrade to the full groom.
+const lightCast = new WeakSet();
+function stripsOnly(scope = actorScope()) {
+  if (!GPU_AT_PLAY.on) return false;
+  if (scope && memory.level >= 2) lightCast.add(scope);
+  return memory.level >= 2 || lightCast.has(scope) || (!webgpu() && !gpuMending() &&
+    (gpuPick() === 'webgl' || !globalThis.navigator?.gpu || !gpuPending()));
+}
 
 // A reset or a playtest can reuse a card's WebGL cast without a loading
 // pass. Keep selecting the same body until the renderer actually changes.
 const inGame = () => making() || !!currentOwner();
-function partsFor(sp, o, staged = inGame()) {
+function partsFor(sp, o, staged = inGame(), scope = actorScope()) {
   const jobs = jobsFor(sp);
-  if (o.streamStrands && !o.now && !o.strands && o.hairStrands !== false && o.cards !== false) {
+  // Older streamed games can still refer to the same packaged heads.
+  // Only omit the extra file for a matching split sculpt in the app.
+  if ((o.streamStrands || staged && o.strands === false) && !o.now && !o.strands && o.hairStrands !== false && o.cards !== false) {
     const head = jobs.find(j => j.kind === 'head');
     if (head && sp.face.real && sp.hair && sp.hairStyle !== 'bald' && !sp.hat) {
-      head.layered = true;
-      if (staged && bundled?.[hashOf(head.key) + ':strands'] && stripsOnly() &&
+      if (o.streamStrands) head.layered = true;
+      if (staged && bundled?.[hashOf(head.key) + ':strands'] && stripsOnly(scope) &&
           !made.has(head.key) && !loading.has(head.key)) {
         head.full = head.key;
         head.key += ':body';
@@ -322,7 +339,7 @@ const missing = (list, staged, scope = actorScope()) => {
   if (list.length && !MATS && !made.has(SHARED.key)) out.set(SHARED.key, SHARED);
   for (const o of list) {
     const sp = specOf(o), look = paintJob(sp, palette(sp), stubbleOf(sp, o));
-    for (const j of partsFor(sp, o, staged)) {
+    for (const j of partsFor(sp, o, staged, scope)) {
       residency.reserve(scope, j.key);
       if (j.full) residency.reserve(scope, j.full);
       if (!made.has(j.key) && !out.get(j.key)?.layered) out.set(j.key, j);

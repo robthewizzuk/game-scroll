@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { BufferAttribute, BufferGeometry, Sphere } from 'three';
 import { fitStrands, strandDraw, strandIndex, strandJoints } from '../../src/kit/models/strand-draw.js';
-import { reducedIndices } from '../../src/kit/models/strand-index.js';
+import { CLOSE_LIMIT, reducedIndices, strandRanges } from '../../src/kit/models/strand-index.js';
 
 // Both formats must read back the same bone numbers, including the last
 // lane, with no normalization, sorting or weight changes.
@@ -71,8 +71,12 @@ for (const Type of [Uint16Array, Uint32Array]) {
   assert.equal(cut.attributes.position, g.attributes.position);
   assert.equal(cut.boundingSphere, g.boundingSphere);
   assert.equal(strandDraw(g, .0625), cut);
-  assert.equal(strandDraw(g, .12501), g);
-  for (const keep of [.0625, .088, .125, .12501, 1]) {
+  const mid = strandDraw(g, .12501);
+  assert(mid.index.count > cut.index.count && mid.index.count < g.index.count);
+  assert.equal(strandDraw(g, .25), mid);
+  assert.equal(strandDraw(g, .25001), g);
+  assert.equal(strandDraw(g, .125), cut, 'returning from a close camera reuses the first level');
+  for (const keep of [.0625, .088, .125, .12501, .126, .18, .25, .25001, 1]) {
     const visible = ids => ids.filter(i => g.attributes.uv.getX(i) <= keep);
     assert.deepEqual(visible(indices(strandDraw(g, keep))), visible(original));
   }
@@ -82,6 +86,7 @@ for (const Type of [Uint16Array, Uint32Array]) {
   coloured.setIndex(g.index);
   const twin = strandDraw(coloured, .125);
   assert.equal(twin.index, cut.index);
+  assert.equal(strandDraw(coloured, .18).index, mid.index);
   assert.equal(twin.attributes.color, coloured.attributes.color);
   assert(!cut.attributes.color);
   assert.deepEqual(indices(g), original);
@@ -89,10 +94,13 @@ for (const Type of [Uint16Array, Uint32Array]) {
   // The worker's transferred index bypasses the scan and all copies.
   const I = g.index.array, reducedI = reducedIndices(I, g.attributes.uv.array);
   const ready = new BufferGeometry();
-  ready.setIndex(strandIndex({ I, reducedI }));
-  ready.setAttribute('uv', g.attributes.uv);
+  const closeRuns = strandRanges(I, g.attributes.uv.array, CLOSE_LIMIT);
+  ready.setIndex(strandIndex({ I, reducedI, closeRuns }));
+  // No UV attribute here. Neither worker-assisted level may rescan it.
   assert.equal(strandDraw(ready, .125).index.array, reducedI);
+  assert.deepEqual(strandDraw(ready, .2).index.array, mid.index.array);
   assert.equal(strandDraw(ready, 1).index.array, I);
   assert.deepEqual(reducedI, cut.index.array);
   assert.equal(reducedIndices(I, new Float32Array(uv.length)), I, 'no extra index if every link is kept');
+  assert.equal(reducedIndices(I, new Float32Array(uv.length).fill(1)).length, 0);
 }

@@ -42,14 +42,14 @@ has a shot ('two', then over the listener's shoulder; `shot: 'close'` on a line)
 
 2 games use it (`node scripts/examples.mjs gs.cutscene` lists them). The shortest:
 
-`src/games/vesperfall.js` (Vesperfall, Next Gen · Action RPG, 2080 lines):
+`src/games/vesperfall.js` (Vesperfall, Next Gen · Action RPG, 2240 lines):
 
 ```js
       const distance=foe.scale*(mode==='phase' ? 1.47 : 1.12);
       const shot=gs.cutscene.along([{x:-2.8,y:1,z:3.8},{x:-.8,y:1.55,z:4.8},{x:1.4,y:2.2,z:5.4}],u);
 ```
 
-`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
+`src/games/long-shadow.js` (Long Shadow, village, 5514 lines):
 
 ```js
 const { Mission } = gs.missions;
@@ -62,7 +62,7 @@ const { Cutscene } = gs.cutscene;
     cut = new Cutscene(def.intro(), { bars: .14 }); state = 'intro';
 // …
       if (state === 'intro' || state === 'outro') {
-        cut.update(dt); audioTick(dt);
+        cut.update(dt); if (!rescue) audioTick(dt);
 // …
       }
       if ((state === 'intro' || state === 'outro') && cut) { cut.skip(); return; }

@@ -44,10 +44,25 @@ export function chipLabel(name) {
 }
 
 let gpuAsked = null;
+// A WebView can expose WebGPU and never answer a device request. A late
+// renderer must be disposed, never installed over an active WebGL view.
+const deviceTimeout = new Error('WebGPU device request timed out');
+async function deviceWait(request, ms, late) {
+  let timer;
+  try {
+    return await Promise.race([request, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(deviceTimeout), ms);
+    })]);
+  } catch (e) {
+    if (e === deviceTimeout && late) request.then(late).catch(() => {});
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+const startRenderer = r => deviceWait(r.init(), 3000, () => r.dispose());
 /** Resolves true if this device offers WebGPU (asked once). */
 export function hasWebGPU() {
   return gpuAsked ||= (async () => {
-    try { return !!(globalThis.navigator?.gpu && await navigator.gpu.requestAdapter()); } catch (_) { return false; }
+    try { return !!(globalThis.navigator?.gpu && await deviceWait(navigator.gpu.requestAdapter(), 1800)); } catch (_) { return false; }
   })();
 }
 
@@ -251,18 +266,19 @@ export function prepareGPU() {
       // chips allow 30 or more, which has to be asked for (hd3d-gpu.js fronds also does without when it isn't there)
       let room = 32, pics = 16, list = 0, buf = 0, ins = 16;
       try {
-        const lim = (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance', featureLevel: 'compatibility' }))?.limits; room = Math.min(64, lim?.maxColorAttachmentBytesPerSample || 32); pics = Math.min(32, lim?.maxSampledTexturesPerShaderStage || 16);
+        const lim = (await deviceWait(navigator.gpu.requestAdapter({ powerPreference: 'high-performance', featureLevel: 'compatibility' }), 1800))?.limits;
+        room = Math.min(64, lim?.maxColorAttachmentBytesPerSample || 32); pics = Math.min(32, lim?.maxSampledTexturesPerShaderStage || 16);
         ins = Math.min(32, lim?.maxVertexAttributes || 16);
         list = Math.min(BIG_LIST, lim?.maxStorageBufferBindingSize || 0); buf = Math.min(BIG_LIST, lim?.maxBufferSize || 0);
-      } catch (_) { /* stays 32 */ }
+      } catch (e) { if (e === deviceTimeout) throw e; /* otherwise try the default limits */ }
       const make = async (cv, bytes) => {
         const limits = { ...(bytes > 32 ? { maxColorAttachmentBytesPerSample: bytes } : {}), ...(pics > 16 ? { maxSampledTexturesPerShaderStage: pics } : {}), ...(ins > 16 ? { maxVertexAttributes: ins } : {}), ...(list > 134217728 ? { maxStorageBufferBindingSize: list } : {}), ...(buf > 268435456 ? { maxBufferSize: buf } : {}) };
         const r = new W.WebGPURenderer({ canvas: cv, alpha: true, antialias: false, depth: SCREEN_DEPTH.on, powerPreference: 'high-performance', trackTimestamp: true, reversedDepthBuffer: REVERSED.on && STEER.depth !== false, ...(hdr ? { outputType: W.HalfFloatType } : {}), ...(Object.keys(limits).length ? { requiredLimits: limits } : {}) });
-        await r.init(); return r;
+        await startRenderer(r); return r;
       };
       let r = null;
       const more = () => room > 32 || pics > 16 || ins > 16 || list > 134217728 || buf > 268435456;
-      try { r = await make(canvas, room); } catch (e) { if (!more()) throw e; }
+      try { r = await make(canvas, room); } catch (e) { if (e === deviceTimeout || !more()) throw e; }
       if (more() && !r?.backend?.isWebGPUBackend) { r?.dispose(); pics = ins = 16; list = buf = 0; r = await make(document.createElement('canvas'), 32); }
       r.gsPixelBytes = r.backend?.device?.limits?.maxColorAttachmentBytesPerSample || 32;
       // (a browser that says how its canvas is set up but leaves out the tone mapping doesn't know HDR canvases: it shows
@@ -294,7 +310,12 @@ export function prepareGPU() {
       // performance report's errors), so a thing missing on a phone can be found from its report
       try { dev?.addEventListener?.('uncapturederror', e => refused(e?.error)); } catch (_) { /* no events */ }
       return gpu = { r, W, fx, dev, at: LOSS.n };
-    } catch (e) { console.warn('WebGPU did not start:', e); gpuLoad = null; return null; } finally { gpuSettled = true; noted(); }
+    } catch (e) {
+      // Keep the settled null just like a device with no adapter. Clearing
+      // gpuLoad here sent every resumed bootGame() straight back to Graphics.
+      console.warn('WebGPU did not start:', e);
+      return null;
+    } finally { gpuSettled = true; noted(); }
   })();
 }
 // A geometry freed (geometry.dispose()) has three free what each of its render objects sent to the chip, and
@@ -520,7 +541,7 @@ export function prepareConsoleGPU() {
       // the pass asked for: Console's passes ask for 8 bits, as its WebGL renderer draws, and without this were drawn in
       // twice the bytes, four samples a pixel)
       const r = new G.W.WebGPURenderer({ canvas: document.createElement('canvas'), device: G.r.backend.device, alpha: false, antialias: false, depth: SCREEN_DEPTH.on, ...(CONSOLE_8BIT.on ? { outputBufferType: G.W.UnsignedByteType } : {}) });
-      await r.init();
+      await startRenderer(r);
       if (!r.backend?.isWebGPUBackend || gpu !== G) { r.dispose(); return null; }
       r.gsBackend = 'webgpu'; r.setOpaqueSort(cutLast); r.onDeviceLost = () => { r._isDeviceLost = true; }; freeUnbuilt(r); sendChanged(r); oneWrite(r); fx.setup(r); G.fx.listWalk(r);   // (its device is the Next Gen one's: lostGPU says when it goes)
       return con = { r, W: G.W, fx };

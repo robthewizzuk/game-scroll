@@ -1,12 +1,15 @@
 // A strand has a single lod number in uv.x at every vertex. The WebGPU
-// shader collapses its ribbon to zero width above gsKeep. When the whole
-// person occupies at most 625 pixels, that is at least seven of every
-// eight ordinary strands. Don't even skin those vertices on the chip.
+// shader collapses its ribbon to zero width above gsKeep. Up to 625
+// pixels that hides seven of eight ordinary strands, up to 1250 at
+// least three of four. Don't skin those invisible vertices on the chip.
 // Keep the zero-rated silhouette strands and the original blending order.
 import { BufferAttribute, BufferGeometry, InterleavedBuffer, InterleavedBufferAttribute } from 'three';
-import { STRAND_LIMIT, reducedIndices } from './strand-index.js';
+import { CLOSE_LIMIT, STRAND_LIMIT, expandRanges, reducedIndices } from './strand-index.js';
 
-const indices = new WeakMap(), reduced = new WeakMap();
+// Only allocate the quarter-density index when the camera actually
+// comes this close. Distant characters keep just the worker's index.
+const rung = limit => ({ limit, indices: new WeakMap(), reduced: new WeakMap() });
+const far = rung(STRAND_LIMIT), near = rung(CLOSE_LIMIT), ranges = new WeakMap();
 
 // The four bone IDs are already integers. Use an interleaved view so
 // three.js keeps them as uint8x4 (or uint16x4 on a larger skeleton)
@@ -65,17 +68,20 @@ export function fitStrands(sd, { SI, SW }, overWear, hangOn, boneCount, slim) {
   return { P, skinIndex: strandJoints(joints), skinWeight: new BufferAttribute(pack ? SI : SW, 4, pack) };
 }
 
-export function strandIndex({ I, reducedI }) {
+export function strandIndex({ I, reducedI, closeRuns }) {
   const index = new BufferAttribute(I, 1);
-  if (reducedI) indices.set(index, new BufferAttribute(reducedI, 1));
+  if (reducedI) far.indices.set(index, new BufferAttribute(reducedI, 1));
+  if (closeRuns) ranges.set(index, closeRuns);
   return index;
 }
 
-function shortIndex({ index, attributes }) {
+function shortIndex({ index, attributes }, { indices, limit }) {
   let result = indices.get(index);
   if (result) return result;
-  // Older files, custom heads and devices without workers build it once.
-  const out = reducedIndices(index.array, attributes.uv.array);
+  // Older files, custom heads and devices without workers scan once.
+  const runs = limit === CLOSE_LIMIT && ranges.get(index);
+  const out = runs ? expandRanges(index.array, runs) : reducedIndices(index.array, attributes.uv.array, limit);
+  if (runs) ranges.delete(index);
   result = out === index.array ? index : new BufferAttribute(out, 1);
   indices.set(index, result);
   return result;
@@ -85,10 +91,12 @@ function shortIndex({ index, attributes }) {
 // source index. Each colour variant needs its own attributes, but can
 // share the reduced index with every outfit and twin of the same person.
 export function strandDraw(full, keep) {
-  if (keep > STRAND_LIMIT) return full;
+  if (!(keep <= near.limit)) return full;
+  const level = keep <= far.limit ? far : near;
+  const { reduced } = level;
   let g = reduced.get(full);
   if (g) return g;
-  const index = shortIndex(full);
+  const index = shortIndex(full, level);
   if (index === full.index) g = full;
   else {
     g = new BufferGeometry();

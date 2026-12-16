@@ -76,7 +76,7 @@ import { DECO, NEON, COAST_SHAPES, SAND_COLOUR, WATER_Y, POND_Y, climateOf, tree
 import { wallMarks, wearMarks, WEAR, wallGeometry, wallMat } from './city-walls.js';
 import { facadeSkin } from './city-skin.js';
 import { WetStreet } from './city-wet.js';
-import { human, middleHuman, layeredCast, bundledStreet } from './models/human.js';
+import { human, middleHuman, layeredCast, bundledStreet, canReadCast } from './models/human.js';
 import { readStreet } from './models/cast-read.js';
 import { vehicle } from './models/vehicles.js';
 import { tree as modelTree, prepareTree, loadTrees, treesIn } from './models/trees.js';
@@ -951,8 +951,16 @@ function plantKind(props, name, kind, { height, far = null, pm, capacity = 128, 
     if (mid && !grown) lod.unshift([20, fewer(.12, .3, 1)]);
     // (solid leaves drawn whole have coarser levels of their own, each where its outline is within LEAF_PX in a 720-high picture,
     // the 3D picture a phone draws: those that come before the first simpler copy, so a tree a few metres off isn't cut finer than a pixel)
-    if (from) lod.unshift(...solidRungs(m.geometry, { before: lod[0][0] }).map(([d, l]) => [d, white(l)]));
-    props.kind(n, geo, m.material, { capacity, lod, shadows: m.castShadow }); names.push(n);
+    const rungs = from && solidRungs(m.geometry, { before: lod[0][0] });
+    if (rungs?.length) {
+      // A palm's first thinned copy can cost more than its last whole
+      // canopy. Keep the whole canopy until the next real reduction.
+      if (grown && lod[0][1].index?.count >= rungs.at(-1)[1].index.count) lod.shift();
+      lod.unshift(...rungs.map(([d, l]) => [d, white(l)]));
+    }
+    const set = props.kind(n, geo, m.material, { capacity, lod, shadows: m.castShadow });
+    if (rungs?.length) set.userData.gsLeafRungs = { distances: rungs.map(([d]) => d), scale: 1 };
+    names.push(n);
     if (m.onBeforeRender && !tick) tick = m.onBeforeRender;
   });
   return { names, tick };
@@ -1401,7 +1409,7 @@ export const cityDriver = (i = 0, lean = false) => { const F = folkOf(), h = hum
 const streetReads = new WeakMap();
 function prepareIndices(crowd) {
   if (!bundledStreet || !crowd?.lean || crowd.crowdLod !== 1 || !loading() || !currentOwner() ||
-      memory.level >= 2 || globalThis.navigator?.connection?.saveData || typeof AbortController !== 'function' || folkOf().length !== 6) return;
+      memory.level >= 2 || !canReadCast() || typeof AbortController !== 'function' || folkOf().length !== 6) return;
   const scope = lifetime(currentOwner());
   if (streetReads.has(scope)) return;
   const abort = new AbortController(), job = { abort };

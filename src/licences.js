@@ -54,7 +54,7 @@ export const OPEN_SOURCE = [
   { name: 'Tonal', for: 'music theory (scales and modes) behind the music composer, by danigb', licence: 'MIT', spdx: 'MIT', packages: ['tonal'] },
   { name: 'Capacitor Text to Speech', for: 'characters that speak, by the Capacitor Community', licence: 'MIT', spdx: 'MIT', packages: ['@capacitor-community/text-to-speech'] },
   { name: 'Capacitor Keep Awake', for: 'keeping the screen on while a round is played, by the Capacitor Community', licence: 'MIT', spdx: 'MIT', packages: ['@capacitor-community/keep-awake'] },
-  { name: 'fflate', for: 'packing game saves small, by Arjun Barrett', licence: 'MIT', spdx: 'MIT', packages: ['fflate'] },
+  { name: 'fflate', for: 'packing game saves and reading character models on older phones, by Arjun Barrett', licence: 'MIT', spdx: 'MIT', packages: ['fflate'] },
   { name: 'Rough.js', for: 'sketchy, hand-drawn shapes in games (gs.sketch), by Preet Shihn', licence: 'MIT', spdx: 'MIT', packages: ['roughjs'] },
   { name: 'perfect-freehand', for: 'ink strokes that swell and taper (gs.sketch), by Steve Ruiz', licence: 'MIT', spdx: 'MIT', packages: ['perfect-freehand'] },
   { name: 'Lee Perry-Smith head scan', for: 'the shape and the skin colouring of the real-look people\'s heads (gs.models human, look: \'real\'): only measurements taken from the scan, how far our sculpted head is moved to lie on it and how much redder, bluer and more speckled each part of its skin is, are in the app; the scan and its pictures are not', licence: 'CC BY 3.0', spdx: 'CC-BY-3.0', vendored: 'src/kit/models/human-fit.js', notice: 'Head scan of Lee Perry-Smith by Infinite Realities (ir-ltd.net), CC BY 3.0; adapted: measured, not included' },

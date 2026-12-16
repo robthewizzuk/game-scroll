@@ -6,14 +6,14 @@
 // fewer pixels) and every 10th at their own size; --full draws every 5th step at full size, as before.
 // --jobs: browsers at once (default: half the CPUs).
 // Example it catches: Suit Ops threw every frame once the chopper pad came into view.
-const { chromium } = require('playwright');
+const { launchChromium } = require('./lib/check-browser.cjs');
 const { jobs, pool } = require('./lib/pool.cjs');
 (async () => {
   const argv = process.argv.slice(2), n = jobs(argv, 'heavy'), full = argv.includes('--full');
   if (full) argv.splice(argv.indexOf('--full'), 1);
   const { server, url } = await require('./lib/serve.cjs').preview();   // (a free port: checks run side by side)
   const open = async () => {
-    const b = await chromium.launch();
+    const b = await launchChromium();
     const p = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage();
     const w = { b, p, errs: [] }; p.on('pageerror', e => w.errs.push(e.message));
     await p.goto(url); await p.waitForFunction(() => window.__gs, null, { timeout: 60000 }); await p.waitForTimeout(400);

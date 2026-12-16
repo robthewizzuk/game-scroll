@@ -15,6 +15,7 @@
 // worker (detail-worker.js) or straight in Node (the kit test).
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
 import { MeshoptClusterizer } from 'three/examples/jsm/libs/meshopt_clusterizer.module.js';
+import { denormalize } from 'three/src/math/MathUtils.js';
 
 /** Resolves once buildClusters() can run. */
 export const buildReady = Promise.all([MeshoptSimplifier.ready, MeshoptClusterizer.ready]);
@@ -206,20 +207,58 @@ export function buildClusters({ positions, index, attrs = null, stride = 0, weig
   return { version: BUILD_VERSION, index: out, start, count, refined, sphere, gFirst, gCount, gSphere, gError, roots, levels, tris };
 }
 
-/**
- * buildClusters() from a geometry's plain arrays, as detail.js sends them: positions, index (or null:
- * every three points are a triangle), parts: [{ array, size, use }] the attributes to keep true (the first
- * `use` numbers of each `size`), stride and weights for them all.
- */
-export function buildFrom({ positions, index, nv, parts = [], stride = 0, weights = [], keep = null }, o) {
+// Pose on the build worker, writing both displacements straight into
+// the simplifier's input. Keep the same precision as getComponent().
+function component(a, i, c) {
+  const v = a.array[i * a.stride + a.offset + c];
+  return a.normalized ? denormalize(v, a.array) : v;
+}
+function poseInputs(attrs, at, stride, P, n, { heads: H, si, sw }) {
+  const nb = H.length / 3;
+  for (let pose = 0; pose < 2; pose++) {
+    // each bone's turn: Rodrigues' rotation about an axis of its own (the same every build)
+    const R = new Float64Array(nb * 9);
+    for (let b = 0; b < nb; b++) {
+      let ax = Math.sin(b * 1.31 + pose * 2.1), ay = Math.cos(b * 2.07 + pose), az = Math.sin(b * .71 + 1 + pose * 3.3); const l = Math.hypot(ax, ay, az) || 1; ax /= l; ay /= l; az /= l;
+      const c = Math.cos(.5), sn = Math.sin(.5), t = 1 - c, k = b * 9;
+      R[k] = t * ax * ax + c; R[k + 1] = t * ax * ay - sn * az; R[k + 2] = t * ax * az + sn * ay;
+      R[k + 3] = t * ax * ay + sn * az; R[k + 4] = t * ay * ay + c; R[k + 5] = t * ay * az - sn * ax;
+      R[k + 6] = t * ax * az - sn * ay; R[k + 7] = t * ay * az + sn * ax; R[k + 8] = t * az * az + c;
+    }
+    for (let i = 0; i < n; i++) {
+      const x = P[3 * i], y = P[3 * i + 1], z = P[3 * i + 2]; let dx = 0, dy = 0, dz = 0;
+      for (let c = 0; c < 4; c++) {
+        const w = component(sw, i, c), b = component(si, i, c); if (!(w > 0) || b >= nb) continue;
+        const k = b * 9, hx = H[b * 3], hy = H[b * 3 + 1], hz = H[b * 3 + 2], px = x - hx, py = y - hy, pz = z - hz;
+        dx += w * (R[k] * px + R[k + 1] * py + R[k + 2] * pz - px); dy += w * (R[k + 3] * px + R[k + 4] * py + R[k + 5] * pz - py); dz += w * (R[k + 6] * px + R[k + 7] * py + R[k + 8] * pz - pz);
+      }
+      const k = i * stride + at + pose * 3;
+      attrs[k] = dx; attrs[k + 1] = dy; attrs[k + 2] = dz;
+    }
+  }
+}
+
+// Interleave each part's first `use` components. Keep the same layout
+// for cached clusters, whole detail levels and local builds.
+function buildInput({ positions, index, nv, parts = [], stride = 0, weights = [], keep = null }) {
   let attrs = null;
   if (stride) {
     attrs = new Float32Array(nv * stride); let at = 0;
-    for (const p of parts) { for (let i = 0; i < nv; i++) for (let k = 0; k < p.use; k++) attrs[i * stride + at + k] = p.array[i * p.size + k]; at += p.use; }
+    for (const p of parts) {
+      if (p.heads) poseInputs(attrs, at, stride, positions, nv, p);
+      else for (let i = 0; i < nv; i++) for (let k = 0; k < p.use; k++) {
+        const v = p.array[i * p.size + k];
+        attrs[i * stride + at + k] = p.normalized ? denormalize(v, p.array) : v;
+      }
+      at += p.use;
+    }
   }
   if (!index) { index = new Uint32Array(nv); for (let i = 0; i < nv; i++) index[i] = i; }
-  return buildClusters({ positions, index, attrs, stride, weights, keep }, o);
+  return { positions, index, attrs, stride, weights, keep };
 }
+
+/** buildClusters() from the plain lists sent by detail.js. */
+export function buildFrom(input, o) { return buildClusters(buildInput(input), o); }
 
 /**
  * Whole detail levels of a mesh, for things drawn as many copies (gs.props; hd3d.js autoCopies picks one
@@ -264,15 +303,7 @@ export function buildLevels({ positions, index, attrs = null, stride = 0, weight
   return { version: BUILD_VERSION, levels: made.length, index: out, start, count, error };
 }
 /** buildLevels() from a geometry's plain arrays (see buildFrom). */
-export function levelsFrom({ positions, index, nv, parts = [], stride = 0, weights = [] }, o) {
-  let attrs = null;
-  if (stride) {
-    attrs = new Float32Array(nv * stride); let at = 0;
-    for (const p of parts) { for (let i = 0; i < nv; i++) for (let k = 0; k < p.use; k++) attrs[i * stride + at + k] = p.array[i * p.size + k]; at += p.use; }
-  }
-  if (!index) { index = new Uint32Array(nv); for (let i = 0; i < nv; i++) index[i] = i; }
-  return buildLevels({ positions, index, attrs, stride, weights }, o);
-}
+export function levelsFrom(input, o) { return buildLevels(buildInput(input), o); }
 
 /** Every typed array in a build (to hand it to another thread without a copy). */
 export const buffersOf = d => [d.index, d.start, d.count, d.refined, d.sphere, d.gFirst, d.gCount, d.gSphere, d.gError].map(a => a.buffer);

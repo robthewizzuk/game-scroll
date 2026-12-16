@@ -120,23 +120,7 @@ From [Dungeons](../maker-kit.md#dungeons):
 
 2 games use it (`node scripts/examples.mjs gs.regions` lists them). The shortest:
 
-`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
-
-```js
-const { Props } = gs.props;
-const { Regions } = gs.regions;
-// …
-function missionParts(v) {
-  const R = new Regions(v, { keep: 1 });
-// …
-  // dawn: the supply train Wren rides out on
-  R.part('m1', r => {
-// …
-  // dusk: Sgt. Rook and Hale's squad (their faces are sculpted now, the first time on this phone)
-  R.part('m2', () => { human.need(castFor('m2')); });
-```
-
-`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 5498 lines):
 
 ```js
 const { Car } = gs.vehicles;
@@ -154,4 +138,20 @@ const { Regions } = gs.regions;
 // …
       }
       if (harbourWanted && !harbour.ready) harbour.update(sdt, playerQuery);
+```
+
+`src/games/long-shadow.js` (Long Shadow, village, 5514 lines):
+
+```js
+const { Props } = gs.props;
+const { Regions } = gs.regions;
+// …
+function missionParts(v) {
+  const R = new Regions(v, { keep: 1 });
+// …
+  // dawn: the supply train Wren rides out on
+  R.part('m1', r => {
+// …
+  // dusk: Sgt. Rook and Hale's squad (their faces are sculpted now, the first time on this phone)
+  R.part('m2', () => { human.need(castFor('m2')); });
 ```

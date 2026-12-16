@@ -262,7 +262,7 @@ const { Quests } = gs.rpg;
     if (sv.follow && quests.is('pup', 'home')) { follower = { x: hero.x, y: hero.y }; trail = []; }
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 5498 lines):
 
 ```js
 const { arm, Pouch, Pickups, Health, DriveBy, Markers, Explosives, Shots, ARSENAL, weaponSound } = gs.combat;

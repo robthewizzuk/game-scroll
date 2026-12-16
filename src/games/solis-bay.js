@@ -145,8 +145,7 @@ const JOBS = [
   },
 ];
 
-// fitLeads picks the normal close and middle meshes directly. None of
-// these characters call see(), which alone selects the extra baked mesh.
+// fitLeads uses the regular meshes. There is no extra baked close-up.
 /** @typedef {Parameters<typeof human>[0] & { bakedNear: false }} StreetLook */
 /** @type {StreetLook} */
 const MAKO_LOOK = {
@@ -823,12 +822,15 @@ function make(api) {
       // Restore the detailed face, hair and fingers on a tight camera.
       // The ordinary chase distance keeps its existing startup mesh.
       const close = HD.tier === 1 && !carTrip && v.cam.position.distanceToSquared(activeLead.body.position) < (activeLead.body.lod === 0 ? 16 : 10);
-      const lod = (HD.tier >= 2 || close) && !inCar && !inHeli && !inBoat ? 0 : 1;
-      if (activeLead.body.lod !== lod) activeLead.body.lod = lod;
+      // see() also chooses the hair density. Forcing the close mesh by
+      // hand drew every strand even five metres behind the character.
+      if ((HD.tier >= 2 || close) && !inCar && !inHeli && !inBoat) activeLead.body.see(v.cam, 1080);
+      else activeLead.body.lod = 1;
     }
     if (otherLead?.body) {
       const close = HD.tier > 0 && v.cam.position.distanceToSquared(otherLead.body.position) < (otherLead.body.lod === 0 ? 25 : 16);
-      otherLead.body.lod = close ? 0 : 1;
+      if (close) otherLead.body.see(v.cam, 1080);
+      else otherLead.body.lod = 1;
     }
   };
 

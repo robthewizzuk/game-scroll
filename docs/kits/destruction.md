@@ -139,7 +139,7 @@ const { shatter, Rubble } = gs.destruction;
       rubble.update(stepDt);
 ```
 
-`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
+`src/games/long-shadow.js` (Long Shadow, village, 5514 lines):
 
 ```js
 const { Campaign } = gs.campaign;

@@ -1,6 +1,6 @@
 // Simulates folding/unfolding mid-game on Galaxy Z Fold 8 and iPhone Duo screen sizes (CSS px, approx.)
 // and checks the running game survives and stays on screen. Usage: npm run build:bundled && node scripts/fold.cjs [id ...] [--jobs n]
-const { chromium } = require('playwright');
+const { launchChromium } = require('./lib/check-browser.cjs');
 const { jobs, pool } = require('./lib/pool.cjs');
 const SIZES = {
   'fold8-cover': { width: 374, height: 591 }, 'fold8-inner': { width: 549, height: 735 },
@@ -11,7 +11,7 @@ const FLOWS = [['fold8-cover', 'fold8-inner', 'fold8-cover'], ['duo-cover', 'duo
   const { server, url } = await require('./lib/serve.cjs').preview();   // (a free port: checks run side by side)
   const argv = process.argv.slice(2), n = jobs(argv, 'heavy'); let failed = 0;   // (fewer at once: it waits on layout timing, and 3D games share the CPUs)
   const ids = argv.length ? argv : ['stack', 'cave', 'gold-digger'];
-  await pool(ids.flatMap(id => FLOWS.map(flow => [id, flow])), n, () => chromium.launch(), async (b, [id, flow]) => {
+  await pool(ids.flatMap(id => FLOWS.map(flow => [id, flow])), n, () => launchChromium(), async (b, [id, flow]) => {
     const ctx = await b.newContext({ viewport: SIZES[flow[0]], hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
     const p = await ctx.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
     await p.goto(url); await p.waitForFunction(() => window.__gs, null, { timeout: 60000 }); await p.waitForTimeout(300);

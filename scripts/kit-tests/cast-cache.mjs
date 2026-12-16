@@ -145,12 +145,14 @@ try {
       fetched.push(url);
       return data[url] ? new Response(gzipSync(data[url])) : new Response(null, { status: 404 });
     };
-    let reply, shortTransferred;
+    let reply, shortTransferred, runsTransferred;
     globalThis.self = {
       postMessage(m, transfer) {
         const short = (m.r?.strands || m.r)?.reducedI;
+        const runs = (m.r?.strands || m.r)?.closeRuns;
         reply = structuredClone(m, { transfer });
         shortTransferred = short?.buffer.byteLength === 0;
+        runsTransferred = runs?.buffer.byteLength === 0;
       },
     };
     await import('../../src/kit/models/cast-worker.js?layer');
@@ -187,13 +189,15 @@ try {
     data.body = packPiece('head:body', parts.body);
     data.layer = packPiece('head:strands', parts.detail);
     const joined = { ...request, layer: 'layer' };
-    const expected = { ...mixed, reducedI: mixed.I.slice(0, 6) };
+    const expected = { ...mixed, reducedI: mixed.I.slice(0, 6), closeRuns: new Uint32Array([6, 0, 6]) };
     await send(joined);
     assert.deepEqual(reply.r.strands, expected);
     assert(shortTransferred, 'the worker transferred the short index with the full head');
+    assert(runsTransferred, 'the worker transferred the close-up ranges with the full head');
     await send({ key: 'head', url: 'layer', points: 10, count: 12 });
     assert.deepEqual(reply.r, expected);
     assert(shortTransferred, 'a renderer upgrade transfers the same index with just its layer');
+    assert(runsTransferred, 'a renderer upgrade also transfers the close-up ranges');
     assert.deepEqual((await readPiece(joined)).strands, mixed, 'the transient index is absent on disk');
   } finally {
     globalThis.fetch = originalFetch;

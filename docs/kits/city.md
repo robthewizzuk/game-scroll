@@ -21,6 +21,10 @@ in parallel. Pass the same `air` and `water` options you use when constructing `
 
 ### Budgeting distant poses
 
+With `lean: true`, the city reserves new full-detail walkers for people in or just outside the picture.
+People behind the camera still walk in the animated crowd. A direct reaction can give them full detail
+immediately, even off screen. This works independently of `farPoses`.
+
 Parcel Dash uses `new City(view, { farPoses: true })`. A calm walker more than 11 metres from **both**
 the camera and the player can skip one pose if they're at least four metres outside the picture.
 The view checks again before drawing, so a camera cut or a wider screen catches them up immediately.
@@ -371,7 +375,7 @@ const { City, Gps } = gs.city;
     drop.at = target; gps.to(target); trip = null;
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 5498 lines):
 
 ```js
 const { Sky, Weather } = gs.sky;

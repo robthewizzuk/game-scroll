@@ -54,7 +54,7 @@ found and raise the alarm unless you hide them, `Floors` make gravel loud and ca
 
 1 game uses it (`node scripts/examples.mjs gs.senses` lists them). The shortest:
 
-`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
+`src/games/long-shadow.js` (Long Shadow, village, 5514 lines):
 
 ```js
 const { Brain, Wave, Imagine, Nemesis } = gs.brains;

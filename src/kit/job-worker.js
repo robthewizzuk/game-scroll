@@ -63,6 +63,7 @@ function buffers(v, out = new Set()) {
   return out;
 }
 self.onmessageerror = () => self.postMessage({ error: 'worker could not read job' });
+self.postMessage({ ready: true });
 self.onmessage = async e => {
   const { id, kind, data } = e.data;
   try {

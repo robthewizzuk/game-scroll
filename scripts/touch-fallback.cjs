@@ -194,9 +194,14 @@ async function simple({ page, open, wait, tap, down, move, up }) {
     return [(x - a) / 3, (y - b) / 3];
   }, [x, y]);
   const turn = async point => {
-    const before = await page.evaluate(() => phone.frame);
+    // The browser can draw several frames while the tap is in transit.
+    // Count from the touch that reached this canvas, including for Reset.
+    await page.evaluate(() => {
+      phone.tapFrame = null;
+      __gs.active.canvas.addEventListener('pointerdown', () => { phone.tapFrame = phone.frame; }, { once: true });
+    });
     await tap(point);
-    await wait(n => phone.frame > n + 2, before);
+    await wait(() => phone.tapFrame !== null && phone.frame > phone.tapFrame + 2);
     return arrow();
   };
   const initial = await arrow(), rotated = await turn([x, y]);
