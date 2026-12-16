@@ -737,7 +737,7 @@ function world() {
     const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); sg.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); sg.setIndex(I); sg.computeVertexNormals();
     const fallM = new THREE.MeshStandardMaterial({ color: '#dfeceb', map: foamFall, alphaMap: foamFall, transparent: true, opacity: .9, depthWrite: false, roughness: .25, side: THREE.DoubleSide });
     const sheet = new Mesh(sg, fallM); sheet.castShadow = false; v.scene.add(sheet);
-    WD.race = { flow: [flow.map, flow.normalMap], fall: foamFall, x: wx, y: millY + .64, z: wz + r * Math.sin(th1), lip: { x: wx, y: ys, z: z1 }, acc: 0 };
+    WD.race = { material: fallM, flow: [flow.map, flow.normalMap], fall: foamFall, x: wx, y: millY + .64, z: wz + r * Math.sin(th1), lip: { x: wx, y: ys, z: z1 }, acc: 0 };
   }
   const mast = mesh(new CylinderGeometry(.06, .08, 9, 6), M.iron, MILL.x - 4, millY + 12, MILL.z - 2); void mast;
   WD.flagA = flag(v, M, MILL.x + 4, millY + 8.4 + 3.4, MILL.z - 3);
@@ -1007,6 +1007,7 @@ function world() {
 
   // ---- trees and rocks (instanced: fewer leaves far away, painted cards further still)
   const props = new Props(v.scene), atlas = treeAtlas(), leaves = leafMat(atlas);
+  WD.leaves = leaves;
   for (const [k, make_] of [['oak', oakGeo], ['poplar', poplarGeo], ['fir', firGeo]]) {
     // far away: an impostor (gs.outdoors: cards with baked pictures of the leafy tree), or the painted
     // cards when there's no 3D to bake with; the painted cards still cast the far shadows
@@ -1600,32 +1601,32 @@ function wrenFigure() {
   if (w.rig.follow) w.rig.follow.clothAtDistance = true;
   return w;
 }
-function freeMen() { for (const k in POOL) for (const f of POOL[k]) { f.userData.used = false; f.visible = false; } }
+function freeMen() { for (const k in POOL) for (const f of POOL[k]) { f.userData.used = false; f.visible = false; if (f.userData.vest) f.userData.vest.visible = false; } }
 
 // ------------------------------------------------------------------ campaign
 const CHAPTERS = [{ id: 'ashvale', name: 'Ashvale', missions: [
   { id: 'm1', name: 'The Mill Radio', stars: ['Finish', 'Stop the call inside 30 s', 'Finish under 3:00'], collect: 3 },
   { id: 'm2', name: 'Bells at Dusk', stars: ['Finish', 'Every one of Hale\'s squad home', 'Marksman with your first shot'], collect: 3 },
-  { id: 'm3', name: 'The Dam', stars: ['Finish', 'Clean relay', 'Under 45 s'], collect: 3 },
-  { id: 'm4', name: 'Night Rail', stars: ['Finish', 'First train', 'Clean relay'], collect: 3 },
-  { id: 'm5', name: 'Long Shadow', stars: ['Finish', 'Clean relay', 'Under 75 s'], collect: 3 },
+  { id: 'm3', name: 'The Dam', stars: ['Finish', 'No slips', 'Two paired crossings'], collect: 3 },
+  { id: 'm4', name: 'Night Rail', stars: ['Finish', 'No overshoots', 'Three close stops'], collect: 3 },
+  { id: 'm5', name: 'Long Shadow', stars: ['Finish', 'Stay in shadow', 'Carry all three letters'], collect: 3 },
 ] }];
 // Two scenery sets. The railway is shared with Night Rail and the
 // chapel and cast with the two rescue missions, including on a cold resume.
 const regionFor = id => id === 'm1' || id === 'm4' ? 'm1' : 'm2';
 const albumFor = id => id === 'm1' || id === 'm3' ? 'm1' : 'm2';
 const BRIEF = {
-  m3: 'A storm threatens the dam. Open GLASS, centre each beacon, tap SEND and repeat its signal before the water rises.',
-  m4: 'A rescue train is racing into the valley. Track the van in GLASS and send the route code before it leaves.',
-  m5: 'Guide Hale home. Use GLASS and SEND to open each stretch of road, then keep them in view to speed them up.',
+  m3: 'The Larkford storm broke the dam. Hold a gate to dry the walk for Hale’s crew. Let go on the pier to ease pressure.',
+  m4: 'Take the night train to the mill. Stop the rescue van between each pair of lamps to pick up the crew.',
+  m5: 'Take Hale south across the bridge. Tap a shelter to run, dodge the moving lights and pick up the three lost letters.',
   m1: 'Dawn. A Grey Order radio post in the old mill. Stop the operator before he calls in their column, then get out on the supply train.',
   m2: 'Dusk and rain. Sergeant Hale\'s squad must cross the stone bridge into Larkford. Find their marksman, silence the gun nest, keep the squad alive.',
 };
 // A family separated by the valley. Each scrap can be reread from the field file.
 const LETTERS = {
-  m3: ['West gauge rising. The road will not stay dry for long.', 'East sluice clear. There is still time for one train.', 'Valve house here. The lower valley is safe. Get them out.'],
-  m4: ['Driver to Wren. Lamps out on the line. Can you see us?', 'The relief van is full. Even the guard has given up his seat.', 'The crossing is clear. We are taking everyone home.'],
-  m5: ['Hale here. The bridge still stands.', 'On the north bank now. One last hill between us and home.', 'Mara left the lamp burning. We saw the light all the way down the road.'],
+  m3: ['West bank clear. I can see the rails again.', 'Pike here. I found a blue scarf in the water.', 'That’s Mara’s scarf. She’s down at the mill.'],
+  m4: ['The baker got on with a sack of loaves.', 'Eli is here. He kept a place for his sister.', 'Mara made it. Three letters left to deliver.'],
+  m5: ['Dad, I took the long way home. — Mara', 'I can hear the church bell from here. — Eli', 'The heel is yours, Mara. Come home warm. — Dad'],
   m1: [
     'Mara, the mill wheel turns again. We baked our first loaf in seven weeks. I saved you the heel. — Dad',
     'I left your blue scarf with the baker. She says the early train still stops here on Sundays. — Eli',
@@ -1675,9 +1676,9 @@ const MOODS = {
     lutAmount: .7, flare: { strength: .3, threshold: .35, dirt: .5, tint: [1, .85, .7] },
   },
 };
-MOODS.m3 = { ...MOODS.m1, time: 15, tilt: .1, clouds: .63 };
-MOODS.m4 = { ...MOODS.m2, time: 19.4, exposure: 1.3, clouds: .45, air: { ...MOODS.m2.air, haze: .0008, mist: .002, wet: 0 } };
-MOODS.m5 = { ...MOODS.m2, time: 16.5, clouds: .65, exposure: 1.21 };
+MOODS.m3 = { ...MOODS.m2, time: 15, tilt: .1, exposure: 1.68, clouds: .68, air: { ...MOODS.m2.air, haze: .0009, mist: .002 } };
+MOODS.m4 = { ...MOODS.m2, time: 18.3, exposure: 1.86, env: 1, grade: { saturation: .92, contrast: 1.04, shadows: '#b9d5fb', highlights: '#fff1d3' }, clouds: .45, air: { ...MOODS.m2.air, haze: .0008, mist: .002, wet: 0 } };
+MOODS.m5 = { ...MOODS.m2, time: 17.88, clouds: .62, exposure: 1.76, env: .96, grade: { saturation: 1, contrast: 1.08, shadows: '#c4dafa', highlights: '#fff2de' } };
 // trees swap to fewer leaves past these distances (further when you look through the scope)
 const TREE_LOD = [85, 240], FIR_LOD = [60, 130];   // (the firs are a wood seen from far off: many, and cards sooner)
 // lit windows at dusk: the strength of the light each throws, and the height the village stands at (to find where you look)
@@ -1696,6 +1697,9 @@ function make(api) {
     heatLoud: [.3, 0, .8, 'heat from a shot fired in silence'],
     foeAim: [1, .3, 2, 'how well enemy fire finds you and your allies (1 is as shipped)'],
     mortarCool: [16, 4, 60, 'seconds between mortar calls on one nest'],
+    pressure: [.165, .08, .22, 'how quickly holding a sluice builds pressure'],
+    brakes: [3.8, 2, 6, 'braking force on the rescue train'],
+    dash: [5.5, 4, 7, 'how fast Hale runs to the next shelter'],
     runV: [5.6, 2, 10, 'how fast Wren runs between nests, metres a second'],
   });
   const fx = new Juice();
@@ -2399,8 +2403,8 @@ function make(api) {
   const CLIMB_V = 1.05, GAITS = { walk: 1.5, jog: 3.2, run: 5.6 }, KNEES = { L: [.3, -.1, 1], R: [-.3, -.1, 1] }, ELBOWS = { L: [.3, -1, -.05], R: [-.3, -1, -.05] };
   function nextNest() {
     // No return line from the water tower. Keep the player on the ridge
-    // until extraction, and on the chapel for the first legs of the escort.
-    if ((mid === 'm1' && !mission.flags.extract) || (mid === 'm5' && !mission.flags.relocate)) return null;
+    // until extraction.
+    if (mid === 'm1' && !mission.flags.extract) return null;
     const list = mission.nests, i = list.indexOf(nestId);
     return list[i + 1] || (mid === 'm2' ? list[0] : null);
   }
@@ -2748,62 +2752,700 @@ function make(api) {
     temps.push(g); return { g, mg, x: 240, z: -78, stopped: false, on: false, fireT: 3 };
   }
 
-  // A relay locks only while the player keeps a beacon centred. The
-  // order marker and the lock use the same position, even on a moving van.
-  let relay = null, misses = 0, trains = 0, guiding = false;
-  const onRelay = () => !!missions[mid]?.relay;
-  function inGlass(at) {
-    if (!glass || move) return false;
-    const e = nestEye(nest), dx = at.x - e.x, dz = at.z - e.z;
-    const yaw = angDiff(Math.atan2(-dx, -dz), look.yaw);
-    const pitch = Math.atan2(at.y - e.y, Math.hypot(dx, dz)) - look.pitch;
-    return Math.hypot(yaw, pitch) < .038;
-  }
-  function tuneRelay(dt) {
-    if (!relay || relay.sent || move) return;
-    if (relay.van) relay.at.x = train.x + TRAIN.W1;
-    const rate = relay.van ? .7 : 1.3;
-    relay.lock = clamp(relay.lock + dt * (inGlass(relay.at) ? rate : -2), 0, 1);
-  }
-  function transmit() {
-    if (!relay || relay.sent) return;
-    if (relay.lock < 1 || !glass) { say(glass ? 'Hold the diamond in the centre.' : 'Open GLASS to tune the signal.', OAKE, 1.6); return; }
-    relay.sent = true; haptic('medium');
-  }
-  function* sendCode(m, index, target, at, code, van = false) {
-    relay = { at, lock: 0, sent: false, van };
-    m.objective(target, { at });
-    yield m.until(() => relay.sent || (van && train.x > 165));
-    const sent = relay.sent;
-    relay = null;
-    if (!sent) { misses++; return false; }
-    if (code) {
-      do {
-        qteKind = 'relay';
-        qte.start(code, { slow: .35 });
-        yield m.until(() => !qte.active);
-        qteKind = null;
-        if (qte.passed === code.length) break;
-        misses++; say('Signal lost. Repeat the code.', HALE, 1.1);
-        yield m.wait(1.2);
-      } while (true);
-    }
-    haptic('success'); sounds.click?.();
-    camp.collect(mid, index); score += 85; api.score(score);
-    say(LETTERS[mid][index], HALE, 2.6);
-    return true;
-  }
-  function flyBy(at, text) {
-    return [
-      { at: 0, cam: [{ x: at.x - 28, y: at.y + 16, z: at.z + 28 }, { x: at.x + 6, y: at.y + 5, z: at.z + 25 }], look: at, time: 4.3, ease: 'inOut' },
-      { at: .1, say: text, who: OAKE, time: 4 },
-    ];
-  }
-  const dam = { x: STREAMX, y: 18, z: -205 };
-  const crossing = { x: CROSSX, y: RAILH + 2, z: RAILZ };
-  const square = { x: 5, y: 8, z: -81 };
-  const shortTap = { kind: 'tap', time: 2 }, longPulse = { kind: 'hold', hold: .65, time: 2.6 };
+  // The rescue detail shares the valley, its actors and its mail with the first two
+  // assignments. All touch points are on the scene or repeated within thumb reach.
+  let rescue = null;
+  const shortTap = { kind: 'tap', time: 2 };
   const slide = dir => ({ kind: 'swipe', dir, time: 2.3 });
+  const brass = '#ffd681', ivory = '#fff4da', mint = '#9ff3c8', scarlet = '#ff957e', night = '#101c20ed';
+  const deck = 8.55, walkZ = -197.3;
+  const dams = [STREAMX - 10, STREAMX, STREAMX + 10];
+  const platforms = [
+    { x: -80, w: 6, name: 'West field' },
+    { x: -9, w: 4.8, name: 'Larkford' },
+    { x: 86, w: 3.6, name: 'Mill yard' },
+  ];
+  const vanX = () => train.x + TRAIN.W1;
+  const at = (x, y, z) => ({ x, y, z });
+  function contact(i, who = HALE) {
+    camp.collect(mid, i); score += 85; api.score(score);
+    say(LETTERS[mid][i], who, 2.8);
+    sounds.click(); haptic('success');
+  }
+  // These figures stand on raised walkways or run a particular path on
+  // the ground. Drive the same stride blends as Hale's first crossing.
+  function runner(x, y, z, yaw, look = 'ally') {
+    const a = soldier({ x, y: z, deck: y, yaw, look, fixed: true, ally: true });
+    a.m.userData.rifle.visible = a.m.userData.pack.visible = false;
+    a.m.userData.helmet.visible = look === 'ally';
+    // Canvas life jackets stay with the workers as they move, so a runner
+    // is recognisable against the spray or wet road even with low detail.
+    const u = a.m.userData;
+    if (!u.vest) {
+      WD.jacket ||= baker()
+        .add(rbox(.43, .38, .32, .075), '#dc732d', [0, .235, 0])
+        .add(rbox(.438, .064, .33, .025), '#ffe0a1', [0, .29, 0])
+        .add(rbox(.43, .047, .33, .02), '#592b1b', [0, .125, 0])
+        .add(rbox(.022, .32, .34, .008), '#874424', [0, .235, 0]).geo();
+      WD.canvas ||= pbr('#fff', { rough: .91, vertexColors: true, glow: .2, glowCol: '#dc732d' });
+      u.vest = mount(a.m.bones.spine, WD.jacket, WD.canvas);
+    }
+    u.vest.visible = true;
+    hands(a.m, EASY);
+    return a;
+  }
+  function stride(a, x, y, z, dt, crouch = false) {
+    const dx = x - a.x, dz = z - a.y, speed = Math.hypot(dx, dz) / Math.max(.001, dt);
+    a.x = x; a.gy = y; a.y = z;
+    if (speed > .05) a.yaw = turnTo(a.yaw, Math.atan2(dx, dz), dt * 10);
+    const m = a.m;
+    m.position.set(x, y, z); m.rotation.y = a.yaw;
+    m.see(WD.v.cam, 1000);
+    a.av = (a.av || 0) + clamp(speed - (a.av || 0), -dt * 18, dt * 20);
+    if (a.av > .15) m.rig.blend(STRIDES, a.av);
+    else m.rig.play(crouch ? 'kneel' : 'idle', { fade: .18 });
+    m.rig.update(dt, { speed: a.av });
+  }
+  // Build each piece of scenery once. The still parts share the valley's
+  // materials and the moving parts share a mesh shape across all three bays.
+  function mount(parent, geometry, material, x = 0, y = 0, z = 0) {
+    const m = new Mesh(geometry, material);
+    m.position.set(x, y, z); parent.add(m); return m;
+  }
+  function fieldLabel(c, text, x, y, col = ivory, w = 0) {
+    c.font = '700 11px Rubik, sans-serif';
+    const span = w || Math.ceil(c.measureText(text).width) + 16;
+    c.fillStyle = night; roundRect(c, x - span / 2, y - 10, span, 20, 4); c.fill();
+    c.textAlign = 'center'; c.fillStyle = col; c.fillText(text, x, y + 4, span - 8);
+  }
+  function control(c, x, y, w, label, col, held) {
+    roundRect(c, x - w / 2, y - 20, w, 40, 6); c.fillStyle = held ? col : night; c.fill();
+    c.strokeStyle = col; c.lineWidth = 1.5; c.stroke();
+    c.fillStyle = held ? '#132328' : col; c.textAlign = 'center'; c.font = '800 12px Rubik, sans-serif';
+    c.fillText(label, x, y + 4, w - 8);
+  }
+  function chevron(c, x, y, dir, col) {
+    c.save(); c.translate(x, y); c.rotate(dir); c.beginPath();
+    c.moveTo(7, 0); c.lineTo(-5, -6); c.lineTo(-2, 0); c.lineTo(-5, 6); c.closePath();
+    c.strokeStyle = '#132328'; c.lineWidth = 2; c.stroke(); c.fillStyle = col; c.fill(); c.restore();
+  }
+  function rescueHud(c) {
+    const r = rescue, left = mission.clock?.left ?? r.limit, sa = api.scoreArea();
+    const y = Math.max(8, (sa?.bottom ?? 0) + 4), x = Math.max(9, W / 2 - 205), w = W - x * 2;
+    c.save(); c.textAlign = 'left'; c.fillStyle = night;
+    roundRect(c, x, y, w, 39, 5); c.fill();
+    c.fillStyle = brass; c.font = mono(10);
+    c.fillText(r.title, x + 10, y + 14);
+    c.textAlign = 'right'; c.fillStyle = left > 12 ? ivory : scarlet; c.font = mono(13);
+    c.fillText(fmtT(Math.ceil(left)), x + w - 9, y + 16);
+    c.textAlign = 'left'; c.font = '600 11px Rubik, sans-serif'; c.fillStyle = ivory;
+    c.fillText(r.order(), x + 10, y + 31, w - 20);
+    if (lineFx) radioTop(c, lineFx, brass, y + 43, H < 350);
+    r.hud(c); c.restore();
+  }
+  // The last three assignments have no fighting or free-flying objects.
+  // Leave the squad AI, Rapier and scene queries asleep during them.
+  function rescueTick(dt) {
+    if (state === 'play') {
+      mission.update(dt);
+      if (state === 'play' && !mission.failed) rescue.tick(dt);
+      if (mission.failed) finish(false);
+    }
+    if (mid === 'm4') {
+      if (state === 'play' || state === 'outro') trainUpdate(dt);
+      WD.steam.update(dt);
+    }
+    rescue.pose(dt);
+    audioTick(dt);
+  }
+
+  // A second finger cannot release a held gate. On the train, braking
+  // always overrides steam, even when both thumbs are still down.
+  function action() {
+    let held = -1;
+    for (const p of ptr.values()) {
+      if (mid === 'm4' && p.order === 0) return 0;
+      if (held < 0) held = p.order;
+    }
+    return held;
+  }
+  function postOrder(id, x, y, k = null) {
+    const order = k == null ? rescue.down(x, y) : rescue.key(k);
+    if (order < 0) return;
+    ptr.set(id, { x, y, order });
+    rescue.press?.(order);
+  }
+
+  // 03 · The Dam. The dry strip follows the gate Wren is holding shut.
+  // Each pier is safe. Two walkers can share a crossing in opposite lanes.
+  function spillway() {
+    const root = new Group(), frame = solid(), gate = solid(), lamps = [], lit = solid(), M = WD.M;
+    const iron = new Color('#475059'), edge = new Color('#e6bc5f'), wood = new Color('#79573f'), black = new Color('#101c21');
+    const water = new PlaneGeometry(6.2, 1, 6, 12), p = water.attributes.position;
+    // The sheets pour from the high slots, curve over the walk and
+    // fall away into the river gorge. The mill's foam texture flows down them.
+    for (let i = 0; i < p.count; i++) {
+      const u = .5 - p.getY(i), x = p.getX(i);
+      p.setXYZ(i, x * (1 - .1 * u), 11.8 - 14 * u * u + .04 * Math.sin(i * 3), -201.4 + 8.4 * u);
+      water.attributes.uv.setY(i, u * 2);
+    }
+    water.computeVertexNormals();
+    const back = new Color('#a03d2d');
+    gate.box(0, 0, 0, 6.45, 2.6, .3, 0, back);
+    for (let x = -3; x <= 3; x++) gate.box(x, .04, .17, .12, 2.5, .12, 0, iron);
+    for (const y of [.1, 2.35]) gate.box(0, y, .2, 6.6, .16, .14, 0, edge);
+    const panel = gate.geo();
+    const gates = dams.map(x => {
+      frame.box(x, 11.5, -202.7, 7, 2.8, 2.6, 0, iron);
+      frame.box(x, 11.7, -201.39, 6.4, 2.5, .1, 0, black);
+      for (const s of [-1, 1]) {
+        frame.box(x + s * 3.48, 11.4, -201.25, .38, 5.6, .6, 0, iron);
+        frame.box(x + s * 3.48, 14.35, -200.91, .38, .58, .08, 0, edge);
+      }
+      frame.box(x, 16.85, -201.25, 7.64, .45, .6, 0, iron);
+      frame.box(x, 17.22, -201.25, 2, .65, .7, 0, edge);
+      return { door: mount(root, panel, M.plant, x, 14.25, -201), water: mount(root, water, WD.race.material, x) };
+    });
+    frame.box(STREAMX, deck - .42, walkZ, 32, .42, 3.8, 0, wood);
+    for (const z of [walkZ - 1.85, walkZ + 1.85]) {
+      frame.box(STREAMX, deck - .3, z, 32, .16, .16, 0, edge);
+      frame.box(STREAMX, deck + .8, z, 32, .07, .07, 0, iron);
+      for (let i = -15; i <= 15; i += 2) frame.box(STREAMX + i, deck, z, .075, .85, .075, 0, iron);
+    }
+    for (const x of [-15, -5, 5, 15]) {
+      frame.box(STREAMX + x, -2, walkZ, 1.5, deck + 2, 3.6, 0, iron);
+      frame.box(STREAMX + x, deck, walkZ - 1.9, .2, 3, .2, 0, iron);
+      lit.box(STREAMX + x, deck + 3, walkZ - 1.9, .5, .7, .5, 0, edge);
+      lamps.push({ x: STREAMX + x, y: deck + 2.9, z: walkZ + .8, col: '#ffe19e', i: 24, reach: 12 });
+      frame.box(STREAMX + x, deck - .55, walkZ, 2.6, .52, 4, 0, edge);
+    }
+    mount(root, lit.geo(), M.lamp);
+    mount(root, frame.geo(), M.plant);
+    WD.v.scene.add(root);
+    // The woods reach right down to the water. Keep the approach clear
+    // only for this view and put every tree back on a chapter change.
+    const trees = WD.props.near('fir', { x: STREAMX, z: -182 }, 32).filter(p => p.z > -205 && Math.abs(p.x - STREAMX) < 21);
+    const clear = hide => { for (const p of trees) WD.props.hide('fir', p.id, hide); };
+    return { root, gates, lamps, clear };
+  }
+  function flood() {
+    const scene = WD.spillway ||= spillway();
+    scene.clear(true);
+    const footlights = dams.map(x => ({ x, y: deck + 2.4, z: walkZ + 2.2, col: '#ffefce', i: 21, reach: 9 }));
+    const feet = [walkZ + .95, walkZ, walkZ - .95];
+    const crew = [1, -1, 1].map((dir, i) => ({
+      a: runner(STREAMX - dir * 15, deck, feet[i], dir * Math.PI / 2),
+      dir, span: 0, u: 0, active: i === 0, returning: false, rate: [3.2, 3.8, 2.8][i],
+    }));
+    const bay = a => a.dir > 0 ? a.span : 2 - a.span;
+    const closing = [0, 0, 0], hint = ['WEST', 'CENTRE', 'EAST'];
+    let gate = -1, spray = 0, pressure = 0, vent = false, change = 0, zoom = 0, cleared = 0;
+    const r = {
+      root: scene.root, clear: scene.clear, lamps: footlights.concat(scene.lamps), lightAt: at(STREAMX, deck, walkZ), limit: 70, slips: 0, pairs: 0, saved: 0, spans: 0,
+      inspect() { return { spans: r.spans, slips: r.slips, pairs: r.pairs }; },
+      get title() { return 'SPILLWAY   ' + r.saved + '/3 CLEAR   ' + r.pairs + '/2 PAIRS'; },
+      order: () => vent ? 'Release to let the pressure fall' : gate < 0 ?
+        (r.spans ? 'Hold a marked gate to dry the next span' : 'Hold WEST until the runner reaches the pier') :
+        crew.some(w => w.active && bay(w) === gate) ?
+          'Keep holding until the runner is clear' : 'Release now to vent the pressure',
+      down(x, y) {
+        if (y > H - 66) return clamp(Math.floor(x * 3 / W), 0, 2);
+        const west = WD.v.toScreen(STREAMX - 5, 13, -201)[0];
+        const east = WD.v.toScreen(STREAMX + 5, 13, -201)[0];
+        return x < west ? 0 : x > east ? 2 : 1;
+      },
+      key(k) { return ['1', '2', '3'].indexOf(k); },
+      tick(dt) {
+        const chosen = action();
+        if (chosen < 0 && pressure < .22) vent = false;
+        const next = vent ? -1 : chosen;
+        if (gate !== next) {
+          gate = next; cleared = 0;
+          metal(0, gate < 0 ? 420 : 740, .07); haptic('tick');
+        }
+        const was = pressure;
+        pressure = clamp(pressure + dt * (gate < 0 ? -.46 : KN.pressure), 0, 1);
+        if (pressure > .85 && was <= .85) haptic('warning');
+        if (pressure >= 1) { gate = -1; vent = true; say('Too much pressure. Let go!', HALE, 1.6); }
+        let slipped = false;
+        for (const w of crew) {
+          if (!w.active || w.span === 3) continue;
+          const dry = gate === bay(w) && closing[gate] > .95;
+          if (w.returning) {
+            w.u = Math.max(0, w.u - dt * .65);
+            if (!w.u) w.returning = false;
+          } else if (dry || w.u >= .84) {
+            w.u += dt * w.rate / 10;
+            if (w.u >= 1) {
+              w.u = 0; w.span++; r.spans++;
+              if (dry && ++cleared === 2) { r.pairs++; sounds.click(); }
+              tone(660, { vol: .055, len: .15, wave: 'triangle' }); haptic('medium');
+              if (w.span === 3) { w.active = false; r.saved++; contact(crew.indexOf(w)); }
+              if (r.spans === 1) { crew[1].active = true; say('Pike’s coming back the other way.', HALE, 2.4); }
+              if (r.spans === 2) { crew[2].active = true; say('Hold for two at once. Let’s make two pairs.', HALE, 2.4); }
+            }
+          } else if (w.u > 0) {
+            w.returning = true;
+            if (w.u > .16 && !slipped) {
+              slipped = true; r.slips++; say('Going back to the pier. Hold until we’re clear.', HALE, 2.4);
+              haptic('warning'); noise(.35, { from: 800, to: 320, vol: .09 });
+            }
+          }
+        }
+        if (r.slips >= 3) mission.fail('The walk is under water.');
+        zoom += ((gate < 0 ? 0 : 1) - zoom) * Math.min(1, dt * 1.95);
+        change += ((gate < 0 ? 0 : gate - 1) - change) * Math.min(1, dt * 1.5);
+      },
+      pose(dt) {
+        spray += dt * 12;
+        for (let i = 0; i < 3; i++) {
+          const q = scene.gates[i], w = crew[i];
+          closing[i] = clamp(closing[i] + (i === gate ? 1 : -1) * dt * 2.7, 0, 1);
+          q.door.position.y = 14.25 - 2.57 * closing[i];
+          q.water.visible = closing[i] < .97; q.water.scale.x = Math.max(.01, 1 - closing[i] ** 2);
+          if (q.water.visible && spray >= 1 && dt > 0) WD.spray.emit({ x: dams[i] + rnd(-2.5, 2.5), y: deck + .1, z: walkZ, vx: rnd(-1, 1), vy: rnd(1, 2), vz: 2, life: .75, size: .65, grow: 2.2, col: [.9, .93, 1], a: .55, grav: 8 });
+          const x = STREAMX + w.dir * ((w.span + w.u) * 10 - 15);
+          footlights[i].x = x;
+          footlights[i].i = w.active ? 22 : 4;
+          stride(w.a, x, deck, feet[i], dt, !w.active && w.span === 0);
+        }
+        r.lightAt.x = STREAMX + change * 10;
+        if (spray >= 1) spray--;
+        WD.lake.mesh.position.y = pressure * 1.25;
+      },
+      camera(cam) {
+        // Follow the people in a little while a gate is held. The three
+        // controls remain in reach even when the far bank leaves the frame.
+        const pan = change * gs.prefs.motion, k = zoom * gs.prefs.motion;
+        cam.position.set(STREAMX + pan * 5, 15.7 + k, walkZ + Math.max(23, H / W * 29) * (1 - k * .48));
+        cam.lookAt(STREAMX + pan * 8.7, 9.6 + .4 * k, walkZ);
+      },
+      hud(c) {
+        let eastX = -100;
+        for (const w of crew) if (w.active) {
+          const p = WD.v.toScreen(w.a.x, deck + (w.dir > 0 ? 2.8 : 3.9), w.a.y);
+          if (w.dir > 0 && Math.abs(p[0] - eastX) < 18) continue;
+          if (w.dir > 0) eastX = p[0];
+          if (p[0] > 8 && p[0] < W - 8) chevron(c, p[0] - w.dir * 7, p[1], w.dir > 0 ? 0 : Math.PI, w.returning ? scarlet : mint);
+        }
+        for (let i = 0; i < 3; i++) {
+          const a = crew.find(w => w.active && bay(w) === i);
+          const col = a ? mint : gate === i ? brass : ivory;
+          const [x, y] = WD.v.toScreen(dams[i], 18.25, -201.3);
+          if (a && x >= 22 && x <= W - 22 && y >= 91) { fieldLabel(c, gate === i ? 'DRY' : 'HOLD', x, y - 10, col); chevron(c, x, y + 6, Math.PI / 2, col); }
+          const cx = (i + .5) * W / 3;
+          control(c, cx, H - 34, Math.min(107, W / 3 - 12), hint[i], col, gate === i);
+        }
+        fieldLabel(c, 'PRESSURE     ' + Math.round(pressure * 100) + '%       SLIPS   ' + r.slips + '/3', W / 2, H - 86, pressure > .8 || vent ? scarlet : ivory, 248);
+        c.fillStyle = night; c.fillRect(W / 2 - 124, H - 77, 248, 9);
+        c.fillStyle = pressure > .8 || vent ? scarlet : brass; c.fillRect(W / 2 - 120, H - 76, 240 * pressure, 5);
+      },
+    };
+    return r;
+  }
+
+  // 04 · Night Rail. The marked door of the relief van, well behind the
+  // engine, has to come to rest at three progressively shorter platforms.
+  const railDeck = RAILH + TRAIN.TOP + 1.12;
+  function halts() {
+    const root = new Group(), work = solid(), lit = solid(), lamps = [];
+    const boards = new Color('#916749'), trim = new Color('#ecd09a'), dark = new Color('#2f393f');
+    for (const { x, w } of platforms) {
+      work.box(x, railDeck - 2.4, RAILZ + 3.55, w * 2 + 2, 2.32, 3.8, 0, boards);
+      work.box(x, railDeck - .08, RAILZ + 3.55, w * 2 + 2, .08, 3.8, 0, trim);
+      for (let p = -w - .9; p < w + 1; p += .58) work.box(x + p, railDeck - .012, RAILZ + 3.55, .02, .015, 3.78, 0, dark);
+      // Open from the river side. Keep the bench and luggage low so the
+      // doorway and the traveller walking towards it are never obscured.
+      work.box(x, railDeck + .35, RAILZ + 5.1, 3.5, .16, .55, 0, dark);
+      for (const side of [-1, 1]) {
+        const xx = x + side * w;
+        work.box(x + side * 1.3, railDeck, RAILZ + 5.1, .22, .35, .5, 0, dark);
+        work.box(x + side * (w - .65), railDeck, RAILZ + 4.75, .78, .7, .88, 0, boards);
+        work.box(xx, railDeck, RAILZ + 2.25, .16, 3, .16, 0, dark);
+        work.box(xx, railDeck + 3.5, RAILZ + 2.25, .74, .15, .74, 0, dark);
+        lit.box(xx, railDeck + 2.85, RAILZ + 2.25, .45, .65, .45, 0, trim);
+        lit.box(xx, railDeck, RAILZ + 3.55, .16, .02, 3.8, 0, trim);
+        lamps.push({ x: xx, y: railDeck + 2.85, z: RAILZ + 2.5, col: '#ffb556', i: 13 });
+      }
+      lit.box(x, railDeck + .02, RAILZ + 1.7, w * 2, .03, .055, 0, trim);
+      lamps.push({ x, y: railDeck + 2.3, z: RAILZ + 3.9, col: '#ffca8a', i: 8 });
+    }
+    mount(root, work.geo(), WD.M.woodV);
+    mount(root, lit.geo(), WD.M.lamp);
+    const doorway = mount(root, new BoxGeometry(1.65, 2.03, .03), WD.M.dark);
+    // Practical lamps ride the steps of the relief car and the locomotive.
+    const workLights = new Group(), glow = solid(), rides = [];
+    for (const dx of [-1.25, 1.25, 13, 21]) {
+      glow.box(dx, 3.17, 1.62, .24, .33, .25, 0, trim);
+      rides.push({ x: 0, y: RAILH + 3.4, z: RAILZ + 2.25, col: '#ffc476', i: dx < 3 ? 4.5 : 8, dx });
+    }
+    mount(workLights, glow.geo(), WD.M.lamp);
+    root.add(workLights); WD.v.scene.add(root);
+    return { root, workLights, doorway, rides, lamps: lamps.concat(rides, WD.winSpots) };
+  }
+  function railway() {
+    const scene = WD.halts ||= halts();
+    const passengers = platforms.map(({ x }) => runner(x, railDeck, RAILZ + 4.45, Math.PI, 'grey'));
+    let dock = 0, braking = false, reversing = false, angle = 0, wheel = 0;
+    train.on = true; train.speed = 0; train.x = -161 - TRAIN.W1;
+    WD.train.visible = true; WD.train.position.set(train.x, RAILH, RAILZ);
+    const stop = () => platforms[Math.min(2, r.boarded)];
+    const distance = () => stop().x - vanX();
+    const brakeNow = () => distance() - train.speed * train.speed / (2 * KN.brakes);
+    const r = {
+      root: scene.root, lamps: scene.lamps, lightAt: at(vanX(), railDeck, RAILZ + 2), limit: 75, boarded: 0, exact: 0, overshot: false,
+      inspect() { return { boarded: r.boarded, distance: distance(), brakingPoint: brakeNow(), overshot: r.overshot }; },
+      get title() { return stop().name.toUpperCase() + '   /   ' + r.boarded + ' ABOARD'; },
+      order: () => dock ? 'Doors open. Wait for the all-clear' : reversing ? 'Keep holding BACK to return to the lamps' :
+        distance() < -stop().w ? 'Past the lamps. Hold BRAKE to back up' :
+        train.speed > 0 && brakeNow() < stop().w ? 'Hold BRAKE until the van stops' :
+        train.speed > 0 ? 'Stop the van between the lamps' : 'Hold STEAM to move the train',
+      down: x => x < W / 2 ? 0 : 1,
+      key: k => k === 'ArrowRight' || k === 'd' ? 1 : k === 'ArrowLeft' || k === 'a' || k === ' ' ? 0 : -1,
+      tick(dt) {
+        const d = distance(), s = stop(), drive = action();
+        if (r.boarded === 3) { train.speed = 12; return; }
+        // Let the wheels mark the pace. The beat comes to rest with the van.
+        wheel += Math.abs(train.speed) * dt;
+        if (wheel >= 2.1) {
+          wheel -= 2.1;
+          noise(.12, { vol: .035, from: 720, to: 112 });
+        }
+        angle += (sm(34, 5, Math.abs(d)) - angle) * Math.min(1, dt * 2.7);
+        if (dock > 0) {
+          dock += dt;
+          if (dock > 2.35) {
+            passengers[r.boarded].m.visible = false;
+            contact(r.boarded++, 'DRIVER');
+            dock = 0; ptr.clear();
+            for (const f of [450, 560]) tone(f, { len: .58, wave: 'triangle', vol: .04 });
+          }
+          return;
+        }
+        if (drive === 0 && !braking) { noise(.42, { vol: .075, from: 2600, to: 600 }); haptic('light'); }
+        braking = drive === 0;
+        const v = train.speed;
+        if (drive === 1 && !v && !reversing) {
+          for (const f of [435, 522]) tone(f, { len: .56, slide: 8, wave: 'triangle', vol: .044 });
+        }
+        if (d < -s.w) r.overshot = true;
+        if (reversing) {
+          // Backing is slow and stops at the doorway. It costs the driver
+          // time but a missed platform never strands the player off the map.
+          train.speed = braking ? Math.max(-4.5, v - dt * 2.3) : Math.min(0, v + dt * KN.brakes);
+          if (d >= -.5 || !train.speed) { train.speed = 0; reversing = false; }
+        } else {
+          if (braking) train.speed = Math.max(0, v - dt * KN.brakes);
+          else if (drive === 1) train.speed = Math.min(14, v + dt * 3.3);
+          else train.speed = Math.max(0, v - dt * .78);
+          if (braking && !train.speed && d < -s.w) reversing = true;
+        }
+        if (!train.speed && Math.abs(d) <= s.w) {
+          if (Math.abs(d) <= s.w * .5) r.exact++;
+          dock = .01; braking = false; haptic('medium');
+          metal(0, 520, .08); metal(.15, 720, .05);
+        } else if (d < -45) mission.fail('Too far past ' + s.name + '.');
+      },
+      pose(dt) {
+        r.lightAt.x = vanX();
+        scene.workLights.position.set(vanX(), RAILH, RAILZ);
+        for (const l of scene.rides) l.x = vanX() + l.dx;
+        scene.doorway.visible = !!dock;
+        scene.doorway.position.set(vanX(), railDeck + 1.04, RAILZ + 1.455);
+        for (let i = r.boarded; i < 3; i++) {
+          const a = passengers[i], x = platforms[i].x, q = i === r.boarded ? dock : 0;
+          a.m.visible = Math.abs(x - vanX()) < 48;
+          if (!a.m.visible) continue;
+          const step = sm(.15, 1.96, q);
+          stride(a, lerp(x, vanX(), step), railDeck, RAILZ + lerp(4.45, 1.55, sm(.35, 2.2, q)), dt);
+          if (q > 2.1) a.m.visible = false;
+        }
+      },
+      camera(cam) {
+        const k = angle * gs.prefs.motion;
+        // Look along the rail on the approach and across it for the stop.
+        cam.position.set(vanX() - 13 * (1 - k), RAILH + 14 - k * 4, RAILZ + 15 + k * 3);
+        cam.lookAt(vanX() + 8 * (1 - k), RAILH + 2.3, RAILZ);
+      },
+      hud(c) {
+        const d = distance(), s = stop(), v = train.speed;
+        const x = vanX(), y = RAILH + TRAIN.ROOF;
+        const [cx, cy] = WD.v.toScreen(x, y, RAILZ);
+        const brakingPoint = brakeNow(), now = brakingPoint <= s.w && v > 0;
+        const inside = Math.abs(d) <= s.w;
+        // Project the lamps and door from their actual positions, so the
+        // sight and the stopping rule continue to agree during the pan.
+        const col = inside ? mint : brass;
+        if (Math.abs(d) < 44) {
+          const a = WD.v.toScreen(s.x - s.w, railDeck + 3.7, RAILZ + 2.25);
+          const b = WD.v.toScreen(s.x + s.w, railDeck + 3.7, RAILZ + 2.25);
+          c.strokeStyle = col; c.lineWidth = 2; c.beginPath();
+          c.moveTo(a[0], a[1]); c.lineTo(a[0], a[1] - 7); c.lineTo(b[0], b[1] - 7); c.lineTo(b[0], b[1]); c.stroke();
+        }
+        if (!dock) {
+          const label = now ? 'BRAKE' : reversing || d < -s.w ? 'BACK' : 'VAN';
+          fieldLabel(c, label, cx, cy - 34, now ? scarlet : col);
+          chevron(c, cx, cy - 13, Math.PI / 2, col);
+        }
+        const left = reversing || d < -s.w && v <= 0 ? 'BACK' : 'BRAKE';
+        const span = Math.min(W / 2 - 18, 130), gap = (span + 14) * .5;
+        fieldLabel(c, dock ? 'BOARDING' : Math.round(Math.abs(v) * 3.6) + ' km/h    /    ' + (inside ? 'AT PLATFORM' : Math.round(Math.abs(d)) + ' m ' + (d < 0 ? 'PAST' : 'AHEAD')), W / 2, H - 79, now ? scarlet : col);
+        control(c, W / 2 - gap, H - 36, span, left, now || d < -s.w ? scarlet : ivory, action() === 0);
+        control(c, W / 2 + gap, H - 36, span, 'STEAM', brass, action() === 1);
+      },
+    };
+    return r;
+  }
+
+  // 05 · Long Shadow. The last road runs south, back over the same bridge
+  // Hale crossed at dusk. The bridge narrows, then opens into the fields.
+  // x, z, distance either side to shelter, optional bag, washout.
+  const homeRoad = [
+    [8, -79, 3.6], [18, -70, 3.6], [28, -60, 3.5, -1], [32, -47, 3.1, 0, -1],
+    [36, -35, 3.4], [40, -22, 1.7, 1], [40, -8, 1.7, 0, 1],
+    [40, 7, 1.7], [40, 22, 1.7, -1], [46, 37, 3.6],
+  ].map(([x, z, width, letter, blocked], i, list) => {
+    const a = list[Math.max(i - 1, 0)], b = list[Math.min(i + 1, list.length - 1)];
+    const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    return { x, z, width, letter, blocked, nx: (a[1] - b[1]) / d, nz: (b[0] - a[0]) / d, length: Math.hypot(x - a[0], z - a[1]) };
+  });
+  function shelters() {
+    const root = new Group(), bags = [], lit = solid(), stalls = solid();
+    const packet = baker().add(new BoxGeometry(.32, .2, .035), '#fff3c5', [0, 0, 0])
+      .add(new BoxGeometry(.03, .204, .041), '#963729', [0, 0, 0])
+      .add(new BoxGeometry(.325, .015, .04), '#963729', [0, 0, 0]);
+    const bundle = mount(root, packet.geo(), WD.M.plant);
+    const bark = new Color('#875e40'), trim = new Color('#dcbb85'), gold = new Color('#f9bf56'), red = new Color('#aa4434');
+    const pouch = solid().box(0, 0, 0, .74, .54, .27, 0, gold).box(0, .28, 0, .8, .28, .32, 0, trim).geo();
+    for (const [i, s] of homeRoad.entries()) {
+      if (!i) continue;
+      const turn = Math.atan2(-s.nz, s.nx);
+      for (const dir of [-1, 1]) {
+        const u = dir * (s.width + .65), x = s.x + s.nx * u, z = s.z + s.nz * u, y = groundAt(x, z);
+        stalls.box(x, y - .35, z, .9, 1.22, 1.7, turn, bark);
+        for (const lift of [.14, .77]) stalls.box(x, y + lift, z, .94, .1, 1.74, turn, trim);
+        if (s.blocked === dir) {
+          const bx = x - s.nx * dir * 1.2, bz = z - s.nz * dir * 1.2;
+          for (const d of [-1, 1]) stalls.box(bx + s.nx * d, y, bz + s.nz * d, .15, 1.65, .15, turn, bark);
+          for (const lift of [.45, 1.15]) stalls.box(bx, y + lift, bz, 2.75, .24, .24, turn, red);
+        } else lit.box(x, y + .89, z, .23, .07, 1.25, turn, gold);
+        if (s.letter === dir) {
+          const b = mount(root, pouch, WD.M.lamp, x, y + 1, z);
+          b.rotation.y = turn; bags.push(b);
+        }
+      }
+    }
+    mount(root, stalls.geo(), WD.M.woodV);
+    mount(root, lit.geo(), WD.M.lamp);
+    // One continuous beam and pool on the moving patch of road. The
+    // yellow rim is the boundary the player sees, also on a low phone.
+    const glow = new THREE.MeshBasicMaterial({ color: '#ffd57e', transparent: true, opacity: .13, depthWrite: false, blending: THREE.AdditiveBlending });
+    const cone = mount(root, new CylinderGeometry(.14, 1, 1, 20, 1, true), glow);
+    const spot = mount(root, new THREE.CircleGeometry(1, 32), glow);
+    const ring = mount(root, new TorusGeometry(1, .022, 5, 36), WD.M.lamp);
+    WD.v.scene.add(root);
+    return { root, bags, cone, spot, ring, bundle };
+  }
+  function homeward() {
+    const scene = WD.shelters ||= shelters(), first = homeRoad[0], last = homeRoad.length - 1;
+    const party = [-1, 0, 1].map(() => runner(first.x, groundAt(first.x, first.z), first.z, .72));
+    const wren = WD.wren, end = homeRoad[last];
+    const welcome = { m: wren, x: end.x + 1.5 * end.nz, y: end.z - 1.5 * end.nx, yaw: Math.atan2(-end.nz, end.nx) };
+    let passMail = null; scene.bundle.visible = false;
+    const light = { x: first.x, y: 0, z: first.z, col: '#ffcc6e', i: 20, reach: 7 };
+    const key = { x: 0, y: 0, z: 0, col: '#c4edff', i: 21, reach: 8 };
+    const rim = { x: 0, y: 0, z: 0, col: '#ffe0aa', i: 12, reach: 7 };
+    const pool = new Vector3(), along = new Vector3(), up = new Vector3(0, 1, 0);
+    let u = 0, lane = 0, goal = 0, running = false, switched = false, back = false, elapsed = 0;
+    let px = first.x, pz = first.z, nx = first.nx, nz = first.nz, radius = 2.2;
+    let warning = 0, hit = 0;
+    const next = () => homeRoad[Math.min(last, r.leg + 1)];
+    const phase = rnd(-.85, .85);
+    const angle = () => (mission?.time || 0) * (.86 + r.leg * .065) + r.leg * 1.71 + phase;
+    const r = {
+      root: scene.root, lamps: [light, key, rim, ...WD.winSpots], lightAt: key,
+      limit: 85, leg: 0, strikes: 0, mail: 0,
+      inspect() { return { leg: r.leg, strikes: r.strikes, mail: r.mail, sweep: Math.sin(angle()), letter: next().letter || 0, blocked: next().blocked || 0 }; },
+      get title() { return (r.leg < 3 ? 'LARKFORD' : r.leg < 6 ? 'NORTH BANK' : 'LAST BRIDGE') + '  /  ' + r.leg + ' OF 9'; },
+      order: () => back ? 'Spotted! Falling back to shelter' :
+        next().blocked ? (next().blocked < 0 ? 'Left washed out. Take the right path' : 'Right washed out. Take the left path') :
+        running ? (switched ? 'Changed course. Hold on to the next shelter' : 'Tap the other side to dodge once') :
+        next().letter ? 'A letter is waiting. Time your run past the light' : 'Watch the light. Tap a side to dash to shelter',
+      down(x, y) {
+        const s = next();
+        const centre = y > H - 65 ? W / 2 : WD.v.toScreen(s.x, groundAt(s.x, s.z) + 1, s.z)[0];
+        return x < centre ? 0 : 1;
+      },
+      key: k => k === 'ArrowLeft' || k === 'a' ? 0 : k === 'ArrowRight' || k === 'd' ? 1 : -1,
+      press(which) {
+        if (back || r.leg === last) return;
+        const dir = which === 0 ? -1 : 1;
+        if (next().blocked === dir) { haptic('warning'); return; }
+        if (running && (switched || goal === dir)) return;
+        if (running && (1 - u) * next().length < KN.dash * Math.abs(dir - r.side) / 2.7) return;
+        switched = running; goal = dir;
+        if (!running) { running = true; elapsed = 0; noise(.14, { vol: .045, from: 500, to: 110 }); }
+        haptic('light');
+      },
+      tick(dt) {
+        if (r.leg === last) return;
+        const to = next();
+        warning = Math.max(0, warning - dt);
+        if (!running) return;
+        // A tap commits the group to the next shelter. A second tap changes
+        // their lane while they run, including a last-second dash for a bag.
+        elapsed += dt;
+        const want = back ? lane : goal;
+        const ahead = back ? -1 : 1;
+        u = clamp(u + ahead * dt * KN.dash / to.length, 0, 1);
+        r.side += clamp(want - r.side, -dt * 2.7, dt * 2.7);
+        if (Math.floor(elapsed / .28) !== Math.floor((elapsed - dt) / .28)) noise(.08, { vol: .03, from: 590, to: 140 });
+        if (back && !u) { running = false; back = false; hit = 0; r.side = lane; return; }
+        if (u < 1 || back) return;
+        r.leg++; running = false; lane = r.side; u = 0; hit = 0;
+        if (to.letter && to.letter * lane > .65) {
+          const i = Math.floor((r.leg - 1) / 3);
+          scene.bags[i].visible = false; r.mail++; contact(i);
+        } else {
+          haptic('medium'); tone(440, { len: .1, vol: .055, wave: 'triangle' });
+          if (r.leg === 3) say('The crossing’s behind us. I can see the river.', HALE, 2.4);
+          if (r.leg === 6) say('The road narrows here. Watch the next light.', HALE, 2.4);
+        }
+      },
+      side: 0,
+      clear() { wren.face.look(null); wren.face.set('smile', 0); wren.userData.rifle.visible = true; },
+      reunion() {
+        // Frame both men where Hale actually finished, on either bank of
+        // the road. Wren is waiting in the lantern light with the mail.
+        const s = homeRoad[last], x = s.x + s.nx * r.side * s.width, z = s.z + s.nz * r.side * s.width;
+        const along = (d, offset, h) => at(x + d * s.nz + offset * s.nx, groundAt(x, z) + h, z - d * s.nx + offset * s.nz);
+        const w = along(1.5, 0, 0), dir = Math.atan2(s.nz, -s.nx);
+        wren.visible = true; wren.userData.rifle.visible = false;
+        wren.rotation.set(0, dir + Math.PI, 0); wren.position.set(w.x, groundAt(w.x, w.z), w.z);
+        wren.face.set('smile', .58); wren.rig.play('idle', { fade: 0 }); wren.rig.upper(null);
+        wren.face.look(gaze.set(x, groundAt(x, z) + 1.59, z));
+        for (const a of party) { a.av = 0; a.m.rig.play('idle', { fade: .1 }); }
+        party[0].yaw = dir;
+        const side = r.side > 0 ? -1 : 1;
+        if (r.mail) {
+          // Hale offers the tied packet. Wren takes it with his near hand.
+          // Use the same reach as Wren's climb, in world coordinates.
+          const give = along(.61, side * .22, 1.19), take = along(.89, side * .22, 1.19);
+          const from = side > 0 ? { handR: give } : { handL: give };
+          const to = side > 0 ? { handL: take } : { handR: take };
+          const b = scene.bundle, h = party[0].m;
+          b.visible = true; b.rotation.y = dir + Math.PI / 2;
+          let t = 0;
+          passMail = dt => {
+            t += dt;
+            const a = sm(.35, 1.75, t), c = sm(2.5, 3.6, t);
+            const d = .38 + .37 * (a + c), pos = along(d, side * .22, 1.19 - .23 * (1 - a) + .11 * c);
+            b.position.set(pos.x, pos.y, pos.z);
+            give.x = pos.x - .14 * s.nz; give.z = pos.z + .14 * s.nx; give.y = pos.y;
+            take.x = pos.x + .14 * s.nz; take.z = pos.z - .14 * s.nx; take.y = pos.y;
+            if (t < 2.5) h.touch(from, { blend: 1 - sm(2.03, 2.5, t), round: 0 });
+            if (t > 1.1) wren.touch(to, { blend: sm(1.1, 2, t), round: 0 });
+          };
+        }
+        key.i = 8; rim.i = 4;
+        const fill = along(.9, side * 1.4, 1.94);
+        Object.assign(light, fill, { col: '#ffddb1', i: 4.8 });
+        return { at: 0, cam: [along(.35, side * 3.92, 1.56), along(.65, side * 4, 1.61), along(2, side * 5.5, 2.3)], look: along(.75, 0, 1.34), time: 5, ease: 'inOut' };
+      },
+      pose(dt) {
+        const from = homeRoad[r.leg], to = next(), v = sm(0, 1, u);
+        nx = lerp(from.nx, to.nx, v); nz = lerp(from.nz, to.nz, v);
+        px = lerp(from.x, to.x, u); pz = lerp(from.z, to.z, u);
+        const width = lerp(from.width, to.width, v);
+        const k = r.side * width, leadX = px + nx * k, leadZ = pz + nz * k;
+        key.x = leadX - nz * 2.5; key.z = leadZ + nx * 2.5; key.y = groundAt(leadX, leadZ) + 3.8;
+        rim.x = leadX + nz * 1.8; rim.z = leadZ - nx * 1.8; rim.y = key.y - .9;
+        for (let i = 0; i < 3; i++) {
+          const d = i === 0 ? 0 : 1.35, f = i === 0 ? 0 : (i === 1 ? -.55 : .55);
+          const x = leadX - nz * d + nx * f, z = leadZ + nx * d + nz * f;
+          stride(party[i], x, groundAt(x, z), z, dt, !running && r.leg !== last);
+        }
+        // Wren walks out to meet the squad on the final stretch. This also
+        // gives his materials the whole approach to appear before the cut.
+        if (r.leg === last - 1 && state === 'play') {
+          if (!wren.visible) {
+            wren.visible = true; wren.userData.rifle.visible = false;
+            wren.rotation.set(0, welcome.yaw, 0); wren.rig.play('idle', { fade: 0 }); wren.rig.upper(null);
+          }
+          const offset = end.width * r.side * sm(0, .9, u);
+          const x = end.x + 1.5 * end.nz + end.nx * offset, z = end.z - 1.5 * end.nx + end.nz * offset;
+          stride(welcome, x, groundAt(x, z), z, dt);
+        }
+        scene.ring.visible = scene.cone.visible = scene.spot.visible = r.leg !== last;
+        if (r.leg === last) {
+          if (!wren.visible) light.i = 0;
+          if (wren.visible) { wren.see(WD.v.cam, 1000); wren.rig.update(dt); passMail?.(dt); }
+          return;
+        }
+        const sweep = Math.sin(angle());
+        const bank = (from.width + to.width) * .5, travel = bank * 1.27;
+        radius = .76 + bank * .45;
+        const x = (from.x + to.x) / 2 + to.nx * sweep * travel;
+        const z = (from.z + to.z) / 2 + to.nz * sweep * travel;
+        const y = groundAt(x, z);
+        pool.set(x, y + .15, z);
+        light.x = x; light.z = z; light.y = y + 1.55;
+        along.set(-to.nx * (3 + sweep * travel), 12, -to.nz * (3 + sweep * travel));
+        scene.cone.position.copy(pool).addScaledVector(along, .5);
+        scene.cone.scale.set(radius, along.length(), radius);
+        scene.cone.quaternion.setFromUnitVectors(up, along.normalize());
+        const slope = Math.atan2(groundAt(x, z + .5) - groundAt(x, z - .5), 1);
+        for (const q of [scene.ring, scene.spot]) {
+          q.position.copy(pool); q.rotation.x = -Math.PI / 2 - slope;
+          q.scale.set(radius, radius, radius);
+        }
+        if (!running || back || state !== 'play') return;
+        // Only the lead runner sets the path. The other two copy it, so
+        // the player never loses to a follower's animation.
+        const distance = Math.hypot(x - leadX, z - leadZ);
+        hit = distance < radius ? hit + dt : 0;
+        if (hit >= .12) {
+          r.strikes++; back = true; warning = 1.65;
+          haptic('warning'); tone(230, { slide: -110, len: .42, wave: 'triangle', vol: .09 });
+          if (r.strikes >= 3) mission.fail('Spotted three times.');
+        }
+      },
+      camera(cam) {
+        const ground = groundAt(px, pz);
+        const k = r.side * 1.3 * gs.prefs.motion;
+        cam.position.set(px - nz * 7.7 + nx * k, ground + 10.6, pz + nx * 7.7 + nz * k);
+        cam.lookAt(px + nz * 4.4, ground + .4, pz - nx * 4.4);
+      },
+      hud(c) {
+        const to = next(), left = to.letter === -1, right = to.letter === 1;
+        for (const side of [-1, 1]) {
+          const x = to.x + to.nx * to.width * side, z = to.z + to.nz * to.width * side;
+          const p = WD.v.toScreen(x, groundAt(x, z) + 1.1, z);
+          const blocked = side === to.blocked, col = blocked ? scarlet : side === to.letter ? brass : mint;
+          const dx = clamp(p[0], 28, W - 28);
+          const py = p[1] - 16;
+          fieldLabel(c, blocked ? 'CLOSED' : side === to.letter ? 'MAIL' : 'DASH', dx, py, col, blocked ? 55 : 46);
+          chevron(c, dx, py + 17, Math.PI / 2, col);
+        }
+        // A moving chevron shows where the light is going. Near the turn,
+        // let the pool pause before announcing its return.
+        const speed = Math.cos(angle());
+        if (!running && Math.abs(speed) > .22) {
+          const [x, y] = WD.v.toScreen(light.x, light.y - 1.35, light.z);
+          chevron(c, x, y, speed < 0 ? Math.PI : 0, brass);
+        }
+        const lead = party[0], p = WD.v.toScreen(lead.x, lead.gy + 2, lead.y);
+        chevron(c, p[0], p[1] - 10, Math.PI / 2, warning ? scarlet : mint);
+        const span = Math.min(W / 2 - 18, 130), gap = (span + 14) / 2;
+        fieldLabel(c, 'LETTERS  ' + r.mail + '/3      SPOTTED  ' + r.strikes + '/3', W / 2, H - 79, warning ? scarlet : ivory);
+        control(c, W / 2 - gap, H - 36, span, to.blocked < 0 ? 'LEFT · CLOSED' : left ? 'LEFT · MAIL' : 'LEFT', to.blocked < 0 ? scarlet : left ? brass : mint, running && goal < 0);
+        control(c, W / 2 + gap, H - 36, span, to.blocked > 0 ? 'RIGHT · CLOSED' : right ? 'RIGHT · MAIL' : 'RIGHT', to.blocked > 0 ? scarlet : right ? brass : mint, running && goal > 0);
+      },
+    };
+    for (const b of scene.bags) b.visible = true;
+    return r;
+  }
+
   function escort() {
     allies = ['Hale', 'Pike', 'Dunn'].map((name, i) => {
       const a = soldier({ look: 'ally', x: BRIDGE.x - 2 + i * 2, y: 44 + i * 3, yaw: Math.PI, fixed: true, ally: true, name });
@@ -2943,76 +3585,76 @@ function make(api) {
       stars: () => [true, allies.every(a => !a.ko), !!cs.oneShot],
     },
     m3: {
-      relay: true, nests: ['chapel'], weather: 'clear', setup() {},
-      intro: () => flyBy(dam, 'The river is rising. Read the gauge lamps and send the warning.'),
+      nests: ['chapel'], weather: 'rain', rescue: flood,
+      intro: () => [
+        { at: 0, cam: [at(158, 20, -178), at(142, 16, -177), at(129, 12, -187)], look: at(134, 10, walkZ), time: 4.4, ease: 'inOut' },
+        { at: .1, say: 'We took Larkford, Wren. But the dam’s gone. Close those gates for my crew.', who: HALE, time: 4.2 },
+      ],
       *script(m) {
         yield m.until(() => state === 'play');
-        m.timer(90, 'The dam overflowed.');
-        yield* sendCode(m, 0, 'West gauge · GLASS then SEND', { ...dam, x: dam.x - 29, y: 14 }, [shortTap]);
-        yield* sendCode(m, 1, 'East gauge · GLASS then SEND', { ...dam, x: dam.x + 29, y: 14 }, [longPulse, shortTap]);
-        yield* sendCode(m, 2, 'Valve house · GLASS then SEND', dam, [slide('up'), longPulse, slide('down')]);
+        m.timer(rescue.limit, 'The spillway flooded.');
+        m.objective('Dry a path across the west span');
+        yield m.until(() => rescue.spans >= 1);
+        m.objective('Guide Pike back from the east bank');
+        yield m.until(() => rescue.spans >= 2);
+        m.objective('Bring the last runner across');
+        yield m.until(() => rescue.saved === 3);
         m.timer(null);
-        outro(flyBy(dam, 'The sluices are open. The valley is safe, Wren.'));
+        outro([
+          { at: 0, cam: [at(146, 10, -192), at(153, 12, -190), at(148, 23, -175)], look: at(153, 10, walkZ), time: 4, ease: 'out' },
+          { at: .1, say: 'All three clear. Tell the driver we’ll meet him on the line.', who: HALE, time: 3.8 },
+        ]);
         yield m.until(() => outroDone);
       },
-      stars: () => [true, misses === 0, mission.time < 45],
+      stars: () => [true, rescue.slips === 0, rescue.pairs >= 2],
     },
     m4: {
-      relay: true, nests: ['ridge'], weather: 'clear', setup() {},
-      intro: () => flyBy(crossing, 'Watch the railway. The last relief train is coming through.'),
+      nests: ['ridge'], weather: 'clear', rescue: railway,
+      intro: () => [
+        { at: 0, cam: [at(-76, 9, -34), at(-100, 18, -17), at(-143, 15, -25)], look: tt => at(-80 - tt * 15, 7, RAILZ), time: 4.6, ease: 'inOut' },
+        { at: .1, say: 'Three stops before the flood. Line the van up between the lamps at each one.', who: 'DRIVER', time: 4.4 },
+      ],
       *script(m) {
         yield m.until(() => state === 'play');
-        m.timer(110, 'The last train has gone.');
-        yield* sendCode(m, 0, 'Crossing · GLASS then SEND', crossing, [longPulse]);
-        let caught = false;
-        while (!caught) {
-          trains++;
-          train.x = -105; train.speed = 9; train.on = true;
-          caught = yield* sendCode(m, 1, 'Track the van · SEND', { x: train.x + TRAIN.W1, y: RAILH + 3, z: RAILZ }, null, true);
-          if (!caught) {
-            train.on = false; glass = false;
-            m.objective('Van missed. Watch for the next train'); yield m.wait(2);
-          }
+        m.timer(rescue.limit, 'The relief train ran out of time.');
+        for (let i = 0; i < platforms.length; i++) {
+          m.objective('Stop at ' + platforms[i].name);
+          yield m.until(() => rescue.boarded > i);
         }
-        train.speed = 4; m.flag('waitingAtMill');
-        yield* sendCode(m, 2, 'Signal the mill · SEND', { x: MILL.x, y: WD.millDeck + 4, z: MILL.z }, [shortTap, longPulse, shortTap]);
         m.timer(null);
-        outro([{ at: 0, cam: [{ x: train.x - 30, y: 17, z: RAILZ + 25 }, { x: train.x + 8, y: 12, z: RAILZ + 16 }], look: () => ({ x: train.x + TRAIN.W1, y: RAILH + 3, z: RAILZ }), time: 4.4 },
-          { at: .2, say: 'Clear track all the way to Larkford.', who: OAKE, time: 4 }]);
+        train.speed = 12;
+        outro([
+          { at: 0, cam: [at(129, 10, -30), at(146, 13, -15), at(159, 18, -18)], look: () => at(train.x - 7, RAILH + 3, RAILZ), time: 4.8, ease: 'inOut' },
+          { at: .1, say: 'Mara’s got her scarf back. Now bring Hale home, Wren. He’s on the old road.', who: 'DRIVER', time: 4.6 },
+        ]);
         yield m.until(() => outroDone);
       },
-      stars: () => [true, trains === 1, misses === 0],
+      stars: () => [true, !rescue.overshot, rescue.exact === 3],
     },
     m5: {
-      relay: true, nests: ['chapel', 'mill2'], weather: 'rain', setup: escort,
-      intro: () => flyBy({ x: BRIDGE.x, y: 5, z: 0 }, 'Guide Hale over the bridge. Send a clear signal at each stop.'),
+      nests: ['chapel'], weather: 'rain', rescue: homeward,
+      intro: () => [
+        { at: 0, cam: [at(52, 24, 18), at(57, 25, -42), at(31, 18, -77), at(3, 10, -84)], look: tt => at(40 - tt * 5.4, 6, -10 - tt * 11.6), time: 6, ease: 'inOut' },
+        { at: .1, say: 'One more trip across the bridge, Wren. This time we’re coming home.', who: HALE, time: 3.1 },
+        { at: 3.4, say: 'Three letters on the road. Keep to the shadows.', who: HALE, time: 2.4 },
+      ],
       *script(m) {
         yield m.until(() => state === 'play');
-        m.timer(135, 'The valley went dark.');
-        const stops = [{ x: BRIDGE.x, y: WD.deckY(0) + 2, z: 0 }, crossing, square];
-        for (let i = 0; i < stops.length; i++) {
-          if (i === 2 && nestId !== 'mill2') {
-            m.flag('relocate');
-            m.objective('Tap MOVE to reach the windmill');
-            yield m.until(() => nestId === 'mill2' && !move);
-          }
-          const code = i === 2 ? [longPulse, slide('up'), shortTap] : [slide(i ? 'down' : 'up')];
-          yield* sendCode(m, i, ['Bridge · GLASS then SEND', 'Crossing · SEND', 'Square · GLASS then SEND'][i], stops[i], code);
-          allyGo = i + 1;
-          const o = m.objective('Escort Hale');
-          yield m.until(() => {
-            const waiting = allies.filter(a => !a.done && a.atLeg !== allyGo), lead = waiting[0];
-            o.at = lead;
-            guiding = !!lead && inGlass({ x: lead.x, y: lead.gy + 2.2, z: lead.y });
-            o.text = (guiding ? 'Guiding Hale · ' : 'Track in GLASS · ') + (3 - waiting.length) + '/3 safe';
-            return !waiting.length;
-          });
-        }
+        m.timer(rescue.limit, 'Daylight caught the squad.');
+        m.objective('Leave Larkford');
+        yield m.until(() => rescue.leg >= 3);
+        m.objective('Reach the bridge');
+        yield m.until(() => rescue.leg >= 6);
+        m.objective('Cross to the south bank');
+        yield m.until(() => rescue.leg === homeRoad.length - 1);
         m.timer(null);
-        outro(flyBy(square, 'All three are home. Your watch is over, Wren.'));
+        outro([
+          rescue.reunion(),
+          { at: .15, say: rescue.mail === 3 ? 'All three, safe and dry. Give Mara hers for me, Wren.' : rescue.mail ? 'Here’s what I could save. Tell Mara we made it, Wren.' : 'We made it to the south bank. Get some rest, Wren. Your watch is over.', who: HALE, time: 4.6 },
+        ]);
         yield m.until(() => outroDone);
       },
-      stars: () => [true, misses === 0, mission.time < 75],
+      stars: () => [true, !rescue.strikes, rescue.mail === 3],
     },
   };
   let allyGo = 0, mgOn = false; const temps = [];
@@ -3378,7 +4020,7 @@ function make(api) {
         a.crouch = (mgOn && a.y < 16) || leg > allyGo;
         if (!a.crouch) {
           const dx = x + (i - 1) * 1.45 - a.x, dz = z + i * 1.3 - a.y, distance = Math.hypot(dx, dz);
-          speed = guiding ? 5.6 : leg === 3 ? 4.6 : 3.2;
+          speed = leg === 3 ? 4.6 : 3.2;
           const step = Math.min(1, speed * dt / (distance || 1));
           a.x += dx * step; a.y += dz * step;
           a.yaw = turnTo(a.yaw, Math.atan2(dx, dz), dt * 6);
@@ -3446,7 +4088,7 @@ function make(api) {
       aud.k = 0;
       const w = clamp(Math.abs(wind.x) / 6, 0, 1.4), high = clamp((e.y - WD.land.height(e.x, e.z)) / 12, 0, 1), rv = clamp(1 - Math.abs(e.z - RIVER(e.x)) / 110, 0, 1);
       aud.wind.set({ vol: .006 + .012 * w + .006 * high + .01 * rain.amount, from: 380 + 240 * w + 200 * high }, .6);
-      aud.river.set({ vol: .016 * rv * rv, from: 520 + 300 * rv }, .8);
+      aud.river.set({ vol: mid === 'm3' ? .055 : .016 * rv * rv, from: 520 + 300 * rv }, .8);
       aud.rain.set({ vol: .024 * rain.amount, from: 2600 + 1200 * rain.amount }, 1);
       aud.leaves.set({ vol: (.003 + .004 * w) * (1 - rain.amount) }, .8);
     }
@@ -3510,7 +4152,8 @@ function make(api) {
     // a helmet that pops off on a head shot
     WD.helmets ||= Array.from({ length: 4 }, () => { const m = folk('grey')[0].gear.hat.loose(); m.visible = false; WD.v.scene.add(m); return { m, vx: 0, vy: 0, vz: 0, life: 0 }; });   // (loose copies of the riflemen's own)
     mid = id; const def = missions[id];
-    relay = null; misses = trains = 0; guiding = false;
+    if (rescue) { rescue.root.visible = false; rescue.clear?.(false); }
+    rescue = null; WD.lake.mesh.position.y = 0;
     later.length = 0; marrSays = []; mgNest = null;
     arrivedT = boltT = gunLow = beat = beatT = 0;
     WD.bell.rotation.z = 0; WD.v.hurt = 0;
@@ -3532,7 +4175,20 @@ function make(api) {
     squadTarget = null; foeAim = null; allyGo = 0; mgOn = false;
     mood(id); mistT = 0; mistK = 1; lensDrops = []; WD.v.clearDecals();
     rain.set(def.weather === 'rain' ? 'storm' : 'clear', def.weather === 'rain' ? .75 : 0);
-    def.setup();
+    def.setup?.();
+    train = { on: id === 'm1', x: -420, speed: 30, next: 26, final: false };
+    if (WD.train) WD.train.visible = false;
+    // The first view of a rescue is its actual stage. The phone gets a
+    // chance to prepare the visible actors, water and lamps during the brief.
+    vistas[0] = valleyViews()[0];
+    if (def.rescue) {
+      rescue = def.rescue();
+      rescue.root.visible = true;
+      rescue.pose(1e-4);
+      vistas[0] = id === 'm3' ? { label: 'SPILLWAY', x: STREAMX, z: walkZ, radius: 41, height: 16, tilt: .46, angle: .08 }
+        : id === 'm4' ? { label: 'WEST LINE', x: vanX() + 4, z: RAILZ, radius: 21, height: 12, tilt: .58, angle: -.62 }
+        : { label: 'OLD ROAD', x: 12, z: -74, radius: 18, height: 16, tilt: .89, angle: -2.45 };
+    }
     for (const [i, l] of WD.letters.entries()) {
       const p = WD.letterSpots[id]?.[i];
       l.visible = !!p && !camp.picked(id, i);
@@ -3547,8 +4203,6 @@ function make(api) {
     noises = new Noises(); guard = null; metMarr = false;
     cut = new Cutscene(def.intro(), { bars: .14 }); state = 'intro';
     for (const s of men) { s.m.updateMatrixWorld(true); s.m.rig.update(0, { speed: 0 }); }
-    train = { on: id === 'm1', x: -420, speed: 30, next: 26, final: false };
-    if (WD.train) WD.train.visible = false;
     bell = { ring: 0, next: id === 'm2' ? 14 : 1e9, shotT: -1e9, told: false, tip: false };
     wind = { x: id === 'm1' ? 2.5 : -4, z: 0, base: id === 'm1' ? 2.5 : -4 };
     built = true;
@@ -3831,6 +4485,7 @@ function make(api) {
   function rehearse() {
     const dt = 1e-4, e = nestEye(nest);
     valley(dt, dt); qte.update(dt);
+    if (rescue) { rescue.pose(dt); return; }
     for (frame = 1; frame <= 3; frame++) { updateMen(dt); updateAllies(dt); trainUpdate(dt); }   // (three: a soldier far off is posed every third frame)
     // what a frame of play asks about them: who the nest can reach, a way round on foot, the commander's sums
     for (const s of men) shootable(e, s);
@@ -3873,8 +4528,12 @@ function make(api) {
   const fmtT = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 
   return {
+    // The WebGL shadow pass keeps a depth material per cutout and holds
+    // this valley's 2 MiB leaf atlas through it. A cached valley can draw
+    // the same material again. Its texture belongs to the valley.
+    dispose() { WD?.leaves?.dispose(); },
     inspect() {
-      return { state, yaw: look.yaw, sceneReady: built, enter: state === 'brief' && briefGo ? { ...briefGo } : null };
+      return { state, chapter: sel, rescue: rescue?.inspect(), yaw: look.yaw, sceneReady: built, enter: state === 'brief' && briefGo ? { ...briefGo } : null };
     },
     reset() {
       audioDown(); theme?.stop();
@@ -3939,19 +4598,29 @@ function make(api) {
       timers.update(dt);
       valley(dtReal, dt);
       if (state === 'intro' || state === 'outro') {
-        cut.update(dt); audioTick(dt);
+        cut.update(dt); if (!rescue) audioTick(dt);
         if (state === 'intro' && cut.done) { state = 'play'; meetMarr(); marrOnAir(); const s = cut.shot; if (s?.look) { const dx = s.look.x - s.x, dy = s.look.y - s.y, dz = s.look.z - s.z; look.yaw = Math.atan2(-dx, -dz); look.pitch = clamp(Math.atan2(dy, Math.hypot(dx, dz)), -.5, .35); } }
+        if (rescue) {
+          rescueTick(dt);
+          if (state === 'outro') { mission.update(dt); if (outroDone) finish(true); }
+          return;
+        }
         updateMen(dt); updateAllies(dt); physTick(dt); WD.dust.update(dt); WD.sparks.update(dt); WD.smoke.update(dt); WD.steam.update(dt); WD.trail.update(dt);
         if (state === 'outro') { mission.update(dt); trainUpdate(dt); if (mid === 'm1' && train.final) rideTrain(dt); }
         if (outroDone && state === 'outro') finish(true);
         return;
       }
-      if (state === 'fail' || state === 'won') { endT -= dtReal; updateMen(dt); physTick(dt); WD.dust.update(dt); WD.sparks.update(dt); WD.smoke.update(dt); if (endT <= 0 && state) { const s0 = state; state = 'done'; if (s0) api.over(); } return; }
+      if (state === 'fail' || state === 'won') {
+        endT -= dtReal;
+        if (rescue) rescue.pose(dt);
+        else { updateMen(dt); physTick(dt); WD.dust.update(dt); WD.sparks.update(dt); WD.smoke.update(dt); }
+        if (endT <= 0) { state = 'done'; api.over(); }
+        return;
+      }
       if (state !== 'play') return;
 
-      // climbing the belfry (mission 2 start)
+      if (rescue) { rescueTick(dt); return; }
       if (qteKind === 'train' && !qte.active) qteKind = null;
-      tuneRelay(dt);
 
       mission.update(dt);
       gun.update(dt); me.update(dt); for (const h of hits) h.life -= dtReal; hits = hits.filter(h => h.life > 0);
@@ -3977,7 +4646,7 @@ function make(api) {
       }
       // the commander decides about once a second: his brain on one frame, his look ahead a quarter of a second on
       // (the two in one frame made it the longest of a quiet minute)
-      if (!onRelay()) { if (frame % 30 === 0) command(0); else if (frame % 30 === 15) command(1); }
+      if (frame % 30 === 0) command(0); else if (frame % 30 === 15) command(1);
       if (spotting && nest && (scoped || glass) && !masked()) heat = Math.min(1.2, heat + dt * .03 * (1 + favourOf(nestId)));
       if (squad.alerted) {
         const tgt = squadTarget || (nest ? { x: nest.x + (1 - heat) * 40, y: nest.z + (1 - heat) * 30 } : { x: 0, y: 0 });
@@ -4004,7 +4673,7 @@ function make(api) {
       else if (h.life > 0) { h.life -= dt; h.vy -= 12 * dt; h.m.position.x += h.vx * dt; h.m.position.y += h.vy * dt; h.m.position.z += h.vz * dt; h.m.rotation.x += h.spin * dt; const g = WD.land.height(h.m.position.x, h.m.position.z); if (h.m.position.y < g + .07) { h.m.position.y = g + .07; h.vy = Math.abs(h.vy) * .35; h.vx *= .5; h.vz *= .5; h.spin *= .5; } if (h.life <= 0) h.m.visible = false; }
       WD.dust.update(dt); WD.sparks.update(dt); WD.smoke.update(dt); WD.steam.update(dt); WD.trail.update(dt);
       // tagging with the glasses
-      if (glass && !onRelay()) {
+      if (glass) {
         // the man nearest the middle of the view that the glasses really show (not one behind a wall or over a rise)
         const eye = WD.v.cam.position; let best = null, bd = .05; const near = [];
         for (const s of men) { if (s.ko || s.tagged || s.inside) continue; const a = Math.abs(angDiff(look.yaw, Math.atan2(-(s.x - eye.x), -(s.y - eye.z)))), p = Math.abs(look.pitch - Math.atan2(s.gy + 1 - eye.y, Math.hypot(s.x - eye.x, s.y - eye.z))); const d = Math.hypot(a, p); if (d < bd) near.push([d, s]); }
@@ -4041,7 +4710,7 @@ function make(api) {
         }
       }
       arrivedT = Math.max(0, arrivedT - dt);
-      if (nest && !move && !onRelay()) favour[nestId] = (favour[nestId] || 0) + dt;
+      if (nest && !move) favour[nestId] = (favour[nestId] || 0) + dt;
       // losing
       if (me.dead || me.hp <= 0) mission.fail('Wren is down.');
       if (mission.failed && state === 'play') finish(false);
@@ -4076,8 +4745,10 @@ function make(api) {
           cam.position.set(q.x + Math.sin(a) * radius, height, q.z + Math.cos(a) * radius);
           cam.lookAt(q.x, height - q.tilt * q.radius, q.z);
         }
-      } else if ((state === 'intro' || state === 'outro') && cut?.shot) {
+      } else if ((state === 'intro' || state === 'outro' || rescue && state === 'won') && cut?.shot) {
         const s = cut.shot; cam.position.set(s.x, s.y, s.z); if (s.look) cam.lookAt(s.look.x, s.look.y, s.look.z);
+      } else if (rescue) {
+        rescue.camera(cam);
       } else if (move) {
         const c_ = (move.now || tripAt(move)).cam; cam.position.set(...c_.p); cam.lookAt(...c_.l);
       } else if (bulletCam && bulletCam.hold <= 0 && !bulletCam.b.dead) {
@@ -4097,7 +4768,7 @@ function make(api) {
         cam.position.set(e.x, y, e.z);
         const d = dirOf(look.yaw + sy, look.pitch + sp + kick, tmpV);
         cam.lookAt(e.x + d.x, y + d.y, e.z + d.z);
-        gunVis = !onRelay() && !scoped && !glass && state === 'play';
+        gunVis = !scoped && !glass && state === 'play';
       }
       WD.gun.visible = gunVis;
       if (gunVis) {
@@ -4137,6 +4808,9 @@ function make(api) {
         S[0].col = winLit ? '#ffc48a' : '#d8e7fa';
         S[0].i = winLit ? STAGE[0] : 1.8;
         v.placeLamps(winLit ? L : S, w.x, w.y + 1.5, w.z);
+      } else if (rescue?.lamps && (state !== 'brief' || !vista)) {
+        const p = rescue.lightAt;
+        v.placeLamps(rescue.lamps, p.x, p.y, p.z);
       } else if (winLit && frame % 5 === 0) {
         cam.getWorldDirection(tmpA); const d = clamp(tmpA.y < -.01 ? (cam.position.y - VILLAGE_Y) / -tmpA.y : 160, 6, 420) - 5;   // (a little short of it: the walls facing you first)
         const b = WD.belfryLamp, bx = b.x - cam.position.x, by = b.y - cam.position.y, bz = b.z - cam.position.z;
@@ -4164,16 +4838,17 @@ function make(api) {
       }
       if ((state === 'intro' || state === 'outro') && cut) { cut.skip(); return; }
       if (state !== 'play') return;
+      if (rescue) { postOrder(id, x, y); return; }
       if (move) { if (move.kind === 'zip') { zip.t = 1; zip.riding = false; zip.done = true; move.t = Math.max(move.t, 1); move.land = 1.5; } else move.t = Math.max(move.t, move.dur - .35); return; }
       if (qte.active) { qte.down(x, y); ptr.set(id, { x, y, sx: x, sy: y, role: 'qte' }); return; }
       if (bulletCam) { bulletCam = null; WD.bullet.visible = false; return; }
-      if (inBtn(BTN.fire, x, y)) { if (onRelay()) transmit(); else fire(); ptr.set(id, { role: 'fire', x, y }); return; }
-      if (!onRelay() && inBtn(BTN.scope, x, y)) { toggleScope(); ptr.set(id, { role: 'btn', x, y }); return; }
+      if (inBtn(BTN.fire, x, y)) { fire(); ptr.set(id, { role: 'fire', x, y }); return; }
+      if (inBtn(BTN.scope, x, y)) { toggleScope(); ptr.set(id, { role: 'btn', x, y }); return; }
       if (inBtn(BTN.left, x, y)) { if (scoped) { breath.held = true; ptr.set(id, { role: 'breath', x, y }); } else { toggleGlass(); ptr.set(id, { role: 'btn', x, y }); } return; }
       if (!move && nextNest() && inBtn(BTN.move, x, y)) { startMove(nextNest()); ptr.set(id, { role: 'btn', x, y }); return; }
       if (scoped && onZoomArc(x, y)) { ptrZoom = true; zoomFrom(x, y); ptr.set(id, { role: 'zoom', x, y }); return; }
       const aims = [...ptr.values()].filter(p => p.role === 'aim');
-      if (!onRelay() && aims.length === 1) { const a = aims[0]; a.role = 'pinch'; pinch = { d: Math.max(.01, Math.hypot(x - a.x, y - a.y)), zoom, a, b: null }; const p = { x, y, sx: x, sy: y, role: 'pinch' }; pinch.b = p; ptr.set(id, p); return; }
+      if (aims.length === 1) { const a = aims[0]; a.role = 'pinch'; pinch = { d: Math.max(.01, Math.hypot(x - a.x, y - a.y)), zoom, a, b: null }; const p = { x, y, sx: x, sy: y, role: 'pinch' }; pinch.b = p; ptr.set(id, p); return; }
       ptr.set(id, { x, y, sx: x, sy: y, role: 'aim', t: 0 });
     },
     move(x, y, pressed, id) {
@@ -4188,6 +4863,10 @@ function make(api) {
         return;
       }
       if (!pressed) return; const p = ptr.get(id); if (!p) return;
+      if (rescue) {
+        if (mid === 'm3' && Math.abs(x - p.x) > 8) { p.order = rescue.down(x, y); p.x = x; }
+        return;
+      }
       if (p.role === 'qte') { qte.move(x, y); return; }
       if (p.role === 'zoom') { zoomFrom(x, y); p.x = x; p.y = y; return; }
       if (p.role === 'aim') {
@@ -4221,6 +4900,7 @@ function make(api) {
       if (p?.role === 'pinch') { pinch = null; for (const q of ptr.values()) if (q.role === 'pinch') q.role = 'aim'; }
     },
     key(k, isDown) {
+      if (rescue && state === 'play') { if (!isDown) ptr.delete(k); else if (!ptr.has(k)) postOrder(k, 0, 0, k); return; }
       keys[k] = isDown; if (!isDown) { if (k === 'Shift') breath.held = false; if (k === ' ' || k === 'Enter') qte.up(0, 0); return; }
       if (state === 'brief' && (k === 'Enter' || k === ' ')) return go();
       if ((state === 'intro' || state === 'outro') && cut) return cut.skip();
@@ -4230,8 +4910,8 @@ function make(api) {
         else if (k === 'ArrowUp' || k === 'ArrowDown') { qte.down(0, 0); qte.move(0, k === 'ArrowUp' ? -60 : 60); }
         return;
       }
-      if (k === ' ' || k === 'f') { if (onRelay()) transmit(); else fire(); }
-      if (!onRelay() && (k === 'z' || k === 'e')) toggleScope();
+      if (k === ' ' || k === 'f') { fire(); }
+      if (k === 'z' || k === 'e') toggleScope();
       if (k === 'b' || k === 'q') toggleGlass();
       if (k === 'Shift') breath.held = true;
       if (k === 'm' && nextNest()) startMove(nextNest());
@@ -4281,8 +4961,6 @@ function make(api) {
     if (!train.on) { train.next -= dt; if (train.next <= 0 && mid === 'm1') { train.on = true; train.x = -420; train.speed = 30; tone(520, { len: .9, wave: 'triangle', vol: .05 }); tone(620, { len: .9, wave: 'triangle', vol: .04, at: .1 }); } WD.train.visible = false; return; }
     WD.train.visible = true;
     if (train.final && qteKind !== 'train' && train.x > -150) train.speed = Math.max(4, train.speed - dt * 2);
-    // The relief train waits just beyond the viaduct for the final signal.
-    if (mission.flags.waitingAtMill && train.x > STREAMX + 32 && state === 'play') return;
     train.x += train.speed * dt;
     // she chuffs: four beats of exhaust to each turn of the driving wheels. At speed the beats run together into a plume that pours from
     // the chimney and lies back over the train, white steam with the coal's grey through it, rolling and spreading as it thins; at a crawl
@@ -4300,11 +4978,11 @@ function make(api) {
     if (train.x > 420) { train.on = false; train.next = 34; }
   }
   function finish(won) {
-    relay = null; qte.cancel(); qteKind = null;
+    qte.cancel(); qteKind = null;
     ptr.clear(); keys = {}; pinch = null; scoped = glass = ptrZoom = breath.held = false;
     move = zip = bulletCam = null; WD.trolley.visible = WD.bullet.visible = false;
     if (!won) WD.wren.visible = false;
-    if (!onRelay()) {
+    if (!rescue) {
       boss.result(won); rifleman.result(won); for (const s of men) endMind(s);
       const line = marr.result(won); if (line) say(line, MARR, 2.4, true);
     }
@@ -4334,7 +5012,7 @@ function make(api) {
   // (in two parts: what he remembers of you is looked up and written down on the Begin tap, his lines are timed from the first frame of play)
   function meetMarr() {
     if (warming) return;
-    if (metMarr || onRelay()) return; metMarr = true;
+    if (metMarr || rescue) return; metMarr = true;
     const hello = marr.met(); guard = marr.counter(boss.skill);
     marrSays = [];
     if (hello) marrSays.push([3.2, hello]);
@@ -4350,7 +5028,7 @@ function make(api) {
     closePortrait(); pendingGo = false; vistaDrag = null;
     if (!built) begin(sel);   // (the mission stands ready behind the file: it was set up, and rehearsed, when the file was opened; one picked since is made while the file is read)
     built = false; state = 'intro'; audioUp(); haptic('medium'); sounds.click?.();
-    meetMarr(); quietT = t - lastShotT; if (!onRelay()) { command(0); command(1); } audioTick(1e-4);
+    meetMarr(); quietT = t - lastShotT; if (!rescue) { command(0); command(1); } audioTick(1e-4);
     for (const wave of /** @type {OscillatorType[]} */ (['sine', 'triangle', 'square', 'sawtooth'])) tone(440, { len: .02, wave, vol: 0 });
   }
   function briefTap(x, y) {
@@ -4396,6 +5074,7 @@ function make(api) {
       if (fd > 0) { c.fillStyle = `rgba(11,11,10,${fd})`; c.fillRect(0, 0, W, H); }
       return;
     }
+    if (rescue) return rescueHud(c);
     if (arrivedT > 0) { c.save(); c.globalAlpha = arrivedT * 2; c.fillStyle = '#0b0b0a'; c.fillRect(0, 0, W, H); c.restore(); }
     if (bulletCam) { c.fillStyle = '#0006'; c.fillRect(0, 0, W, H * .06); c.fillRect(0, H * .94, W, H * .06); const b = bulletCam.b; const d = Math.hypot(b.x - bulletCam.from.x, b.z - bulletCam.from.z); c.font = mono(13, 700); c.fillStyle = brass; c.textAlign = 'center'; c.fillText(Math.round(d) + ' m', W / 2, H * .94 - 8); koPops(c); return; }
     const sc = scoped, gl = glass;
@@ -4414,11 +5093,7 @@ function make(api) {
     // hit direction arrows
     for (const h of hits) { const a = h.angle - Math.PI / 2; c.save(); c.translate(W / 2 + Math.cos(a) * 70, H / 2 + Math.sin(a) * 70); c.rotate(a + Math.PI / 2); c.globalAlpha = clamp(h.life, 0, 1); c.fillStyle = red; c.beginPath(); c.moveTo(0, -14); c.lineTo(9, 4); c.lineTo(-9, 4); c.fill(); c.restore(); }
     const slipB = objectiveSlip(c, ink, paper, red, sc || gl);
-    if (onRelay()) {
-      c.save(); c.fillStyle = '#101c20ec'; roundRect(c, W - 76, 12, 66, 24, 5); c.fill();
-      c.fillStyle = mission.clock?.left < 15 ? '#ff8f76' : '#fff4d7'; c.font = mono(12, 700);
-      c.textAlign = 'center'; c.fillText(fmtT(mission.clock?.left ?? 0), W - 43, 28); c.restore();
-    } else { windGauge(c, brass); heatBar(c, ink, paper, red); }
+    windGauge(c, brass); heatBar(c, ink, paper, red);
     if (!qte.active) buttons(c, brass, red);
     // radio lines and hints sit at the top, under the orders, clear of the view and the scope
     radioTop(c, lineFx || (coverMsg && op && !op.ko && op.sending && !masked() && mid === 'm1' ? { text: coverMsg, hint: true } : null), brass, Math.max(slipB, 58) + 5, sc || gl);
@@ -4485,14 +5160,9 @@ function make(api) {
     const ax = at.x, ay = at.m ? at.gy + 2.2 : at.y, az = at.m ? at.y : at.z;
     if (at.ko) return bottom;
     const [sx, sy, sz] = WD.v.toScreen(ax, ay, az);
-    const col = onRelay() ? '#ffe6a4' : red;
+    const col = red;
     c.save(); c.shadowColor = '#000'; c.shadowBlur = 3;
     if (sz < 1 && sx > 10 && sx < W - 10 && sy > bottom + 10 && sy < H - 30) {
-      if (relay && relay.lock < 1) {
-        const pulse = (t * 1.2) % 1;
-        c.globalAlpha = (1 - pulse) * .8; c.strokeStyle = col; c.lineWidth = 1.5;
-        c.beginPath(); c.arc(sx, sy, 10 + pulse * 13, 0, TAU); c.stroke(); c.globalAlpha = 1;
-      }
       c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.moveTo(sx, sy - 8); c.lineTo(sx + 6, sy); c.lineTo(sx, sy + 8); c.lineTo(sx - 6, sy); c.closePath(); c.stroke();
     } else {
       const e = WD.v.cam.position, dx = ax - e.x, dz = az - e.z;
@@ -4639,12 +5309,8 @@ function make(api) {
     c.strokeStyle = '#ffffff55'; c.lineWidth = 1; c.beginPath(); c.moveTo(W / 2 - r * 1.3, cy); c.lineTo(W / 2 + r * 1.3, cy); c.stroke();
     for (let i = -5; i <= 5; i++) { c.beginPath(); c.moveTo(W / 2 + i * r * .2, cy - (i % 5 ? 3 : 7)); c.lineTo(W / 2 + i * r * .2, cy); c.stroke(); }
     if (tagT) { c.strokeStyle = brass; c.lineWidth = 3; c.beginPath(); c.arc(W / 2, cy, 16, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(tagT.t / .45, 0, 1)); c.stroke(); }
-    if (relay || guiding) {
-      c.strokeStyle = '#80e6b1'; c.lineWidth = 3; c.beginPath(); c.arc(W / 2, cy, 17, -Math.PI / 2, -Math.PI / 2 + TAU * (guiding ? 1 : relay.lock)); c.stroke();
-    }
     c.fillStyle = brass; c.font = mono(9, 700); c.textAlign = 'center';
-    const hint = relay ? (relay.lock >= 1 ? 'TAP SEND' : 'CENTRE THE DIAMOND') : guiding ? 'SQUAD RUNNING' : '';
-    c.fillText(onRelay() ? hint : 'HOLD ON A SOLDIER TO TAG', W / 2, cy + r + 16);
+    c.fillText('HOLD ON A SOLDIER TO TAG', W / 2, cy + r + 16);
     c.restore();
   }
   function tags(c, brass, red) {
@@ -4704,17 +5370,12 @@ function make(api) {
       c.fillStyle = on ? '#2b2a26' : '#f2ead6'; c.font = `800 ${Math.round(b.r * .32)}px Rubik, sans-serif`; c.textAlign = 'center'; c.fillText(label, 0, b.r * .12);
       c.restore();
     };
-    if (onRelay()) {
-      disc(BTN.left, glass ? 'BACK' : 'GLASS', glass);
-      if (relay) disc(BTN.fire, 'SEND', relay.lock >= 1, relay.lock);
-    } else {
-      const ready = !gun.reloading && boltT <= 0 && gun.ammo > 0;
-      disc(BTN.fire, 'FIRE', ready, gun.reloading ? gun.reloading : null);
-      if (!scoped) { c.font = mono(8, 700); c.textAlign = 'center'; c.fillStyle = brass; c.fillText('●'.repeat(gun.ammo) + '○'.repeat(gun.mag - gun.ammo), BTN.fire.x, BTN.fire.y + BTN.fire.r + 12); }
-      disc(BTN.scope, scoped ? 'BACK' : 'SCOPE', scoped);
-      if (scoped) disc(BTN.left, 'BREATH', breath.held && breath.v > 0, breath.v);
-      else disc(BTN.left, glass ? 'BACK' : 'GLASS', glass);
-    }
+    const ready = !gun.reloading && boltT <= 0 && gun.ammo > 0;
+    disc(BTN.fire, 'FIRE', ready, gun.reloading ? gun.reloading : null);
+    if (!scoped) { c.font = mono(8, 700); c.textAlign = 'center'; c.fillStyle = brass; c.fillText('●'.repeat(gun.ammo) + '○'.repeat(gun.mag - gun.ammo), BTN.fire.x, BTN.fire.y + BTN.fire.r + 12); }
+    disc(BTN.scope, scoped ? 'BACK' : 'SCOPE', scoped);
+    if (scoped) disc(BTN.left, 'BREATH', breath.held && breath.v > 0, breath.v);
+    else disc(BTN.left, glass ? 'BACK' : 'GLASS', glass);
     const nn = nextNest();
     if (nn && !move) {
       const b = BTN.move, hot = located || mortar;
@@ -4733,7 +5394,7 @@ function make(api) {
     const label = p.kind === 'tap' ? 'TAP' : p.kind === 'hold' ? 'HOLD' : p.kind === 'mash' ? 'TAP!' : p.dir === 'up' ? '▲ SWIPE' : p.dir === 'down' ? '▼ SWIPE' : 'SWIPE';
     c.fillText(label, x, y + 4);
     if (p.kind === 'hold') { c.strokeStyle = '#9fd070'; c.lineWidth = 4; c.beginPath(); c.arc(x, y, 24, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(p.held / p.hold, 0, 1)); c.stroke(); }
-    c.font = mono(9, 700); c.fillStyle = brass; c.fillText(qteKind === 'relay' ? 'REPEAT THE SIGNAL' : 'JUMP FOR THE TRAIN', x, y - 52 - 40 * k);
+    c.font = mono(9, 700); c.fillStyle = brass; c.fillText('JUMP FOR THE TRAIN', x, y - 52 - 40 * k);
     c.restore();
   }
   function dossier(c) {
@@ -4772,7 +5433,7 @@ function make(api) {
       }
       c.fillStyle = '#0e1a21bd'; roundRect(c, x, info - 11, w, 16, 3); c.fill();
       c.fillStyle = gold; c.font = mono(9, 700);
-      c.fillText(vistas[vista].label + ' / ' + ({ m1: 'DAWN', m2: 'DUSK', m3: 'DAY', m4: 'NIGHT', m5: 'STORM' })[sel], x + 5, info, w - 93);
+      c.fillText(vistas[vista].label + ' / ' + ({ m1: 'DAWN', m2: 'DUSK', m3: 'STORM', m4: 'NIGHT', m5: 'NIGHT' })[sel], x + 5, info, w - 93);
       albumTab = { x: W - x - 85, y: info - 21, w: 85, h: 35 };
       roundRect(c, albumTab.x, info - 13, 85, 20, 4); c.fill();
       c.textAlign = 'right'; c.fillStyle = dark;
@@ -4812,16 +5473,18 @@ function make(api) {
     c.textAlign = 'left'; c.fillStyle = white; c.font = '700 13px Rubik, sans-serif';
     c.fillText(chosen.name, x + 10, y + row / 2 + 3, w - 102);
     c.textAlign = 'right'; c.font = mono(9, 700); c.fillStyle = gold;
-    c.fillText(camp.collected(sel) ? (page < 0 ? 'READ MAIL ›' : 'MAIL 0' + (page + 1) + ' ›') : (missions[sel].relay ? '0/3 SIGNALS' : '0/3 LETTERS'), W - x - 9, y + row / 2 + 2);
+    c.fillText(camp.collected(sel) ? (page < 0 ? 'READ MAIL ›' : 'MAIL 0' + (page + 1) + ' ›') : '0/3 LETTERS', W - x - 9, y + row / 2 + 2);
     briefRows.push({ x, y, w, h: row - 3, id: sel }); y += row;
     c.textAlign = 'left'; c.fillStyle = white; c.font = body;
     for (const line of lines) { y += 13; c.fillText(line, x, y); }
     if (!short) { c.fillStyle = muted; c.font = mono(8, 600); c.fillText(chosen.stars.join('   ·   '), x, y + 17, w); }
-    const bw = Math.min(132, w * .49), h = short ? 37 : 43;
-    tiltBtn = { x, y: base, w: bw, h }; briefGo = { x: W - x - bw, y: base, w: bw, h };
+    const detail = !!missions[sel].rescue, bw = detail ? w : Math.min(132, w * .49), h = short ? 37 : 43;
+    tiltBtn = detail ? null : { x, y: base, w: bw, h }; briefGo = { x: W - x - bw, y: base, w: bw, h };
     c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillStyle = '#2a393d'; roundRect(c, x, base, bw, h, 4); c.fill();
-    c.fillStyle = tiltAim ? gold : white; c.font = mono(10, 700); c.fillText('TILT AIM · ' + (tiltAim ? 'ON' : 'OFF'), x + bw / 2, base + h / 2);
+    if (tiltBtn) {
+      c.fillStyle = '#2a393d'; roundRect(c, x, base, bw, h, 4); c.fill();
+      c.fillStyle = tiltAim ? gold : white; c.font = mono(10, 700); c.fillText('TILT AIM · ' + (tiltAim ? 'ON' : 'OFF'), x + bw / 2, base + h / 2);
+    }
     c.fillStyle = gold; roundRect(c, briefGo.x, base, bw, h, 4); c.fill();
     c.fillStyle = dark; c.font = '800 13px Rubik, sans-serif';
     c.fillText(pendingGo ? 'CANCEL' : 'DEPLOY  ›', W - x - bw / 2, base + h / 2);
@@ -4843,7 +5506,7 @@ export default {
   // sharpness on the way down to 60 (Rob, 2026-11-13: "I want 60fps")
   fps: 60,
   goal: 400, reward: 30,
-  hint: 'Tap DEPLOY to start, drag to look, then follow your orders and centre the diamond in GLASS to tag or send signals.',
+  hint: 'Tap DEPLOY, drag to look and follow Wren’s orders through all five missions in Ashvale.',
   traits: ['theme:military', 'genre:shooter'],
   creator: 'Game Scroll',
   make,
