@@ -24,7 +24,7 @@ scores, collectibles and extras that unlock at a star count, saved compactly wit
 
 1 game uses it (`node scripts/examples.mjs gs.campaign` lists them). The shortest:
 
-`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
+`src/games/long-shadow.js` (Long Shadow, village, 5514 lines):
 
 ```js
 const { Zipline } = gs.gadgets;
@@ -34,8 +34,8 @@ const { Campaign } = gs.campaign;
   const camp = new Campaign(CHAPTERS).attach(api);
   const chapterFor = saved => saved?.retry && camp.open(saved.retry) ? saved.retry : (camp.next() || camp.missions[0]).id;
 // …
-    haptic('success'); sounds.click?.();
-    camp.collect(mid, index); score += 85; api.score(score);
+  function contact(i, who = HALE) {
+    camp.collect(mid, i); score += 85; api.score(score);
 // …
       const p = WD.letterSpots[id]?.[i];
       l.visible = !!p && !camp.picked(id, i);

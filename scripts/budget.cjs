@@ -21,7 +21,7 @@
 // that is only a little over (up to NEAR x the budget) is played twice more: it fails when the
 // middle of the three runs is still over, and the report gives the spread so you can tell a real
 // slowdown from a noisy machine. Further over than that fails at once.
-const { chromium, devices } = require('playwright');
+const { launchChromium, devices } = require('./lib/check-browser.cjs');
 
 const CPU_SLOWDOWN = 4;          // CI machines are several times faster than a mid-range phone
 const FRAME_MS = 1000 / 60;
@@ -60,7 +60,7 @@ if (LAB > 0) {
 
 (async () => {
   const { server, url } = await require('./lib/serve.cjs').dev({ mode: 'bundled', server: { hmr: false } });   // (a free port: speed reports run side by side, in other worktrees too)
-  const b = await chromium.launch();
+  const b = await launchChromium();
   const ctx = await b.newContext({ ...devices['iPhone 13'], deviceScaleFactor: 1 });
   const p = await ctx.newPage(), cdp = await ctx.newCDPSession(p);
   await p.goto(url); await p.waitForFunction(() => window.__gs, null, { timeout: 180000 }); await p.waitForTimeout(400);

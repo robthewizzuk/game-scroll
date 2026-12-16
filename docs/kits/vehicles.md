@@ -158,7 +158,7 @@ const { Car } = gs.vehicles;
       if (other) { clean = false; hitT = 1; city.cars.bump(other); car.bump(); time -= 3; say('Crash! -3s', '#ff7060'); sounds.boom(); haptic('heavy')
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 5498 lines):
 
 ```js
 const { Metro, Gps, Wanted, Interiors, City } = gs.city;

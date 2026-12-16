@@ -39,6 +39,10 @@ node scripts/examples.mjs Physics.rope   # the shortest games using a part, its 
 npm run kit-test -- --changed    # the kit test parts that reach what you changed (seconds); a name runs one: npm run kit-test city
 npm run check-changed            # what the PR check's fast job would run for your changes, then the names of the slower jobs
 npm run check-changed -- --only guards    # one of those slower jobs here, when your change is the kind it guards
+CHANNEL=chrome node scripts/check.mjs solis-bay  # installed Chrome, up to two 3D checks at once
+CHANNEL=chrome node scripts/perf-bench.cjs --tier 1 --warm 2 solis-bay  # after build:bundled
+CHANNEL=chrome node scripts/vesperfall.cjs       # touch, travel and respawns
+CHANNEL=chrome node scripts/long-shadow.cjs      # campaign continuation, failures and retries
 ```
 
 A change to how people look or move goes through the studio's loop before Rob sees it: fit numbers, the torture sheet before and
@@ -47,7 +51,10 @@ after, clips for motion, a fresh-eyes review ([studio.md](studio.md#working-on-p
 All of the kit tests take about a minute (`npm run kit-test`), and a pass prints one line. Re-run only what failed
 while you fix it. Which check fits which change: the table in [testing.md](testing.md) (`npm run map docs/testing.md`).
 A change to a picture is proved with `scripts/look-compare.cjs` (same section), a change to speed with
-`scripts/perf-bench.cjs`.
+`scripts/perf-bench.cjs`. Use the same browser, quality tier and warm-up for both runs.
+`--tier auto` follows the device, `--tier 0` to `--tier 3` pin quality (default 3).
+The bench times Play from card selection through startup, then measures the game using seeded gestures.
+Use `scripts/first-touch.cjs` for Play to the first frame after input.
 
 ## Adding to `gs`
 

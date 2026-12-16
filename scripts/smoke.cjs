@@ -1,14 +1,14 @@
 // Plays every game (or the ids given as args) with random input on a phone-sized screen
 // and fails if any game throws. Usage: npm run build:bundled && node scripts/smoke.cjs [id ...] [--jobs n]
 // --jobs: browsers playing at once (default: one per CPU, up to 6; JOBS=n does the same). With several at once the app can take longer to start, so it waits up to 60 s for it.
-const { chromium, devices } = require('playwright');
+const { launchChromium, devices } = require('./lib/check-browser.cjs');
 const { jobs, pool } = require('./lib/pool.cjs');
 (async () => {
   const argv = process.argv.slice(2), n = jobs(argv);
   const { server, url } = await require('./lib/serve.cjs').preview();   // (a free port: checks run side by side)
   // one browser per worker: each has its own GPU process, so 3D games really draw side by side
   const open = async () => {
-    const b = await chromium.launch();
+    const b = await launchChromium();
     const ctx = await b.newContext({ ...devices['iPhone 13'], deviceScaleFactor: 1 });
     const p = await ctx.newPage(), w = { b, p, errs: [] };
     p.on('pageerror', e => w.errs.push(e.message)); p.on('console', m => { if (m.type() === 'error' && !/^Failed to load resource/.test(m.text())) w.errs.push(m.text()); });   // the app's own API calls (scores, hearts) can fail offline: not the game's fault

@@ -140,7 +140,7 @@ const { Particles3D } = gs.fx3d;
       fx.clear();
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 5498 lines):
 
 ```js
 const { Reactions } = gs.characters;

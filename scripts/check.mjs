@@ -49,7 +49,10 @@ const THREE_D = ['console', 'nextgen', 'ar', 'board'].includes(ERA);
 const run = (cmd, args, env = {}) => new Promise(done => {
   const t0 = Date.now(), p = spawn(cmd, args, { cwd: ROOT, env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1', ...env } });
   let out = ''; p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d);
-  p.on('close', code => done({ code, out: out.replace(/\x1b\[[0-9;]*m/g, ''), ms: Date.now() - t0 }));
+  p.on('close', (code, signal) => {
+    if (signal) out += `\nFAIL ${args[0]} stopped by ${signal}\n`;
+    done({ code: code ?? 1, out: out.replace(/\x1b\[[0-9;]*m/g, ''), ms: Date.now() - t0 });
+  });
 });
 const node = (script, ...args) => run(process.execPath, [join('scripts', script), ...args]);
 const lineText = n => (SRC[n - 1] ?? '').trim().slice(0, 140);
@@ -175,15 +178,16 @@ if (!QUICK) {
   if (vb.code) step('app build', 'fail', vb.ms, [problem(undefined, vb.out.trim().split('\n').slice(0, 6).join(' / '), 'The app did not build with this game in it: fix the error above first.')]);
   else {
     const plays = [
-      ['smoke', node('smoke.cjs', id, '--jobs', '1')],
-      ['stream', node('stream-smoke.mjs', id, '--jobs', '1')],
-      ['fold', node('fold.cjs', id, '--jobs', '1')],
-      THREE_D && ['sweep', node('sweep.cjs', id, '--jobs', '1')],
-      ['playtest', node('playtest.cjs', id, '--jobs', '1')],
-      ['lazy', node('lazy-check.cjs', id, '--jobs', '1')],
+      ['smoke', 'smoke.cjs'], ['stream', 'stream-smoke.mjs'], ['fold', 'fold.cjs'],
+      THREE_D && ['sweep', 'sweep.cjs'], ['playtest', 'playtest.cjs'], ['lazy', 'lazy-check.cjs'],
     ].filter(Boolean);
-    for (const [name, p] of plays) {
-      const r = await p, script = { smoke: 'smoke.cjs', stream: 'stream-smoke.mjs', fold: 'fold.cjs', sweep: 'sweep.cjs', playtest: 'playtest.cjs', lazy: 'lazy-check.cjs', budget: 'budget.cjs' }[name];
+    // Each 3D browser owns a full scene. Limit concurrent local GPU contexts
+    // so the host does not swap. Preserve the report order and every check.
+    const pending = [...plays];
+    await Promise.all(Array.from({ length: THREE_D && process.env.CHANNEL ? 2 : plays.length }, async () => {
+      for (let job; (job = pending.shift());) job.push(await node(job[1], id, '--jobs', '1'));
+    }));
+    for (const [name, script, r] of plays) {
       if (name === 'playtest') {
         const line = r.out.split('\n').find(l => new RegExp(`^(PASS|WARN|FAIL|NOTE)\\s+${ID}\\b`).test(l)) || '';
         const status = r.code ? 'fail' : /^WARN/.test(line) ? 'warn' : 'pass';

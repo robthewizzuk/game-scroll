@@ -371,7 +371,7 @@ const { City, Gps } = gs.city;
     drop.at = target; gps.to(target); trip = null;
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 5498 lines):
 
 ```js
 const { Sky, Weather } = gs.sky;

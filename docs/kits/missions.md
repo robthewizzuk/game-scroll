@@ -76,35 +76,7 @@ From [Car radio](../maker-kit.md#car-radio):
 
 2 games use it (`node scripts/examples.mjs gs.missions` lists them). The shortest:
 
-`src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
-
-```js
-const { Solid } = gs.characters;
-const { Mission } = gs.missions;
-// …
-    if ((mid === 'm1' && !mission.flags.extract) || (mid === 'm5' && !mission.flags.relocate)) return null;
-    const list = mission.nests, i = list.indexOf(nestId);
-// …
-        if (s.route) { const r = s.route[s.ri]; if (Math.hypot(r[0] - s.x, r[1] - s.y) > .2) { const d = Math.hypot(r[0] - s.x, r[1] - s.y), k = Math.
-        if (s.sending) { s.send += dt; if (s.send > 60) mission.fail('The call went through. The column is coming.'); }
-// …
-    }
-    if (allies.filter(a => a.ko).length >= 2) mission.fail('Hale\'s squad was lost on the bridge.');
-// …
-    const e = nestEye(nest); look = { yaw: Math.atan2(-(nest.face.x - e.x), -(nest.face.z - e.z)), pitch: -.06 };
-    mission = new Mission(def.script.bind(def));
-// …
-        updateMen(dt); updateAllies(dt); physTick(dt); WD.dust.update(dt); WD.sparks.update(dt); WD.smoke.update(dt); WD.steam.update(dt); WD.trail.up
-        if (state === 'outro') { mission.update(dt); trainUpdate(dt); if (mid === 'm1' && train.final) rideTrain(dt); }
-// …
-
-      mission.update(dt);
-// …
-      if (car && car.on && !car.stopped) {
-        if (car.x < 30) { car.stopped = true; mission.fail('The armoured car reached the bridge.'); }
-```
-
-`src/games/solis-bay.js` (Solis Bay, mover, 5496 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 5498 lines):
 
 ```js
 const { Impacts, Particles3D } = gs.fx3d;
@@ -130,4 +102,32 @@ const { WorldSave } = gs.missions;
 // …
         updateAtmosphere(0, true);
         worldSave?.soon(0.1);
+```
+
+`src/games/long-shadow.js` (Long Shadow, village, 5514 lines):
+
+```js
+const { Solid } = gs.characters;
+const { Mission } = gs.missions;
+// …
+    if (mid === 'm1' && !mission.flags.extract) return null;
+    const list = mission.nests, i = list.indexOf(nestId);
+// …
+    if (state === 'play') {
+      mission.update(dt);
+// …
+        }
+        if (r.slips >= 3) mission.fail('The walk is under water.');
+// …
+          metal(0, 520, .08); metal(.15, 720, .05);
+        } else if (d < -45) mission.fail('Too far past ' + s.name + '.');
+// …
+          haptic('warning'); tone(230, { slide: -110, len: .42, wave: 'triangle', vol: .09 });
+          if (r.strikes >= 3) mission.fail('Spotted three times.');
+// …
+        if (s.route) { const r = s.route[s.ri]; if (Math.hypot(r[0] - s.x, r[1] - s.y) > .2) { const d = Math.hypot(r[0] - s.x, r[1] - s.y), k = Math.
+        if (s.sending) { s.send += dt; if (s.send > 60) mission.fail('The call went through. The column is coming.'); }
+// …
+    }
+    if (allies.filter(a => a.ko).length >= 2) mission.fail('Hale\'s squad was lost on the bridge.');
 ```

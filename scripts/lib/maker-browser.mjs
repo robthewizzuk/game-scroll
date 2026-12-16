@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { dev } from './serve.cjs';
 
 export async function withMakerBrowser(root, run) {
-  const { chromium, devices } = createRequire(import.meta.url)('playwright');
+  const { launchChromium, devices } = createRequire(import.meta.url)('./check-browser.cjs');
   const cacheDir = mkdtempSync(join(tmpdir(), 'gs-maker-'));
   let browser, vite;
   try {
@@ -17,7 +17,7 @@ export async function withMakerBrowser(root, run) {
       optimizeDeps: { entries: ['index.html'] },
       server: { hmr: false, watch: null },
     });
-    browser = await chromium.launch({ headless: true });
+    browser = await launchChromium();
     return await run({ browser, devices, url: vite.url });
   } finally {
     await browser?.close(); await vite?.server.close();

@@ -108,6 +108,12 @@ Add `/** @type {import('../gamescroll.js').GameDef} */` above `export default` t
 
 ## The checks
 
+For a quick edit, run `node scripts/check.mjs <id> --quick`. If Chrome is installed, try
+`CHANNEL=chrome node scripts/check.mjs <id>` for the full 3D pass on the local GPU.
+This runs two browser checks at a time and leaves the speed test until the end.
+`CHANNEL=chrome npm run watch <id>` uses the same browser. Without `CHANNEL` the usual
+Playwright checks still run. Compare timings from the same browser and graphics backend.
+
 Check it, and fix whatever fails: `node scripts/check.mjs <id>` runs all of the checks below in about
 30 s and prints one report: each problem with the line in your file (a crash while playing is traced
 back to your source line), the code on it and what to do (`--quick`: only the code checks, 2 s; `--no-speed`: without
